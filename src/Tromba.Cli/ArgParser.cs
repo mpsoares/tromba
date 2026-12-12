@@ -29,7 +29,7 @@ public static class ArgParser
 {
     private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
     {
-        "--cache-dir", "--no-cache", "--cache-ttl", "--allow-restore", "--output-dir", "--split-by", "--tui",
+        "--allow-restore", "--output-dir", "--split-by", "--tui",
     };
 
     private static readonly HashSet<string> PlannedFormats = new(StringComparer.Ordinal) { "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx" };
@@ -69,8 +69,6 @@ public static class ArgParser
                 parsed.Command = CliCommand.Scan;
                 rest.RemoveAt(0);
                 break;
-            case "cache":
-                throw new UsageException($"the '{rest[0]}' command is not implemented in this build yet");
         }
 
         string? target = null;
@@ -339,6 +337,24 @@ public static class ArgParser
 
                     o.Licenses = true;
                     break;
+                case "--cache-dir":
+                    Single(flag);
+                    o.CacheDir = NonEmpty(flag, Value()).Trim();
+                    o.NoCache = false;
+                    break;
+                case "--cache-ttl":
+                {
+                    Single(flag);
+                    var v = Value().Trim();
+                    if (!Config.GoDuration.TryParse(v, out var ttl) || ttl <= TimeSpan.Zero)
+                    {
+                        throw new UsageException($"invalid --cache-ttl \"{v}\"; expected positive duration (e.g., 6h, 30m)");
+                    }
+
+                    o.CacheTtl = ttl;
+                    break;
+                }
+
                 case "--timeout":
                     Single(flag);
                     o.TimeoutSeconds = (int)Number(flag, Value(), 1, 3600, integer: true);
@@ -397,6 +413,7 @@ public static class ArgParser
             case "--fail-on-kev": o.FailOnKev = true; break;
             case "--fail-on-new-only": o.FailOnNewOnly = true; break;
             case "--licenses": o.Licenses = true; break;
+            case "--no-cache": o.NoCache = true; o.CacheDir = null; break;
         }
     }
 

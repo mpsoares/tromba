@@ -631,6 +631,25 @@ public static class GoDuration
         return true;
     }
 
+    /// <summary>Go <c>time.Duration.String()</c> form (6h0m0s, 30m0s, 1m30s, 1.5s), as Vigil reports cacheTtl.</summary>
+    public static string FormatGo(TimeSpan t)
+    {
+        if (t <= TimeSpan.Zero)
+        {
+            return "0s";
+        }
+
+        var secs = (t - TimeSpan.FromMinutes(Math.Floor(t.TotalMinutes))).TotalSeconds;
+        var s = secs.ToString("0.#########", CultureInfo.InvariantCulture) + "s";
+        if (t.TotalMinutes < 1)
+        {
+            return s;
+        }
+
+        var m = ((long)t.TotalMinutes % 60).ToString(CultureInfo.InvariantCulture) + "m";
+        return t.TotalHours < 1 ? m + s : ((long)t.TotalHours).ToString(CultureInfo.InvariantCulture) + "h" + m + s;
+    }
+
     public static string Format(TimeSpan t)
     {
         if (t <= TimeSpan.Zero)

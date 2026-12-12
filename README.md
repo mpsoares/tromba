@@ -2,7 +2,7 @@
 
 NuGet + npm dependency vulnerability assessment for .NET 10 (Windows/Linux). CLI for CI gates, TUI for triage (planned). Functional parity target: Vigil (Go).
 
-> Status: **slice 4 – config & triage**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment, repository config (`tromba.yaml` / `.tromba.yaml`), time-bounded suppressions, baselines (`--baseline`, `--fail-on-new-only`), license inventory and gates (`--licenses`, `--fail-on-license`), `--group-by package|project`, `tromba init`, `table`/`json` output. Cache, other renderers and the TUI are tracked in [TODO.md](TODO.md).
+> Status: **slice 5 – disk cache**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment, repository config (`tromba.yaml` / `.tromba.yaml`), time-bounded suppressions, baselines (`--baseline`, `--fail-on-new-only`), license inventory and gates (`--licenses`, `--fail-on-license`), `--group-by package|project`, `tromba init`, opt-in disk cache (`--cache-dir`, `tromba cache info|clean`), `table`/`json` output. Other renderers and the TUI are tracked in [TODO.md](TODO.md).
 
 ## Quick start
 
@@ -43,15 +43,22 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 
 - **Config format.** Vigil's keys with `tromba` names: `tromba.yaml` wins over `.tromba.yaml` (a warning names both), searched from the target upward and stopping at the directory containing `.git`; `--config` overrides discovery. Explicit CLI flags always win; list values (`exclude_*`) are merged config-first. Relative `baseline` and `local:` paths in a config resolve against the config file's directory (guess: Vigil resolves them against the CWD; config-relative is safer for CI). `schemas/config.v1.schema.json` is published for editor completion.
 - **YAML subset, no dependency.** A strict in-house parser for the subset configs need (block/flow maps and sequences, quoted scalars, comments). Anchors, aliases, tags, block scalars, multi-document files and tabs are rejected with line numbers; booleans/numbers must be unquoted. The editor (used by the future TUI and `init`) rewrites single lines in place, so comments and layout survive, and re-validates before an atomic save. Chosen over YamlDotNet to keep zero runtime dependencies and get exact comment preservation.
-- **Not yet consumed config keys.** `allow_restore`, `cache_dir`, `cache_ttl` are validated and accepted with a stderr warning until slices 5/7.
+- **Not yet consumed config keys.** `allow_restore` is validated and accepted with a stderr warning until slice 7 (`cache_dir`/`cache_ttl` are live since slice 5).
 - **Suppressions** match advisory id or alias (case-insensitive), optionally scoped by package (`name` or `eco:name`); active through the `expires` date (UTC), then reported as expired with a warning while the finding reappears.
 - **Baselines** accept any Tromba/Vigil JSON report; findings are keyed by advisory id + ecosystem + package (NuGet case-insensitive) + version + project. `newlyKev` flags existing findings that entered CISA KEV since the baseline.
 - **Licenses** never touch the network: npm lockfile `license` fields and local NuGet `.nuspec` files from `project.assets.json` package folders (`<license>` expression/file or well-known `<licenseUrl>`). SPDX `OR` takes the most permissive branch, `AND` the most restrictive; config `licenses.tiers` overrides and `licenses.allow` exempts packages.
 
+## Design decisions (slice 5)
+
+- **Cache activation.** CLI caching is opt-in: `--cache-dir` > `TROMBA_NO_CACHE` / `TROMBA_CACHE_DIR` > config `cache_dir` (relative to the config file). `--no-cache` disables unconditionally. Per-user default (`%LOCALAPPDATA%\tromba\cache`, `$XDG_CACHE_HOME/tromba/cache`, `~/Library/Caches/tromba/cache`, `~/.cache/tromba/cache`) is used by `tromba cache` and, from slice 7, the TUI; it is refused when it would lie inside the scanned target.
+- **What is cached.** Per-coordinate advisory match lists and individual advisory records, namespaced by provider identity (name + sanitized base URL) and a versioned key schema; the CISA KEV catalog as one feed; EPSS results per finding CVE set. Never `local:` sources, credentials/headers, or partial/failed upstream responses. Hits keep the record's original `retrievedAt`.
+- **Layout and safety.** `<dir>/<hh>/<sha256(namespace NUL key)>.json` holding `{"version":1,"expiresAt",...,"payload"}`; same-directory temp + atomic replace (Windows retry, never delete-then-move); reads share `ReadWrite|Delete`; anything missing, expired, version-mismatched or corrupt is a miss. `cache clean` and GC touch only tromba-owned names in the root and 2-hex shard folders.
+- **GC.** After a cached scan, at most once per 24 h (sentinel mtime): drop expired/corrupt entries and temp files older than 15 min, then evict oldest entries to 80% when over 100 MiB or 10,000 files.
+
 ## Layout
 
 ```
-src/Tromba.Core      Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
+src/Tromba.Core      Cache (disk cache, cached provider/enricher), Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
                      Config (YAML subset, config model/merge, editor, init template), Engine (severity, CVSS, findings, filters,
                      policy, suppressions, baseline, licenses), Render (json, table, grouping), Scanning (pipeline)
 src/Tromba.Cli       tromba executable: argument parsing, init command, stream contract, exit codes
@@ -65,4 +72,4 @@ schemas/             report.v1.schema.json, config.v1.schema.json
 
 ## Privacy
 
-`osv` and `ghsa` transmit only deduplicated `(ecosystem, package, exact version)` coordinates over HTTPS: no paths, project names or file contents. `GITHUB_TOKEN` (optional, raises GitHub rate limits) is sent only to the configured GitHub API origin (cross-origin `Link` targets are refused) and never logged; logged URLs drop userinfo and query strings. `--source local:<path>` is fully offline. `--enrich kev` downloads the public CISA catalog; `--enrich epss` sends only matched CVE IDs to FIRST.
+`osv` and `ghsa` transmit only deduplicated `(ecosystem, package, exact version)` coordinates over HTTPS: no paths, project names or file contents. `GITHUB_TOKEN` (optional, raises GitHub rate limits) is sent only to the configured GitHub API origin (cross-origin `Link` targets are refused) and never logged; logged URLs drop userinfo and query strings. `--source local:<path>` is fully offline. `--enrich kev` downloads the public CISA catalog; `--enrich epss` sends only matched CVE IDs to FIRST. The disk cache stores only public advisory/threat-intel payloads, never tokens or request headers.

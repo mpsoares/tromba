@@ -1,5 +1,6 @@
 using System.Globalization;
 using Tromba.Advisory;
+using Tromba.Cache;
 using Tromba.Config;
 using Tromba.Enrichment;
 using Tromba.Discovery;
@@ -62,6 +63,9 @@ public static class ScanPipeline
             displayTarget = opts.Target;
         }
 
+        // Environment cache defaults sit between explicit flags and repository config.
+        ApplyCacheEnvironment(opts, deps.GetEnvironmentVariable);
+
         // Repository config (explicit --config or discovered) is merged before anything reads the options.
         var warnings = new List<string>();
         RepoConfig.Located located;
@@ -122,8 +126,28 @@ public static class ScanPipeline
             return new ScanOutcome { Report = r, FatalError = message, Warnings = warnings };
         }
 
+        DiskCache? cache = null;
+        if (opts.CacheEnabled)
+        {
+            cache = new DiskCache(Path.GetFullPath(opts.CacheDir!), opts.CacheTtl, deps.Clock);
+            verbose($"local disk cache enabled (dir={cache.Dir}, ttl={GoDuration.FormatGo(cache.Ttl)})");
+        }
+
+        using var gc = new GcOnExit(cache, verbose);
         using var http = CreateHttpClient(deps);
-        var provider = deps.ProviderFactory?.Invoke(opts, deps.Clock, verbose) ?? BuildProvider(opts, deps, http, verbose);
+        IAdvisoryProvider provider;
+        if (deps.ProviderFactory is { } factory)
+        {
+            provider = factory(opts, deps.Clock, verbose);
+            if (cache is not null && !opts.Sources.All(IsLocalSource))
+            {
+                provider = new CachedAdvisoryProvider(provider, cache, verbose);
+            }
+        }
+        else
+        {
+            provider = BuildProvider(opts, deps, http, verbose, cache);
+        }
         var report = new AssessmentReport
         {
             Metadata = new ReportMetadata
@@ -192,7 +216,7 @@ public static class ScanPipeline
         }
 
         // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
-        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose);
+        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose, cache);
         foreach (var enricher in enrichers)
         {
             (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
@@ -256,19 +280,27 @@ public static class ScanPipeline
             ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
 
-    public static IReadOnlyList<IEnricher> BuildEnrichers(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose)
+    public static IReadOnlyList<IEnricher> BuildEnrichers(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null)
     {
         var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
+        IEnricher Epss()
+        {
+            IEnricher e = new EpssEnricher(http, verbose, deps.EpssBaseUrl);
+            return cache is null ? e : new CachedEnricher(e, cache, verbose);
+        }
+
         return opts.Enrichments.Select(e => e switch
         {
-            EnrichmentKinds.Kev => (IEnricher)new KevEnricher(http, verbose, deps.KevFeedUrl),
-            EnrichmentKinds.Epss => new EpssEnricher(http, verbose, deps.EpssBaseUrl),
+            // KEV caches the whole catalog; EPSS caches per CVE set.
+            EnrichmentKinds.Kev => (IEnricher)new KevEnricher(http, verbose, deps.KevFeedUrl, cache),
+            EnrichmentKinds.Epss => Epss(),
             _ => throw new NotSupportedException($"enrichment \"{e}\" is not supported"),
         }).ToList();
     }
 
-    public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose)
+    public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null)
     {
+        IAdvisoryProvider Cached(IAdvisoryProvider p) => cache is null ? p : new CachedAdvisoryProvider(p, cache, verbose);
         var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
         var providers = new List<IAdvisoryProvider>();
         foreach (var src in opts.Sources)
@@ -279,11 +311,11 @@ public static class ScanPipeline
             }
             else if (string.Equals(src, "osv", StringComparison.OrdinalIgnoreCase))
             {
-                providers.Add(new OsvHttpProvider(http, deps.Clock, verbose, deps.OsvBaseUrl));
+                providers.Add(Cached(new OsvHttpProvider(http, deps.Clock, verbose, deps.OsvBaseUrl)));
             }
             else if (string.Equals(src, "ghsa", StringComparison.OrdinalIgnoreCase))
             {
-                providers.Add(new GhsaProvider(http, deps.Clock, deps.GetEnvironmentVariable("GITHUB_TOKEN"), verbose, deps.GhsaBaseUrl));
+                providers.Add(Cached(new GhsaProvider(http, deps.Clock, deps.GetEnvironmentVariable("GITHUB_TOKEN"), verbose, deps.GhsaBaseUrl)));
             }
             else
             {
@@ -292,5 +324,40 @@ public static class ScanPipeline
         }
 
         return CompositeProvider.Create(providers);
+    }
+
+    private static bool IsLocalSource(string s) => s.StartsWith("local:", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsTruthy(string? v) => v?.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";
+
+    /// <summary>TROMBA_NO_CACHE (truthy) disables and TROMBA_CACHE_DIR enables caching, unless --cache-dir/--no-cache was given.</summary>
+    public static void ApplyCacheEnvironment(ScanOptions o, Func<string, string?> env)
+    {
+        if (o.ExplicitFlags.Contains("--cache-dir") || o.ExplicitFlags.Contains("--no-cache"))
+        {
+            return;
+        }
+
+        if (IsTruthy(env("TROMBA_NO_CACHE")))
+        {
+            o.NoCache = true;
+            o.CacheDir = null;
+        }
+        else if (env("TROMBA_CACHE_DIR") is { } d && d.Trim().Length > 0)
+        {
+            o.CacheDir = d.Trim();
+        }
+    }
+
+    /// <summary>Opportunistic, bounded cache GC after a cached scan (at most once per 24h).</summary>
+    private readonly struct GcOnExit(DiskCache? cache, Action<string> verbose) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (cache?.MaybeGc() is { } r && (r.RemovedEntries > 0 || r.RemovedTemp > 0))
+            {
+                verbose($"local disk cache GC: removed {r.RemovedEntries} entries, {r.RemovedTemp} temp files ({r.FreedBytes} bytes)");
+            }
+        }
     }
 }

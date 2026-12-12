@@ -58,6 +58,13 @@ public sealed class ScanOptions
     public List<string> ExcludePaths { get; set; } = [];
     public List<PackageExclusionRule> ExcludePackages { get; set; } = [];
     public int TimeoutSeconds { get; set; } = 30;
+    /// <summary>Disk cache directory (null = caching off in CLI mode).</summary>
+    public string? CacheDir { get; set; }
+    /// <summary>--no-cache / TROMBA_NO_CACHE: disables caching unconditionally.</summary>
+    public bool NoCache { get; set; }
+    public TimeSpan CacheTtl { get; set; } = Cache.DiskCache.DefaultTtl;
+
+    public bool CacheEnabled => !NoCache && !string.IsNullOrWhiteSpace(CacheDir);
     public bool NoColor { get; set; }
     public bool Verbose { get; set; }
 
@@ -103,6 +110,8 @@ public sealed class ScanOptions
         ExcludePackages = ExcludePackages.Select(p => p.Raw).ToList(),
         ExcludeAdvisories = ExcludeAdvisories.Count > 0 ? [.. ExcludeAdvisories] : null,
         AllowRestore = false,
+        CacheDir = CacheEnabled ? CacheDir : null,
+        CacheTtl = CacheEnabled ? Config.GoDuration.FormatGo(CacheTtl) : null,
         TimeoutSeconds = TimeoutSeconds,
         NoColor = NoColor,
         Verbose = Verbose,

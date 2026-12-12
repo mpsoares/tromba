@@ -10,6 +10,12 @@ public static class CliApp
 {
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default)
     {
+        if (args.Count > 0 && args[0] == "cache")
+        {
+            var d = deps ?? new ScanDependencies();
+            return await CacheCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, d.GetEnvironmentVariable, d.Clock).ConfigureAwait(false);
+        }
+
         if (args.Count > 0 && args[0] == "init")
         {
             return await InitCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, (deps ?? new ScanDependencies()).Clock()).ConfigureAwait(false);

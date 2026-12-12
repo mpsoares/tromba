@@ -84,9 +84,20 @@ public static class ConfigMerger
             warnings.Add("config allow_restore is not implemented in this build and was ignored");
         }
 
-        if (!string.IsNullOrWhiteSpace(cfg.CacheDir) || !string.IsNullOrWhiteSpace(cfg.CacheTtl))
+        // Cache precedence: --cache-dir/--no-cache > TROMBA_NO_CACHE/TROMBA_CACHE_DIR (applied before merging) > config.
+        if (!Set("--cache-dir", "--no-cache") && !o.NoCache && o.CacheDir is null && !string.IsNullOrWhiteSpace(cfg.CacheDir))
         {
-            warnings.Add("config cache_dir/cache_ttl are not implemented in this build and were ignored");
+            o.CacheDir = Rel(cfg.CacheDir.Trim());
+        }
+
+        if (!Set("--cache-ttl") && !string.IsNullOrWhiteSpace(cfg.CacheTtl))
+        {
+            if (!GoDuration.TryParse(cfg.CacheTtl.Trim(), out var ttl) || ttl <= TimeSpan.Zero)
+            {
+                throw new ConfigException($"config cache_ttl: invalid duration \"{cfg.CacheTtl}\"");
+            }
+
+            o.CacheTtl = ttl;
         }
 
         var f = cfg.Filters;

@@ -59,7 +59,11 @@ public static class AtomicFile
     /// <see cref="File.Move(string,string,bool)"/>. The destination is never deleted first, so readers never observe
     /// a missing or truncated file. Transient Windows sharing violations on replace are retried with short backoff.
     /// </summary>
-    public static void Write(string destinationPath, ReadOnlySpan<byte> data)
+    public static void Write(string destinationPath, ReadOnlySpan<byte> data) => Write(destinationPath, data, $".{Model.ToolInfo.Name}-", durable: true);
+
+    /// <param name="tempPrefix">Temp file name prefix (callers that later clean their own temp files use a distinct one).</param>
+    /// <param name="durable">Flush through to disk before the replace (reports, configs); caches skip it.</param>
+    public static void Write(string destinationPath, ReadOnlySpan<byte> data, string tempPrefix, bool durable)
     {
         var full = Path.GetFullPath(destinationPath);
         var dir = Path.GetDirectoryName(full) ?? throw new IOException($"output path \"{destinationPath}\" has no parent directory");
@@ -68,13 +72,13 @@ public static class AtomicFile
             throw new DirectoryNotFoundException($"output directory \"{dir}\" is not accessible");
         }
 
-        var tmp = Path.Combine(dir, $".{Model.ToolInfo.Name}-{Guid.NewGuid():N}.tmp");
+        var tmp = Path.Combine(dir, $"{tempPrefix}{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, durable ? FileOptions.WriteThrough : FileOptions.None))
             {
                 fs.Write(data);
-                fs.Flush(flushToDisk: true);
+                fs.Flush(flushToDisk: durable);
             }
 
             for (var attempt = 0; ; attempt++)
