@@ -64,6 +64,8 @@ public static class SarifRenderer
         return (l.ProjectPath.Length > 0 ? l.ProjectPath : fallback, 0);
     }
 
+    internal static string LicenseRuleId(string rule) => $"{ToolInfo.Name}/license/{rule}";
+
     public static string Level(string severity) => severity switch
     {
         Severities.Critical or Severities.High => "error",
@@ -89,6 +91,10 @@ public static class SarifRenderer
         }
 
         var ruleIndex = rules.Keys.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i, StringComparer.Ordinal);
+        // License policy violations: one rule per policy rule kind, indexed after the advisory rules.
+        var licViolations = r.Licenses?.PolicyViolations ?? [];
+        var licRules = licViolations.Select(v => v.Rule).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var licRuleIndex = licRules.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => rules.Count + x.i, StringComparer.Ordinal);
         w.WriteStartObject();
         w.WriteString("$schema", "https://json.schemastore.org/sarif-2.1.0.json");
         w.WriteString("version", "2.1.0");
@@ -116,6 +122,26 @@ public static class SarifRenderer
             w.WriteString("precision", "high");
             w.WriteString("security-severity", f.Severity.RawScore is { } rs ? ReportText.F1(rs) : DefaultSecuritySeverity(f.Severity.Normalized));
             w.WriteString("normalized-severity", f.Severity.Normalized);
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        foreach (var lr in licRules)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", LicenseRuleId(lr));
+            w.WriteString("name", lr == LicensePolicy.RuleDenyLicense ? "DeniedLicense" : "LicenseTierNotAllowed");
+            w.WriteStartObject("shortDescription");
+            w.WriteString("text", lr == LicensePolicy.RuleDenyLicense
+                ? "Package license is listed in the license policy deny list"
+                : "Package license tier is not allowed by the license policy (fail_on)");
+            w.WriteEndObject();
+            w.WriteStartObject("defaultConfiguration");
+            w.WriteString("level", "error");
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.Strings("tags", ["license", "compliance"]);
+            w.WriteString("precision", "high");
             w.WriteEndObject();
             w.WriteEndObject();
         }
@@ -199,6 +225,52 @@ public static class SarifRenderer
             }
 
             if (f.BaselineStatus is { } bs) w.WriteString("baselineStatus", bs);
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        foreach (var v in licViolations)
+        {
+            w.WriteStartObject();
+            w.WriteString("ruleId", LicenseRuleId(v.Rule));
+            w.WriteNumber("ruleIndex", licRuleIndex[v.Rule]);
+            w.WriteString("level", "error");
+            w.WriteStartObject("message");
+            w.WriteString("text", TerminalText.Sanitize($"{v.Ecosystem} package {v.Package}@{v.ResolvedVersion} is licensed {v.License} ({v.Tier}): {v.Reason}"));
+            w.WriteEndObject();
+            w.WriteStartArray("locations");
+            // The project's own declaration line when the package is direct; otherwise the project file.
+            var hits = (v.Projects ?? []).Select(p => manifests?.Declaration(p, v.Ecosystem, v.Package) is { } d ? (d.Path, d.Line) : (p, 0)).Distinct().ToList();
+            if (hits.Any(h => h.Item2 > 0)) hits = hits.Where(h => h.Item2 > 0).ToList();
+            foreach (var (uri, line) in hits)
+            {
+                w.WriteStartObject();
+                w.WriteStartObject("physicalLocation");
+                w.WriteStartObject("artifactLocation");
+                w.WriteString("uri", uri);
+                w.WriteEndObject();
+                if (line > 0)
+                {
+                    w.WriteStartObject("region");
+                    w.WriteNumber("startLine", line);
+                    w.WriteEndObject();
+                }
+
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteStartObject("partialFingerprints");
+            w.WriteString("trombaLicense/v1", $"{v.Rule}|{v.Ecosystem}|{v.Package}|{v.ResolvedVersion}");
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.WriteString("ecosystem", v.Ecosystem);
+            w.WriteString("package", v.Package);
+            w.WriteString("resolvedVersion", v.ResolvedVersion);
+            w.WriteString("license", v.License);
+            w.WriteString("licenseTier", v.Tier);
+            if (v.MatchedLicense is { } ml) w.WriteString("matchedLicense", ml);
             w.WriteEndObject();
             w.WriteEndObject();
         }

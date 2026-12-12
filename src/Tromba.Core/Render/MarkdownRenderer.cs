@@ -249,7 +249,27 @@ public static class MarkdownRenderer
         b.L(r.OperationalErrors.Count > 0
             ? $"{coverage}  \n:warning: {Plural(r.OperationalErrors.Count, "operational error", "operational errors")} — results may be incomplete; see the full report."
             : coverage);
+        if (r.Licenses is { } lic)
+        {
+            var lv = lic.PolicyViolations?.Count ?? 0;
+            b.L($"  \nLicenses: {Plural(lic.TotalPackages, "package", "packages")} · {(lv > 0 ? $"**{Plural(lv, "policy violation", "policy violations")}**" : "no policy violations")}"
+                + (lic.ExpiredExceptions is { Count: > 0 } ee ? $" · :warning: {Plural(ee.Count, "expired exception", "expired exceptions")}" : ""));
+        }
+
         b.L();
+
+        if (r.Licenses?.PolicyViolations is { Count: > 0 } licViol)
+        {
+            b.L($"#### License policy violations ({licViol.Count})").L();
+            b.L("| Package | License | Rule | Reason |\n| --- | --- | --- | --- |");
+            foreach (var v in licViol.Take(MaxListed))
+            {
+                b.L($"| `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) | `{MdCode(v.License)}` | `{MdCode(v.Rule)}` | {Md(v.Reason)} |");
+            }
+
+            if (licViol.Count > MaxListed) b.L($"| _...and {licViol.Count - MaxListed} more_ | | | |");
+            b.L();
+        }
 
         if (r.BaselineSummary is not null)
         {
