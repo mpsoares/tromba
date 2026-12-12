@@ -465,5 +465,41 @@ public sealed class Slice4CliTests
         Assert.Equal(2, r.ExitCode);
         Assert.Contains(expected, r.Stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Sarif_and_pr_comment_report_license_violations()
+    {
+        var repo = LicenseRepo();
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        var sarif = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "sarif");
+        Assert.Equal(1, sarif.ExitCode);
+        var run = Root(sarif.Stdout).GetProperty("runs")[0];
+        var rules = run.GetProperty("tool").GetProperty("driver").GetProperty("rules").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToList();
+        Assert.Equal(["tromba/license/deny-license", "tromba/license/fail-on-tier"], rules.Where(id => id!.StartsWith("tromba/license/", StringComparison.Ordinal)));
+        var lic = run.GetProperty("results").EnumerateArray().Where(x => x.GetProperty("ruleId").GetString()!.StartsWith("tromba/license/", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, lic.Count);
+        foreach (var res in lic)
+        {
+            Assert.Equal("error", res.GetProperty("level").GetString());
+            Assert.Equal(res.GetProperty("ruleId").GetString(), rules[res.GetProperty("ruleIndex").GetInt32()]);
+            Assert.NotEmpty(res.GetProperty("locations").EnumerateArray());
+            Assert.True(res.GetProperty("partialFingerprints").TryGetProperty("trombaLicense/v1", out _));
+        }
+
+        var deny = lic.Single(x => x.GetProperty("ruleId").GetString() == "tromba/license/deny-license");
+        Assert.Equal("c-lgpl", deny.GetProperty("properties").GetProperty("package").GetString());
+        Assert.Contains("deny_licenses", deny.GetProperty("message").GetProperty("text").GetString(), StringComparison.Ordinal);
+
+        var pr = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "pr-comment");
+        Assert.Contains("Licenses: 8 packages · **2 policy violations** · :warning: 1 expired exception", pr.Stdout, StringComparison.Ordinal);
+        Assert.Contains("#### License policy violations (2)", pr.Stdout, StringComparison.Ordinal);
+        Assert.Contains("| `c-lgpl@1.0.0` (npm) | `LGPL-2.1` | `deny-license` |", pr.Stdout, StringComparison.Ordinal);
+
+        var clean = await TestSupport.RunCli("scan", LicenseRepo(), "--source", Src, "--format", "pr-comment", "--licenses");
+        Assert.Contains("no policy violations", clean.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("#### License policy violations", clean.Stdout, StringComparison.Ordinal);
+        var plainSarif = await TestSupport.RunCli("scan", LicenseRepo(), "--source", Src, "--format", "sarif", "--licenses");
+        Assert.DoesNotContain("tromba/license/", plainSarif.Stdout, StringComparison.Ordinal);
+    }
 }
 
