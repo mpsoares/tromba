@@ -351,4 +351,119 @@ public sealed class Slice4CliTests
         Assert.Equal(2, r.ExitCode);
         Assert.Contains("--fail-on-license", r.Stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Deny_license_flag_fails_policy_but_or_branches_can_comply()
+    {
+        var r = await TestSupport.RunCli("scan", LicenseRepo(), "--source", Src, "--format", "json", "--deny-license", "mit");
+        Assert.Equal(1, r.ExitCode);
+        var root = Root(r.Stdout);
+        AssertSchemaValid(r.Stdout);
+        var viol = root.GetProperty("licenses").GetProperty("policyViolations").EnumerateArray().ToList();
+        var v = Assert.Single(viol); // e-dual is "(GPL-2.0 OR MIT)": the GPL branch complies
+        Assert.Equal("a-mit", v.GetProperty("package").GetString());
+        Assert.Equal("deny-license", v.GetProperty("rule").GetString());
+        Assert.Equal("MIT", v.GetProperty("matchedLicense").GetString());
+        Assert.Equal(["mit"], root.GetProperty("metadata").GetProperty("effectiveOptions").GetProperty("denyLicenses").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    private const string PolicyYaml = """
+        licenses:
+          fail_on: [strong-copyleft, unknown]
+          deny_licenses: [LGPL-2.1-only]
+          allow_licenses: [LicenseRef-Corp, GPL-3.0]
+          allow:
+            - package: npm:d-none
+              reason: vendored
+              author: sec@example.com
+              expires: "2000-01-01"
+            - package: npm:e-dual
+              reason: dual-licensed, MIT elected
+              expires: "2999-12-31"
+        """;
+
+    [Fact]
+    public async Task License_policy_config_combines_deny_allow_tiers_and_expiring_exceptions()
+    {
+        var repo = LicenseRepo();
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json");
+        Assert.Equal(1, r.ExitCode);
+        AssertSchemaValid(r.Stdout);
+        var root = Root(r.Stdout);
+        var lic = root.GetProperty("licenses");
+        var viol = lic.GetProperty("policyViolations").EnumerateArray().ToDictionary(v => v.GetProperty("package").GetString()!, v => v.GetProperty("rule").GetString());
+        // c-lgpl "LGPL-2.1" is denied (canonical LGPL-2.1-only); d-none's exception expired so unknown still fails;
+        // GPL-3.0-only packages and LicenseRef-Corp are allow-listed.
+        Assert.Equal(new Dictionary<string, string?> { ["c-lgpl"] = "deny-license", ["d-none"] = "fail-on-tier" }, viol);
+        var expired = Assert.Single(lic.GetProperty("expiredExceptions").EnumerateArray().ToList());
+        Assert.Equal("npm:d-none", expired.GetProperty("package").GetString());
+        Assert.Contains("license exception for npm:d-none expired on 2000-01-01", r.Stderr, StringComparison.Ordinal);
+        var p = Packages(root);
+        Assert.False(p["d-none"].TryGetProperty("allowed", out _));
+        Assert.True(p["e-dual"].GetProperty("allowed").GetBoolean());
+        Assert.Equal("2999-12-31", p["e-dual"].GetProperty("allowExpires").GetString());
+
+        var md = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "markdown");
+        Assert.Contains("`deny-license`", md.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Expired license exceptions (1)", md.Stdout, StringComparison.Ordinal);
+
+        var table = await TestSupport.RunCli("scan", repo, "--source", Src);
+        Assert.Contains("LGPL-2.1 is listed in deny_licenses", table.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Expired license exceptions (1):", table.Stdout, StringComparison.Ordinal);
+
+        // CLI lists replace the config lists.
+        var cli = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json", "--deny-license", "SSPL-1.0", "--allow-license", "LGPL-2.1,LicenseRef-Corp,GPL-3.0-only");
+        var cliViol = Root(cli.Stdout).GetProperty("licenses").GetProperty("policyViolations").EnumerateArray().Select(v => v.GetProperty("package").GetString()).ToList();
+        Assert.Equal(["d-none"], cliViol);
+    }
+
+    [Fact]
+    public async Task CycloneDx_carries_license_tier_and_policy_status()
+    {
+        var repo = LicenseRepo();
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "cyclonedx-json");
+        Assert.Equal(1, r.ExitCode);
+        var comps = Root(r.Stdout).GetProperty("components").EnumerateArray().ToDictionary(
+            c => c.GetProperty("name").GetString()!,
+            c => c.GetProperty("properties").EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value").GetString()));
+        Assert.Equal("violation", comps["c-lgpl"]["tromba:license-policy"]);
+        Assert.Equal("deny-license", comps["c-lgpl"]["tromba:license-policy-rule"]);
+        Assert.Equal("weak-copyleft", comps["c-lgpl"]["tromba:license-tier"]);
+        Assert.Equal("compliant", comps["a-mit"]["tromba:license-policy"]);
+        Assert.Equal("excepted", comps["e-dual"]["tromba:license-policy"]);
+        Assert.Equal("unknown", comps["Corp.Lib"]["tromba:license-tier"]);
+        Assert.Equal("compliant", comps["Corp.Lib"]["tromba:license-policy"]); // unknown tier, but allow_licenses lists LicenseRef-Corp
+
+        // No gate configured: tier only, no policy status.
+        var plain = await TestSupport.RunCli("scan", LicenseRepo(), "--source", Src, "--format", "cyclonedx-json", "--licenses");
+        Assert.DoesNotContain("tromba:license-policy", plain.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tromba:license-tier", plain.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("MIT OR GPL-3.0")]
+    [InlineData("(MIT)")]
+    [InlineData(",")]
+    public async Task Deny_license_rejects_expressions(string ids)
+    {
+        var r = await TestSupport.RunCli("scan", LicenseRepo(), "--source", Src, "--deny-license", ids);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains("--deny-license", r.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("licenses:\n  deny_licenses: [\"MIT OR GPL-3.0\"]\n", "licenses.deny_licenses[0]")]
+    [InlineData("licenses:\n  deny_licenses: [GPL-3.0-only]\n  allow_licenses: [gpl-3.0]\n", "also listed in licenses.deny_licenses")]
+    [InlineData("licenses:\n  allow:\n    - package: npm:x\n      expires: soon\n", "licenses.allow[0].expires")]
+    public async Task License_policy_config_is_validated(string yaml, string expected)
+    {
+        var repo = LicenseRepo();
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), yaml);
+        var r = await TestSupport.RunCli("scan", repo, "--source", Src);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains(expected, r.Stderr, StringComparison.Ordinal);
+    }
 }
+

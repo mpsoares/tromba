@@ -47,6 +47,19 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 - **Suppressions** match advisory id or alias (case-insensitive), optionally scoped by package (`name` or `eco:name`); active through the `expires` date (UTC), then reported as expired with a warning while the finding reappears.
 - **Baselines** accept any Tromba/Vigil JSON report; findings are keyed by advisory id + ecosystem + package (NuGet case-insensitive) + version + project. `newlyKev` flags existing findings that entered CISA KEV since the baseline.
 - **Licenses** never touch the network: npm lockfile `license` fields and local NuGet `.nuspec` files from `project.assets.json` package folders (`<license>` expression/file or well-known `<licenseUrl>`). SPDX `OR` takes the most permissive branch, `AND` the most restrictive; config `licenses.tiers` overrides and `licenses.allow` exempts packages.
+- **License policy gate.** Exit 1 when any package violates the license policy. Each SPDX leaf is judged in order: `deny_licenses` / `--deny-license` (always violates) > `allow_licenses` / `--allow-license` (exempt from tiers) > `fail_on` / `--fail-on-license` tier. `OR` complies when any branch does, `AND` only when all do. Ids are case-insensitive and canonicalised (`X+` = `X-or-later`, deprecated bare `GPL-2.0` = `GPL-2.0-only`); an exact `id WITH exception` entry beats a base-id entry. Package exceptions (`licenses.allow`) take optional `author` and `expires` (YYYY-MM-DD); expired exceptions warn and exempt nothing, like suppressions. Allow-list-only mode: `fail_on: [permissive, weak-copyleft, strong-copyleft, unknown]` plus `allow_licenses`. Violations carry `rule` (`deny-license` | `fail-on-tier`), `matchedLicense` and `reason` in JSON/table/markdown/html; CycloneDX components carry `tromba:license-tier` and, when a gate ran, `tromba:license-policy` (`compliant` | `violation` | `excepted`) and `tromba:license-policy-rule`.
+
+  ```yaml
+  licenses:
+    fail_on: [strong-copyleft, unknown]
+    deny_licenses: [AGPL-3.0-only, SSPL-1.0]
+    allow_licenses: [LGPL-2.1-only, "GPL-2.0-only WITH Classpath-exception-2.0"]
+    allow:
+      - package: "npm:some-tool"
+        reason: "build-time only, SEC-123"
+        author: "team@example.com"
+        expires: "2027-06-30"
+  ```
 
 ## Design decisions (slice 5)
 

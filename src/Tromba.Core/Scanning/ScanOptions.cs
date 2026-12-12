@@ -19,6 +19,10 @@ public sealed class ScanOptions
     public bool Licenses { get; set; }
     /// <summary>License tiers that fail the policy (permissive, weak-copyleft, strong-copyleft, unknown).</summary>
     public List<string> FailOnLicense { get; set; } = [];
+    /// <summary>SPDX ids that always violate the license policy (--deny-license / licenses.deny_licenses).</summary>
+    public List<string> DenyLicenses { get; set; } = [];
+    /// <summary>SPDX ids exempt from the tier gate (--allow-license / licenses.allow_licenses).</summary>
+    public List<string> AllowLicenses { get; set; } = [];
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
@@ -94,6 +98,8 @@ public sealed class ScanOptions
         FailOnNewOnly = FailOnNewOnly,
         Licenses = Licenses,
         FailOnLicense = FailOnLicense.Count > 0 ? [.. FailOnLicense] : null,
+        DenyLicenses = DenyLicenses.Count > 0 ? [.. DenyLicenses] : null,
+        AllowLicenses = AllowLicenses.Count > 0 ? [.. AllowLicenses] : null,
         ConfigPath = ConfigPath,
         FailOnKev = FailOnKev,
         FailOnEpss = FailOnEpss,

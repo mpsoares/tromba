@@ -344,6 +344,7 @@ public static class CycloneDxRenderer
         public bool AllDev { get; set; } = true;
         public bool HasDev { get; set; }
         public string? License { get; set; }
+        public string? Tier { get; set; }
         public SortedSet<string> Children { get; } = new(StringComparer.Ordinal);
     }
 
@@ -365,8 +366,20 @@ public static class CycloneDxRenderer
             if (o.IsDev is { } dev) { a.HasDev = true; a.AllDev &= dev; } else a.AllDev = false;
             var lic = (o.License ?? o.RawLicense)?.Trim();
             if (a.License is null && !string.IsNullOrEmpty(lic)) a.License = lic;
+            if (a.Tier is null && !string.IsNullOrEmpty(o.LicenseTier)) a.Tier = o.LicenseTier;
             lookup[Key(o.Ecosystem, o.Name, o.ResolvedVersion)] = purl;
             foreach (var d in o.Dependencies ?? []) a.Children.Add(d);
+        }
+
+        // License policy status per component, only when a license gate ran (fail_on tiers or deny list).
+        var eff = r.Metadata.EffectiveOptions;
+        var policyRan = r.Licenses is not null && (eff?.FailOnLicense is { Count: > 0 } || eff?.DenyLicenses is { Count: > 0 });
+        var violationRule = new Dictionary<string, string>(StringComparer.Ordinal);
+        var excepted = new HashSet<string>(StringComparer.Ordinal);
+        if (policyRan)
+        {
+            foreach (var v in r.Licenses!.PolicyViolations ?? []) violationRule.TryAdd(Purl(v.Ecosystem, v.Package, v.ResolvedVersion), v.Rule);
+            foreach (var p in r.Licenses.Packages.Where(p => p.Allowed)) excepted.Add(Purl(p.Ecosystem, p.Name, p.ResolvedVersion));
         }
 
         var root = ReportText.ScopeTitle(r.Metadata.TargetPath) is { Length: > 0 } t ? t : "project";
@@ -410,6 +423,13 @@ public static class CycloneDxRenderer
                 Prop(w, ToolInfo.Name + ":ecosystem", a.Eco);
                 Prop(w, ToolInfo.Name + ":relationship", a.Direct ? "direct" : "transitive");
                 if (a.HasDev) Prop(w, ToolInfo.Name + ":dev", a.AllDev ? "true" : "false");
+                if (a.Tier is not null) Prop(w, ToolInfo.Name + ":license-tier", a.Tier);
+                if (policyRan)
+                {
+                    var hasRule = violationRule.TryGetValue(purl, out var rule);
+                    Prop(w, ToolInfo.Name + ":license-policy", hasRule ? "violation" : excepted.Contains(purl) ? "excepted" : "compliant");
+                    if (hasRule) Prop(w, ToolInfo.Name + ":license-policy-rule", rule!);
+                }
                 w.WriteEndArray();
                 w.WriteEndObject();
             }

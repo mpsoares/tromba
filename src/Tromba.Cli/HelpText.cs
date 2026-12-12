@@ -78,11 +78,15 @@ internal static class HelpText
           --licenses                   Add a license inventory classified into permissive / weak-copyleft /
                                        strong-copyleft / unknown tiers.
           --fail-on-license <tiers>    Comma-separated tiers that fail the policy (implies --licenses).
+          --deny-license <ids>         Comma-separated SPDX ids that always fail the policy (implies --licenses).
+          --allow-license <ids>        Comma-separated SPDX ids exempt from --fail-on-license tiers. Per SPDX leaf:
+                                       deny > allow > tier; OR passes if any branch passes, AND only if all do.
 
         CONFIGURATION
           --config <file>              Explicit config. Otherwise tromba.yaml, then .tromba.yaml, is searched from the
                                        target upward (stops at the repository root). CLI flags override config values.
-                                       Config adds time-bounded suppressions, license tier overrides and allow rules.
+                                       Config adds time-bounded suppressions, license tier overrides and package exceptions
+                                       (licenses.allow, optional expires).
                                        Schema: schemas/config.v1.schema.json.
 
         EXIT CODES
