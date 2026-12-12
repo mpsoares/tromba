@@ -400,6 +400,10 @@ public static class ArgParser
             {
                 throw new UsageException("--split-by does not support --format cyclonedx-json (an SBOM describes the whole target; use --output)");
             }
+            else if (o.Format == ReportFormats.PrComment)
+            {
+                throw new UsageException("--split-by does not support --format pr-comment (one comment summarises the whole change; use --output)");
+            }
         }
 
         if (o.Sources.Count == 0)

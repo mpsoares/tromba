@@ -57,8 +57,9 @@ public static class HtmlRenderer
         Kpi(b, "Critical", s.Critical.ToString(CultureInfo.InvariantCulture), "#dc2626", "#fef2f2");
         Kpi(b, "High", s.High.ToString(CultureInfo.InvariantCulture), "#ea580c", "#fff7ed");
         Kpi(b, "CISA KEV", r.Metrics.KnownExploitedFindings.ToString(CultureInfo.InvariantCulture), "#991b1b", "#fef2f2");
-        Kpi(b, "Quick Wins", $"{plan.QuickWins.Count} pkgs", "#15803d", "#f0fdf4");
-        Kpi(b, "Major Upgrades", $"{plan.MajorUpgrades.Count} pkgs", "#1d4ed8", "#eff6ff");
+        Kpi(b, "Quick Wins", $"{plan.QuickWins} pkgs", "#15803d", "#f0fdf4");
+        Kpi(b, "Major Upgrades", $"{plan.MajorUpgrades} pkgs", "#1d4ed8", "#eff6ff");
+        Kpi(b, "No Fix", $"{plan.NoFix} pkgs", "#6b21a8", "#faf5ff");
         Kpi(b, "Coverage", F1(c.CoveragePercent) + "%", "#334155", "#f8fafc");
         b.A("</tr></table>");
 
@@ -68,9 +69,8 @@ public static class HtmlRenderer
         }
         else
         {
-            Bucket(b, "1. Quick Wins — Direct Patch & Minor Upgrades", "Low breaking-change risk; safe to prioritize immediately.", "#15803d", plan.QuickWins);
-            Bucket(b, "2. Planned Upgrades — Direct Major Version Jumps", "Major version bump required; review release notes for breaking API changes.", "#1d4ed8", plan.MajorUpgrades);
-            Bucket(b, "3. Transitive Dependencies & Unfixable Advisories", "Upgrade parent dependencies, add an explicit pin/override, or evaluate reachability.", "#6b21a8", plan.TransitiveOrUnfixable);
+            Queue(b, plan);
+            Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items);
         }
 
         b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
@@ -149,6 +149,27 @@ public static class HtmlRenderer
             .A($"<div style=\"font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;font-weight:600;\">{Html(label)}</div>")
             .A($"<div style=\"font-size:18px;font-weight:700;color:{fg};margin-top:2px;\">{Html(value)}</div></td>");
 
+    private static void Queue(StringBuilder b, ActionPlan plan)
+    {
+        const string Th = "text-align:left;padding:6px 8px;font-size:11px;color:#475569;text-transform:uppercase;border-bottom:2px solid #cbd5e1;";
+        const string Td = "padding:6px 8px;font-size:13px;border-bottom:1px solid #e2e8f0;vertical-align:top;";
+        b.A("<h2 style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;\">Remediation Queue (highest risk first)</h2>")
+            .A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:10px;\">{Html(Strip(MarkdownRenderer.ActionSummary(plan)))}</div>")
+            .A("<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;margin-bottom:12px;\">")
+            .A($"<tr><th style=\"{Th}\">#</th><th style=\"{Th}\">Priority</th><th style=\"{Th}\">Package</th><th style=\"{Th}\">Version</th><th style=\"{Th}\">Fix</th><th style=\"{Th}\">Change</th></tr>");
+        foreach (var i in plan.Items)
+        {
+            var g = i.Group;
+            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "");
+            var fix = g.TargetFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.TargetFix)}</code>";
+            b.A($"<tr><td style=\"{Td}\">{i.Rank}</td><td style=\"{Td}\"><strong>{Html(i.Priority)}</strong> {Html(sev)}</td><td style=\"{Td}\"><strong>{Html(g.Name)}</strong> <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
+        }
+
+        b.A("</table>");
+    }
+
+    private static string Strip(string md) => md.Replace("`", "", StringComparison.Ordinal);
+
     private static void Bucket(StringBuilder b, string title, string subtitle, string accent, List<ActionItem> items)
     {
         if (items.Count == 0) return;
@@ -169,6 +190,7 @@ public static class HtmlRenderer
             const string Badge = "display:inline-block;font-weight:700;font-size:11px;padding:2px 8px;border-radius:4px;margin-right:6px;";
             b.A("<div style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;overflow:hidden;\">")
                 .A("<div style=\"background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;\">")
+                .A($"<span style=\"{Badge}background:#0f172a;color:#ffffff;\">#{i.Rank}</span>")
                 .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
             if (g.HasKev) b.A($"<span style=\"{Badge}background:#7f1d1d;color:#ffffff;\">CISA KEV</span>");
             if (g.MaxEpss is { } e) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">EPSS {Pct0(e)}</span>");
@@ -181,7 +203,7 @@ public static class HtmlRenderer
                     "major" => ("#fef3c7", "#92400e"),
                     _ => ("#f1f5f9", "#475569"),
                 };
-                b.A($"<span style=\"{Badge}background:{ub};color:{uf};\">{Html(Upper(i.UpgradeType))}</span>");
+                b.A($"<span style=\"{Badge}background:{ub};color:{uf};\">{Html(Upper(i.FixLabel))}</span>");
             }
 
             var target = g.TargetFix is null
@@ -197,7 +219,7 @@ public static class HtmlRenderer
             b.A($" <span style=\"color:#64748b;font-size:12px;\">({Html(g.Ecosystem)} · {Html(g.Relationship)}{(i.IsDev ? " · dev" : "")})</span> &nbsp; <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:4px;\">{Html(g.ResolvedVersion)}</code> &rarr; {target}</div></div>");
 
             b.A("<div style=\"padding:12px 14px;\">")
-                .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {g.AdvisoryCount} advisories ({Html(Chips(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
+                .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {Html(Plural(g.AdvisoryCount, "advisory", "advisories"))} ({Html(Chips(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
             if (g.DependencyPath is { Count: > 0 } dp)
             {
                 b.A($"<div style=\"margin-bottom:8px;font-size:12px;color:#475569;\"><strong>Introduced By:</strong> <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:3px;\">{Html(string.Join(" -> ", dp))}</code></div>");

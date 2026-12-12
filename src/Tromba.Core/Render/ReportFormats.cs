@@ -27,11 +27,12 @@ public static class ReportFormats
     public const string Sarif = "sarif";
     public const string Csv = "csv";
     public const string CycloneDx = "cyclonedx-json";
+    public const string PrComment = "pr-comment";
 
-    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, Html, Sarif, Csv, CycloneDx];
+    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, PrComment, Html, Sarif, Csv, CycloneDx];
 
     /// <summary>Accepted spellings, including aliases (<c>md</c>, <c>cyclonedx</c>).</summary>
-    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, Html, Sarif, Csv, CycloneDx, "cyclonedx"];
+    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, PrComment, Html, Sarif, Csv, CycloneDx, "cyclonedx"];
 
     public static string? Normalize(string value) => value.ToLowerInvariant() switch
     {
@@ -57,6 +58,7 @@ public static class ReportFormats
         Json => JsonReport.Serialize(report),
         Markdown => Utf8(MarkdownRenderer.Render(report, new MarkdownOptions { GroupBy = s.GroupBy, View = s.View, Sort = s.Sort, Limit = s.Limit })),
         ActionMarkdown => Utf8(MarkdownRenderer.RenderAction(report)),
+        PrComment => Utf8(MarkdownRenderer.RenderPrComment(report)),
         Html => Utf8(HtmlRenderer.Render(report)),
         Sarif => Utf8(SarifRenderer.Render(report)),
         Csv => Utf8(CsvRenderer.Render(report)),
