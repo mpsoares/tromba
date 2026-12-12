@@ -242,6 +242,22 @@ public sealed class ReachabilityCliTests
     }
 
     [Fact]
+    public async Task Human_reports_tag_reachability()
+    {
+        var (repo, src) = NuGetRepo();
+        var action = await TestSupport.RunCli("scan", repo, "--source", src, "--reachability", "--format", "action-md", "--fail-on", "none");
+        Assert.Contains("· REACHABLE", action.Stdout, StringComparison.Ordinal);
+        Assert.Contains("· UNREACHABLE", action.Stdout, StringComparison.Ordinal);
+        Assert.Contains("- **Reachability:** `reachable` — Program.Main → Lib.Safe.RunVuln → Lib.Vuln.Parse", action.Stdout, StringComparison.Ordinal);
+        var pr = await TestSupport.RunCli("scan", repo, "--source", src, "--reachability", "--format", "pr-comment", "--fail-on", "none");
+        Assert.Contains("reachability: 1 reachable, 2 in use, 2 unreachable, 1 unknown", pr.Stdout, StringComparison.Ordinal);
+        var html = await TestSupport.RunCli("scan", repo, "--source", src, "--reachability", "--format", "html", "--fail-on", "none");
+        Assert.Contains("UNREACHABLE", html.Stdout, StringComparison.Ordinal);
+        var plain = await TestSupport.RunCli("scan", repo, "--source", src, "--format", "action-md", "--fail-on", "none");
+        Assert.DoesNotContain("REACHABLE", plain.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Without_the_flag_reports_carry_no_reachability()
     {
         var (repo, src) = NuGetRepo();

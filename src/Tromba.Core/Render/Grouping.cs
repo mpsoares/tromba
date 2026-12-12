@@ -22,6 +22,8 @@ public sealed class PackageGroup
     public int FixableCount { get; set; }
     public bool HasKev { get; set; }
     public double? MaxEpss { get; set; }
+    /// <summary>Highest-ranked reachability status across the group's findings (null without --reachability).</summary>
+    public string? Reachability { get; set; }
     /// <summary>Lowest single version satisfying every fixable advisory (the highest recommended fix).</summary>
     public string? TargetFix { get; set; }
     public List<string>? DependencyPath { get; set; }
@@ -89,6 +91,11 @@ public static class Grouping
                 {
                     g.TargetFix = fix;
                 }
+            }
+
+            if (f.Reachability is { } ra && ReachabilityStatuses.Rank(ra.Status) > ReachabilityStatuses.Rank(g.Reachability))
+            {
+                g.Reachability = ra.Status;
             }
 
             if (f.ThreatIntel is { } ti)

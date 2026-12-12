@@ -26,8 +26,7 @@ Spec: `functional_requirements.md` (project files). Reference implementation: Vi
 - [x] **Azure DevOps + release packaging**: `--emit <format>=<file>`, `tromba ado pr-comment` (idempotent thread upsert by marker + author, status follows gate, optional PR status), steps template `ci/azure-pipelines/tromba-scan.yml` (install/restore/cache/scan/SARIF/PR/gate), Azure Artifacts publish pipeline, `release.yml` (pack, 4 single-file RIDs, self-scan gate, CycloneDX SBOM, provenance + SBOM attestations, draft release, opt-in NuGet trusted publishing and ghcr image), chiseled Dockerfile. Version now comes from MSBuild `Version` (tag).
   - [ ] Live validation against a real Azure DevOps org (REST shapes verified against docs, not a live PR).
   - [ ] GitHub Action wrapper (lower priority).
-- [x] **Reachability analysis** (`--reachability`): NuGet IL call graph over built assemblies (System.Reflection.Metadata, RTA), npm import graph + lockfile closure, OSV/GHSA vulnerable-symbol data + `--reachability-symbols`, `--hide-unreachable`, `--ignore-unreachable-in-policy`, `--sort reachability`, config `reachability:`, JSON/table/csv/sarif/TUI.
-  - [ ] Show reachability in markdown / action-md / html (after the reports restructuring lands).
+- [x] **Reachability analysis** (`--reachability`): NuGet IL call graph over built assemblies (System.Reflection.Metadata, RTA), npm import graph + lockfile closure, OSV/GHSA vulnerable-symbol data + `--reachability-symbols`, `--hide-unreachable`, `--ignore-unreachable-in-policy`, `--sort reachability`, config `reachability:`, JSON/table/csv/sarif/TUI, reachability tags in action-md / markdown / pr-comment / html.
   - [ ] npm: follow imports into `node_modules` package code for transitive symbol-level verdicts.
 - [ ] **Known gaps in slice 1**
   - NativeAOT/trimming not enabled (analyzers clean; needs published-build verification once YAML/TUI deps land).
