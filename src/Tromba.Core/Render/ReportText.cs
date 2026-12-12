@@ -8,6 +8,15 @@ namespace Tromba.Render;
 /// <summary>Format-specific escaping for untrusted advisory/path text, plus shared formatting helpers.</summary>
 public static class ReportText
 {
+    /// <summary>Short reachability tag for human reports (" · REACHABLE", " · IN USE", " · UNREACHABLE"; unknown/none → "").</summary>
+    public static string ReachTag(string? status) => status switch
+    {
+        ReachabilityStatuses.Reachable => " · REACHABLE",
+        ReachabilityStatuses.PackageReachable => " · IN USE",
+        ReachabilityStatuses.Unreachable => " · UNREACHABLE",
+        _ => "",
+    };
+
     private const string MarkdownSpecials = "\\`*_[]<>|~#";
 
     /// <summary>Markdown prose/table text: terminal-sanitized, then Markdown and inline-HTML syntax backslash-escaped.</summary>

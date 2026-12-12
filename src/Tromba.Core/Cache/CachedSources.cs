@@ -52,7 +52,7 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
 {
     /// <summary>Versioned: bump when a provider query bug could have cached wrong match lists.</summary>
     public const string CoordNamespace = "advisory-coord-v1";
-    public const string RecordNamespace = "advisory-record-v1";
+    public const string RecordNamespace = "advisory-record-v2";
 
     public string Name => inner.Name;
 

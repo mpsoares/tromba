@@ -234,6 +234,7 @@ public static class MarkdownRenderer
         if (s.Low > 0) sev.Add($"{s.Low} low");
         if (s.Unknown > 0) sev.Add($"{s.Unknown} unknown");
         if (r.Metrics.KnownExploitedFindings > 0) sev.Add($"**{r.Metrics.KnownExploitedFindings} CISA KEV**");
+        if (r.Metrics.Reachability is { } rc) sev.Add($"reachability: {rc.Reachable} reachable, {rc.PackageReachable} in use, {rc.Unreachable} unreachable, {rc.Unknown} unknown");
         b.L(r.Findings.Count == 0
             ? "**No vulnerable package versions** in the assessed scope.  "
             : $"**{Plural(r.Metrics.TotalFindings, "finding", "findings")}** in {Plural(plan.TotalPackages, "package", "packages")}: {string.Join(" · ", sev)}  ");
@@ -280,7 +281,7 @@ public static class MarkdownRenderer
                 b.L("| Severity | Package | Advisory | Fix |\n| --- | --- | --- | --- |");
                 foreach (var f in fresh.Take(MaxListed))
                 {
-                    var fsev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? " " + F1(rs) : "") + (f.ThreatIntel?.KnownExploited == true ? " · KEV" : "");
+                    var fsev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? " " + F1(rs) : "") + (f.ThreatIntel?.KnownExploited == true ? " · KEV" : "") + ReachTag(f.Reachability?.Status);
                     b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.RecommendedFix is { } fx ? $"`>= {MdCode(fx)}`" : "—")} |");
                 }
 
@@ -336,7 +337,7 @@ public static class MarkdownRenderer
         foreach (var i in items.Take(max))
         {
             var g = i.Group;
-            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + (g.BaselineStatus == "new" ? " · NEW" : "");
+            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + (g.BaselineStatus == "new" ? " · NEW" : "") + ReachTag(g.Reachability);
             var fix = g.TargetFix is null ? "—" : $"`>= {MdCode(g.TargetFix)}`";
             var adv = string.Join(", ", i.TopAdvisories.Take(2).Select(a => $"`{MdCode(a.Cve ?? a.Id)}`")) + (g.AdvisoryCount > 2 ? $" +{g.AdvisoryCount - 2}" : "");
             b.L($"| {i.Rank} | **{i.Priority}** {sev} | `{MdCode(g.Name)}` ({Md(g.Ecosystem)}{(i.IsDev ? ", dev" : "")}) | `{MdCode(g.ResolvedVersion)}` | {fix} | {Md(i.FixLabel)} | {adv} |");
@@ -352,13 +353,18 @@ public static class MarkdownRenderer
     {
         var g = i.Group;
         var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · CISA KEV" : "")
-                  + (g.MaxEpss is { } e ? $" · EPSS {Pct0(e)}" : "") + (g.BaselineStatus is { } st ? " · " + Upper(st) : "");
+                  + (g.MaxEpss is { } e ? $" · EPSS {Pct0(e)}" : "") + (g.BaselineStatus is { } st ? " · " + Upper(st) : "") + ReachTag(g.Reachability);
         var target = g.TargetFix is null ? "no published fix" : $"`>= {MdCode(g.TargetFix)}` ({Upper(i.FixLabel)})";
         var role = g.Relationship + (i.IsDev ? ", dev" : "");
         b.L($"### #{i.Rank} [{i.Priority} · {sev}] `{MdCode(g.Name)}` `{MdCode(g.ResolvedVersion)}` → {target}").L();
         b.L($"- **Ecosystem / Scope:** {Md(g.Ecosystem)} ({role}) — **{Plural(g.AdvisoryCount, "advisory", "advisories")}** ({Chips(g.Counts)})");
         if (g.DependencyPath is { Count: > 0 } dp) b.L($"- **Introduced By:** `{MdCode(string.Join(" -> ", dp))}`");
         if (i.Guidance.Length > 0) b.L($"- **Action:** {Md(i.Guidance)}");
+        if (g.Findings.Select(f => f.Reachability).Where(ra => ra is not null).OrderByDescending(ra => ReachabilityStatuses.Rank(ra!.Status)).FirstOrDefault() is { } reach)
+        {
+            b.L($"- **Reachability:** `{MdCode(reach.Status)}`" + (reach.Evidence is { Count: > 0 } ev ? $" — {Md(ev[0])}" : reach.Reason is { } why ? $" — {Md(why)}" : ""));
+        }
+
         if (i.TopAdvisories.Count > 0)
         {
             b.L("- **Key Advisories:**");

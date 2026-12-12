@@ -171,7 +171,7 @@ public static class HtmlRenderer
         foreach (var i in plan.Items)
         {
             var g = i.Group;
-            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "");
+            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + ReachTag(g.Reachability);
             var fix = g.TargetFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.TargetFix)}</code>";
             b.A($"<tr><td style=\"{Td}\">{i.Rank}</td><td style=\"{Td}\"><strong>{Html(i.Priority)}</strong> {Html(sev)}</td><td style=\"{Td}\"><strong>{Html(g.Name)}</strong> <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
         }
@@ -205,6 +205,7 @@ public static class HtmlRenderer
                 .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
             if (g.HasKev) b.A($"<span style=\"{Badge}background:#7f1d1d;color:#ffffff;\">CISA KEV</span>");
             if (g.MaxEpss is { } e) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">EPSS {Pct0(e)}</span>");
+            if (ReachTag(g.Reachability) is { Length: > 0 } rt) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">{Html(rt[3..])}</span>");
             if (i.UpgradeType is not "none")
             {
                 var (ub, uf) = i.UpgradeType switch

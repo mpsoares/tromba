@@ -104,12 +104,30 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 - **Precedence.** Per directory: `npm-shrinkwrap.json` > `package-lock.json` > `pnpm-lock.yaml` > `yarn.lock`. Parse errors: `PNPM_LOCK_PARSE_ERROR`, `YARN_LOCK_PARSE_ERROR`, `NUGET_PACKAGES_CONFIG_PARSE_ERROR`.
 - **Not done.** Container base-image scanning (OSV Debian/Alpine) is deferred: it needs image layer extraction or a registry client, which breaks the zero-dependency/offline constraints without a clear scope. Fix commands follow the inventory: `pnpm add` / `pnpm update -r` + `pnpm.overrides`, `yarn add` / `yarn up -R` + `resolutions`, `Update-Package` / `nuget update` for packages.config; workspace members get the command in the member directory.
 
+## Reachability (`--reachability`)
+
+Opt-in, zero network, reads existing build output and sources only (never builds or runs anything). Each finding and each location gets `reachability: { status, level, symbols, evidence, reason }`:
+
+| status | meaning |
+|---|---|
+| `reachable` | a published vulnerable symbol is statically reached from first-party code (evidence = call chain) |
+| `package-reachable` | package code is reached, but there is no symbol data (or it cannot be evaluated) |
+| `unreachable` | no static path to the package, or to any of its vulnerable symbols |
+| `unknown` | not analyzable: project not built, build-only/analyzer package, package assemblies missing on disk, no JS sources, dev tool not imported |
+
+- **NuGet**: IL walk with `System.Reflection.Metadata` (no new dependency). Roots = every method of the project's built assembly (newest `bin/`, else `obj/`, `artifacts/` layout supported, reference assemblies skipped, TFM folder preferred) and first-party siblings in its output folder. Edges: `call`/`callvirt`/`newobj`/`ldftn`/`ldvirtftn`/`jmp`, field and type tokens, custom-attribute constructors, static constructors; virtual/interface calls by rapid type analysis (overrides in instantiated subtypes); compiler-generated state machines/closures; constructors of types passed as generic arguments or via `ldtoken` (DI/`Activator`). Package assemblies come from `project.assets.json` runtime assets in the NuGet global packages folder. **Build before scanning.**
+- **npm**: dependency-free lexer (comments, strings, templates, regex) extracting ESM `import`/`export … from`, dynamic `import()`, CommonJS `require()` and TS `import x = require()`; type-only imports ignored. Named imports, destructured requires and member accesses on namespace/default bindings give the used exports; a binding that escapes (passed around, called, `export *`, dynamic import) blocks an `unreachable` verdict. Packages referenced by string literal (plugin conventions) or invoked from `package.json` scripts count as used; the lockfile dependency closure of used packages is `package-reachable` (code inside `node_modules` is not analyzed).
+- **Symbol data**: OSV `affected[].ecosystem_specific|database_specific` (`imports[].symbols`, `affected_functions`, `vulnerable_functions`) and GHSA `vulnerabilities[].vulnerable_functions`. These are rare for NuGet/npm today, so most verdicts are package-level; `--reachability-symbols <file>` adds your own (`{"GHSA-…": ["Ns.Type.Method"], "CVE-…": {"package": "lodash", "symbols": ["template"]}}`).
+- **Use**: `--hide-unreachable` (display), `--ignore-unreachable-in-policy` (gate; `--fail-on-kev` still fails on unreachable KEV findings), `--sort reachability`; config `reachability: { enabled, symbols, hide_unreachable, ignore_unreachable_in_policy }`. Each implies `--reachability`.
+- **Not modelled**: reflection by string, dynamic assembly loading, host/framework conventions that activate types without IL references, native interop, code inside npm packages. `unreachable` means "no static path found", not "not exploitable".
+
 ## Layout
 
 ```
 src/Tromba.Core      Cache (disk cache, cached provider/enricher), Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
                      Config (YAML subset, config model/merge, editor, init template), Engine (severity, CVSS, findings, filters,
-                     policy, suppressions, baseline, licenses), Render (json, table, markdown, action-md, pr-comment, html, sarif, csv, cyclonedx, split reports), Scanning (pipeline), Restore (opt-in dotnet restore)
+                     policy, suppressions, baseline, licenses), Render (json, table, markdown, action-md, pr-comment, html, sarif, csv, cyclonedx, split reports), Scanning (pipeline), Restore (opt-in dotnet restore),
+                     Reachability (IL call graph, JS import scanner, vulnerable-symbol data)
 src/Tromba.Cli       tromba executable: argument parsing, init/cache commands, interactive UI (Tui/), stream contract, exit codes
 tests/Tromba.Tests   xunit.v3 on Microsoft.Testing.Platform; offline fixtures under Fixtures/
 schemas/             report.v1.schema.json, config.v1.schema.json

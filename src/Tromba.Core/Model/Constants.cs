@@ -117,3 +117,34 @@ public static class ToolInfo
     /// </summary>
     public const string SchemaVersion = "1.4.0";
 }
+
+/// <summary>Static reachability verdicts (opt-in <c>--reachability</c>).</summary>
+public static class ReachabilityStatuses
+{
+    /// <summary>A published vulnerable symbol is statically reached from first-party code.</summary>
+    public const string Reachable = "reachable";
+    /// <summary>Package code is statically reached, but no vulnerable-symbol data exists (or it cannot be evaluated) for this advisory.</summary>
+    public const string PackageReachable = "package-reachable";
+    /// <summary>No static path from first-party code to the package (or to any published vulnerable symbol).</summary>
+    public const string Unreachable = "unreachable";
+    /// <summary>Analysis was not possible (no build output, no sources, build-time-only package, ...).</summary>
+    public const string Unknown = "unknown";
+
+    public static readonly string[] All = [Reachable, PackageReachable, Unknown, Unreachable];
+
+    /// <summary>Rollup / sort rank: reachable &gt; package-reachable &gt; unknown &gt; unreachable.</summary>
+    public static int Rank(string? status) => status switch
+    {
+        Reachable => 4,
+        PackageReachable => 3,
+        Unknown => 2,
+        Unreachable => 1,
+        _ => 0,
+    };
+}
+
+public static class ReachabilityLevels
+{
+    public const string Symbol = "symbol";
+    public const string Package = "package";
+}

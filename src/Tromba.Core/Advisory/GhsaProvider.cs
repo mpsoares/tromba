@@ -286,6 +286,7 @@ public sealed class GhsaProvider(AdvisoryHttp http, Func<DateTimeOffset> clock, 
                     PackageName = JsonUtil.Str(pkg, "name").Trim(),
                     Ranges = fixedVersion is null ? [] : [new RawRange("SEMVER", [new RawRangeEvent("0", null, null, null), new RawRangeEvent(null, fixedVersion, null, null)])],
                     DatabaseSource = sourceUrl,
+                    VulnerableSymbols = Reachability.VulnerableSymbols.Normalize(JsonUtil.StringArray(v, "vulnerable_functions")),
                 });
             }
         }

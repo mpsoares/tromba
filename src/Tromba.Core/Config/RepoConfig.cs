@@ -68,6 +68,14 @@ public sealed class LicenseAllowRule
     public string? Expires { get; set; }
 }
 
+public sealed class ReachabilityConfig
+{
+    public bool? Enabled { get; set; }
+    public string? Symbols { get; set; }
+    public bool? HideUnreachable { get; set; }
+    public bool? IgnoreUnreachableInPolicy { get; set; }
+}
+
 public sealed class LicenseConfig
 {
     public bool? Enabled { get; set; }
@@ -106,6 +114,7 @@ public sealed class RepoConfig
     public PolicyConfig Policy { get; set; } = new();
     public List<SuppressionRule> Suppressions { get; set; } = [];
     public LicenseConfig Licenses { get; set; } = new();
+    public ReachabilityConfig Reachability { get; set; } = new();
 
     /// <summary>Discovered or explicit config path (null when none applies) plus non-fatal warnings.</summary>
     public sealed record Located(string? Path, IReadOnlyList<string> Warnings);
@@ -207,6 +216,7 @@ public sealed class RepoConfig
                 case "policy": cfg.Policy = ReadPolicy(r, value); break;
                 case "suppressions": cfg.Suppressions = ReadSuppressions(r, value); break;
                 case "licenses": cfg.Licenses = ReadLicenses(r, value); break;
+                case "reachability": cfg.Reachability = ReadReachability(r, value); break;
                 default: throw r.Unknown(value, "", key);
             }
         }
@@ -292,6 +302,25 @@ public sealed class RepoConfig
         }
 
         return list;
+    }
+
+    private static ReachabilityConfig ReadReachability(Reader r, YamlNode node)
+    {
+        var c = new ReachabilityConfig();
+        foreach (var (key, v) in r.Map(node, "reachability"))
+        {
+            var path = "reachability." + key;
+            switch (key)
+            {
+                case "enabled": c.Enabled = r.Bool(v, path); break;
+                case "symbols": c.Symbols = r.Str(v, path); break;
+                case "hide_unreachable": c.HideUnreachable = r.Bool(v, path); break;
+                case "ignore_unreachable_in_policy": c.IgnoreUnreachableInPolicy = r.Bool(v, path); break;
+                default: throw r.Unknown(v, "reachability", key);
+            }
+        }
+
+        return c;
     }
 
     private static LicenseConfig ReadLicenses(Reader r, YamlNode node)
@@ -424,9 +453,9 @@ public sealed class RepoConfig
             throw E($"invalid filters.group_by \"{Filters.GroupBy}\" (expected finding, package, or project)");
         }
 
-        if (Norm(Filters.Sort) is { } sr && sr is not ("cvss" or "severity" or "package" or "count" or "epss"))
+        if (Norm(Filters.Sort) is { } sr && sr is not ("cvss" or "severity" or "package" or "count" or "epss" or "reachability"))
         {
-            throw E($"invalid filters.sort \"{Filters.Sort}\" (expected cvss, severity, package, count, or epss)");
+            throw E($"invalid filters.sort \"{Filters.Sort}\" (expected cvss, severity, package, count, epss, or reachability)");
         }
 
         if (Norm(Policy.FailOn) is { } fo && fo is not ("low" or "medium" or "high" or "critical" or "none"))

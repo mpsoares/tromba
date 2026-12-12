@@ -69,6 +69,11 @@ public static class TableRenderer
             Line($"Baseline: new {bs.NewCount}  existing {bs.ExistingCount}  resolved {bs.ResolvedCount}{(bs.NewlyKevCount > 0 ? $"  newly KEV {bs.NewlyKevCount}" : "")}  (vs {TerminalText.Sanitize(bs.BaselinePath)})");
         }
 
+        if (met.Reachability is { } rc)
+        {
+            Line($"Reachability: reachable {rc.Reachable}  package-reachable {rc.PackageReachable}  unreachable {rc.Unreachable}  unknown {rc.Unknown}  (static; see Boundary)");
+        }
+
         if (r.SuppressedFindings is { Count: > 0 } || r.ExpiredSuppressions is { Count: > 0 })
         {
             Line($"Suppressions: {r.SuppressedFindings?.Count ?? 0} finding(s) suppressed, {r.ExpiredSuppressions?.Count ?? 0} expired rule(s)");
@@ -101,6 +106,7 @@ public static class TableRenderer
         else
         {
             var baselined = r.BaselineSummary is not null;
+            var reach = met.Reachability is not null;
             var rows = shown.Select(f => new[]
             {
                 f.Severity.Normalized,
@@ -113,9 +119,10 @@ public static class TableRenderer
                 f.Locations.Count.ToString(CultureInfo.InvariantCulture),
                 Intel(f.ThreatIntel),
                 f.BaselineStatus is null ? "-" : f.BaselineStatus + (f.NewlyKev ? ",newly-kev" : ""),
-            }).Select(row => row.Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined)).ToArray()).ToList();
-            string[] header = new[] { "SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL", "BASELINE" }
-                .Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined)).ToArray();
+                f.Reachability?.Status ?? "-",
+            }).Select(row => row.Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined) && (i != 10 || reach)).ToArray()).ToList();
+            string[] header = new[] { "SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL", "BASELINE", "REACH" }
+                .Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined) && (i != 10 || reach)).ToArray();
             var widths = header.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
             widths[2] = Math.Min(widths[2], 48);
             widths[5] = Math.Min(widths[5], 32);
@@ -152,6 +159,15 @@ public static class TableRenderer
                     if (f.ThreatIntel?.EpssScore is { } es)
                     {
                         Line($"    EPSS: {es.ToString("0.#####", CultureInfo.InvariantCulture)} (percentile {(f.ThreatIntel.EpssPercentile ?? 0).ToString("0.#####", CultureInfo.InvariantCulture)}){(f.ThreatIntel.EpssDate is null ? "" : $" as of {TerminalText.Sanitize(f.ThreatIntel.EpssDate)}")}");
+                    }
+
+                    if (f.Reachability is { } ra)
+                    {
+                        Line($"    reachability: {ra.Status}{(ra.Level is null ? "" : $" ({ra.Level} level)")}{(ra.Reason is null ? "" : $": {TerminalText.Sanitize(ra.Reason)}")}");
+                        foreach (var ev in ra.Evidence ?? [])
+                        {
+                            Line($"      {TerminalText.Sanitize(ev)}");
+                        }
                     }
                 }
 

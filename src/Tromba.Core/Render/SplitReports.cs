@@ -146,7 +146,7 @@ public static class SplitReports
         sub.Metadata = baseReport.Metadata.ShallowClone();
         sub.Metadata.TargetPath = scopeKey;
         sub.Findings = findings;
-        sub.Metrics = MetricsCalculator.Compute(findings, findings.Count);
+        sub.Metrics = MetricsCalculator.Compute(findings, findings.Count, baseReport.Metrics.Reachability is not null);
         return sub;
     }
 

@@ -16,6 +16,7 @@ public sealed class FilterOptions
     public bool ExcludeTestProjects { get; init; }
     public bool QuickWinsOnly { get; init; }
     public bool DirectOnly { get; init; }
+    public bool HideUnreachable { get; init; }
 }
 
 public static class FindingFilter
@@ -47,6 +48,10 @@ public static class FindingFilter
                         f = f.ShallowClone();
                         f.Locations = prod;
                         (f.DependencyContext, f.DependencyPath) = FindingEngine.SummarizeContext(prod);
+                        if (f.Reachability is { } r)
+                        {
+                            f.Reachability = Reachability.ReachabilityAnalyzer.Rollup(prod, r.Symbols ?? []);
+                        }
                     }
                 }
             }
@@ -55,6 +60,7 @@ public static class FindingFilter
             if (opts.ExcludeOptional && f.DependencyContext.IsOptional == true) continue;
             if (opts.QuickWinsOnly && !Remediation.IsQuickWin(f.IsFixable, f.UpgradeType)) continue;
             if (opts.DirectOnly && f.DependencyContext.Relationship != DependencyRelationships.Direct) continue;
+            if (opts.HideUnreachable && f.Reachability?.Status == ReachabilityStatuses.Unreachable) continue;
             result.Add(f);
         }
 
@@ -64,7 +70,7 @@ public static class FindingFilter
 
 public static class FindingSorter
 {
-    public static readonly string[] Modes = ["cvss", "severity", "package", "count", "epss"];
+    public static readonly string[] Modes = ["cvss", "severity", "package", "count", "epss", "reachability"];
 
     /// <summary>Stable deterministic sort; "count" applies to grouped views and falls back to "cvss" for flat findings.</summary>
     public static List<Finding> Sort(IEnumerable<Finding> findings, string? mode)
@@ -83,6 +89,12 @@ public static class FindingSorter
     private static int Compare(Finding a, Finding b, string mode)
     {
         int c;
+        if (mode == "reachability")
+        {
+            c = ReachabilityStatuses.Rank(b.Reachability?.Status).CompareTo(ReachabilityStatuses.Rank(a.Reachability?.Status));
+            if (c != 0) return c;
+        }
+
         if (mode == "epss")
         {
             var ak = a.ThreatIntel?.KnownExploited == true;
@@ -123,7 +135,7 @@ public static class FindingSorter
 
 public static class MetricsCalculator
 {
-    public static Metrics Compute(IReadOnlyList<Finding> displayed, int totalBeforeFilter)
+    public static Metrics Compute(IReadOnlyList<Finding> displayed, int totalBeforeFilter, bool reachability = false)
     {
         var m = new Metrics
         {
@@ -170,6 +182,22 @@ public static class MetricsCalculator
 
             if (f.TestOnly) m.TestOnlyFindings++;
             if (f.ThreatIntel?.KnownExploited == true) m.KnownExploitedFindings++;
+            if (reachability)
+            {
+                m.Reachability ??= new ReachabilityCounts();
+                switch (f.Reachability?.Status)
+                {
+                    case ReachabilityStatuses.Reachable: m.Reachability.Reachable++; break;
+                    case ReachabilityStatuses.PackageReachable: m.Reachability.PackageReachable++; break;
+                    case ReachabilityStatuses.Unreachable: m.Reachability.Unreachable++; break;
+                    default: m.Reachability.Unknown++; break;
+                }
+            }
+        }
+
+        if (reachability)
+        {
+            m.Reachability ??= new ReachabilityCounts();
         }
 
         m.UniqueAdvisories = advisories.Count;
@@ -191,6 +219,7 @@ public sealed class PolicyOptions
     public bool FailOnUnassessed { get; init; }
     public double MinCoverage { get; init; }
     public bool FailOnNewOnly { get; init; }
+    public bool IgnoreUnreachableInPolicy { get; init; }
 }
 
 public static class PolicyEvaluator
@@ -221,6 +250,13 @@ public static class PolicyEvaluator
 
             if (opts.FailOnFixableOnly && !f.IsFixable) continue;
             if (opts.IgnoreDevInPolicy && devOnly) continue;
+            if (opts.IgnoreUnreachableInPolicy && f.Reachability?.Status == ReachabilityStatuses.Unreachable)
+            {
+                // Static unreachability is not proof: a known-exploited vulnerability still fails --fail-on-kev.
+                if (opts.FailOnKev && f.ThreatIntel?.KnownExploited == true) return PolicyStatuses.Fail;
+                continue;
+            }
+
             if (opts.FailOnKev && f.ThreatIntel?.KnownExploited == true) return PolicyStatuses.Fail;
             if (opts.FailOnEpss > 0 && f.ThreatIntel?.EpssScore >= opts.FailOnEpss) return PolicyStatuses.Fail;
             if (f.Severity.Normalized == Severities.Unknown)

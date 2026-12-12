@@ -62,6 +62,34 @@ public static class ProjectAssetsParser
                 return packageFolders.Select(f => Path.Combine(f, rel.Replace('/', Path.DirectorySeparatorChar), name.ToLowerInvariant() + ".nuspec")).ToList();
             }
 
+            // Runtime (fallback: compile) assets of a target entry, resolved under every package folder. "_._" placeholders
+            // mean "nothing for this TFM", so an entry with only placeholders yields an empty list (build-only package).
+            List<string>? Assemblies(string pkKey, string name, string version, JsonElement entry)
+            {
+                if (packageFolders.Count == 0)
+                {
+                    return null;
+                }
+
+                var keys = JsonUtil.ObjectProps(entry, "runtime").Select(p => p.Name).ToList();
+                if (keys.Count == 0)
+                {
+                    keys = JsonUtil.ObjectProps(entry, "compile").Select(p => p.Name).ToList();
+                }
+
+                var rel = libraryPaths.GetValueOrDefault(pkKey, "");
+                if (rel.Length == 0)
+                {
+                    rel = name.ToLowerInvariant() + "/" + version.ToLowerInvariant();
+                }
+
+                rel = rel.Replace('\\', '/');
+                return keys
+                    .Where(k => k.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(k => packageFolders.Select(f => Path.Combine(f, (rel + "/" + k).Replace('/', Path.DirectorySeparatorChar))))
+                    .ToList();
+            }
+
             // TFM aliases (".NETCoreApp,Version=v8.0" -> "net8.0") and direct dependency sets keyed by lower-cased TFM key/alias.
             var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
             var directByTfm = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -243,6 +271,7 @@ public static class ProjectAssetsParser
                         DependencyPath = !direct && paths.TryGetValue(lower, out var path) ? [.. path] : null,
                         Dependencies = graph.ResolvedChildren(lower),
                         NuspecCandidates = packageFolders.Count > 0 ? Nuspecs(p.Name, name, version) : null,
+                        AssemblyCandidates = Assemblies(p.Name, name, version, p.Value),
                     });
                 }
             }
