@@ -77,7 +77,7 @@ public static class Discoverer
             var lower = Path.GetFileName(absTarget).ToLowerInvariant();
             if (!(lower.EndsWith(".csproj", StringComparison.Ordinal) || lower is "package.json" or "packages.config" or "yarn.lock" or "pnpm-lock.yaml"))
             {
-                throw new TargetException($"unsupported target file \"{opts.Target}\"; expected a directory, *.csproj, or package.json");
+                throw new TargetException($"unsupported target file \"{opts.Target}\"; expected a directory, *.csproj, package.json, packages.config, yarn.lock or pnpm-lock.yaml");
             }
 
             Classify(absTarget);
@@ -116,19 +116,7 @@ public static class Discoverer
             var rel = FileUtil.DisplayPath(root, p);
             if (Excluded(rel, Ecosystems.NuGet)) continue;
             packagesConfigDirs.Add(Path.GetDirectoryName(p)!);
-            res.Coverage.Add(new CoverageItem { ProjectPath = rel, InventoryPath = rel, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Unsupported, Reason = "legacy NuGet packages.config is not supported" });
-        }
-
-        var unsupportedNpmDirs = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (files, label) in new[] { (found.YarnLock, "yarn.lock"), (found.PnpmLock, "pnpm-lock.yaml") })
-        {
-            foreach (var p in files)
-            {
-                var rel = FileUtil.DisplayPath(root, p);
-                if (Excluded(rel, Ecosystems.Npm)) continue;
-                unsupportedNpmDirs.Add(Path.GetDirectoryName(p)!);
-                res.Coverage.Add(new CoverageItem { ProjectPath = rel, InventoryPath = rel, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Unsupported, Reason = $"{label} is not supported" });
-            }
+            ProcessPackagesConfig(p, root, res);
         }
 
         foreach (var csproj in found.Csproj)
@@ -145,9 +133,30 @@ public static class Discoverer
         });
 
         var coveredWorkspaceDirs = new HashSet<string>(StringComparer.Ordinal);
+        var handledNpmDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var pkgJson in found.PackageJson)
         {
-            ProcessPackageJson(pkgJson, root, res, coveredWorkspaceDirs, unsupportedNpmDirs, Excluded);
+            handledNpmDirs.Add(Path.GetDirectoryName(pkgJson)!);
+            ProcessPackageJson(pkgJson, root, res, coveredWorkspaceDirs, Excluded);
+        }
+
+        // yarn.lock / pnpm-lock.yaml without a discovered package.json (single-file target, or lockfile-only directory).
+        foreach (var lockFile in found.PnpmLock.Concat(found.YarnLock).Order(StringComparer.Ordinal))
+        {
+            var dir = Path.GetDirectoryName(lockFile)!;
+            if (!handledNpmDirs.Add(dir) || coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)))
+            {
+                continue;
+            }
+
+            var siblingManifest = Path.Combine(dir, "package.json");
+            var display = File.Exists(siblingManifest) ? siblingManifest : lockFile;
+            if (Excluded(FileUtil.DisplayPath(root, display), Ecosystems.Npm))
+            {
+                continue;
+            }
+
+            ProcessNpmLock(display, File.Exists(siblingManifest) ? siblingManifest : null, lockFile, root, res, coveredWorkspaceDirs);
         }
 
         res.Coverage.RecomputePercent();
@@ -225,9 +234,12 @@ public static class Discoverer
 
         if (!info.IsSdkStyle && !info.HasPackageReferences && !assetsExists && lockPath is null)
         {
-            var reason = packagesConfigDirs.Contains(info.ProjectDir)
-                ? "legacy non-SDK .csproj using packages.config is not supported"
-                : "legacy non-SDK .csproj without PackageReference is not supported (requires SDK-style or PackageReference)";
+            if (packagesConfigDirs.Contains(info.ProjectDir))
+            {
+                return; // assessed through its packages.config
+            }
+
+            const string reason = "legacy non-SDK .csproj without PackageReference or packages.config is not supported (requires SDK-style, PackageReference or packages.config)";
             res.Coverage.Add(new CoverageItem { ProjectPath = relProj, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Unsupported, Reason = reason });
             return;
         }
@@ -304,7 +316,7 @@ public static class Discoverer
         });
     }
 
-    private static void ProcessPackageJson(string pkgJson, string root, DiscoveryResult res, HashSet<string> coveredWorkspaceDirs, HashSet<string> unsupportedNpmDirs, Func<string, string, bool> excluded)
+    private static void ProcessPackageJson(string pkgJson, string root, DiscoveryResult res, HashSet<string> coveredWorkspaceDirs, Func<string, string, bool> excluded)
     {
         var relProj = FileUtil.DisplayPath(root, pkgJson);
         if (excluded(relProj, Ecosystems.Npm))
@@ -313,15 +325,10 @@ public static class Discoverer
         }
 
         var dir = Path.GetDirectoryName(pkgJson)!;
-        var shrinkwrap = Path.Combine(dir, "npm-shrinkwrap.json");
-        var pkgLock = Path.Combine(dir, "package-lock.json");
-        var (lockPath, kind) = File.Exists(shrinkwrap) ? (shrinkwrap, "npm-shrinkwrap.json")
-            : File.Exists(pkgLock) ? (pkgLock, "package-lock.json")
-            : ((string?)null, "");
-
+        var lockPath = NpmLockfiles.Select(n => Path.Combine(dir, n)).FirstOrDefault(File.Exists);
         if (lockPath is null)
         {
-            if (coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)) || unsupportedNpmDirs.Contains(dir))
+            if (coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)))
             {
                 return;
             }
@@ -331,17 +338,43 @@ public static class Discoverer
                 ProjectPath = relProj,
                 Ecosystem = Ecosystems.Npm,
                 Status = CoverageStatuses.Unassessed,
-                Reason = "missing package-lock.json or npm-shrinkwrap.json",
-                Instructions = $"Run 'npm install --package-lock-only' in the directory containing \"{relProj}\" to generate package-lock.json (lockfileVersion 2 or 3).",
+                Reason = "missing lockfile (package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml or yarn.lock)",
+                Instructions = $"Run 'npm install --package-lock-only' (or 'pnpm install --lockfile-only' / 'yarn install --mode=update-lockfile') in the directory containing \"{relProj}\" to generate a lockfile.",
             });
             return;
         }
 
+        ProcessNpmLock(pkgJson, pkgJson, lockPath, root, res, coveredWorkspaceDirs);
+    }
+
+    /// <summary>Lockfile precedence within one directory: npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml, yarn.lock.</summary>
+    private static readonly string[] NpmLockfiles = ["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
+
+    private static void ProcessNpmLock(string projectFile, string? pkgJson, string lockPath, string root, DiscoveryResult res, HashSet<string> coveredWorkspaceDirs)
+    {
+        var relProj = FileUtil.DisplayPath(root, projectFile);
         var relLock = FileUtil.DisplayPath(root, lockPath);
+        var kind = Path.GetFileName(lockPath).ToLowerInvariant();
+        if (kind == "yarn.lock" && pkgJson is null)
+        {
+            res.Coverage.Add(new CoverageItem
+            {
+                ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Unassessed,
+                Reason = "yarn.lock without a sibling package.json (direct dependencies cannot be determined)",
+                Instructions = "Scan the directory containing both package.json and yarn.lock.",
+            });
+            return;
+        }
+
         InventoryParseResult parsed;
         try
         {
-            parsed = NpmLockfileParser.Parse(lockPath, pkgJson, relProj, relLock, kind);
+            parsed = kind switch
+            {
+                "pnpm-lock.yaml" => PnpmLockParser.Parse(lockPath, relProj, relLock),
+                "yarn.lock" => YarnLockParser.Parse(lockPath, pkgJson, relProj, relLock),
+                _ => NpmLockfileParser.Parse(lockPath, pkgJson, relProj, relLock, kind),
+            };
         }
         catch (UnsupportedLockfileException ex)
         {
@@ -351,7 +384,8 @@ public static class Discoverer
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Failed, Reason = ex.Message });
-            res.OperationalErrors.Add(new OperationalError { Code = "NPM_LOCK_PARSE_ERROR", Scope = relLock, Message = ex.Message });
+            var code = kind switch { "pnpm-lock.yaml" => "PNPM_LOCK_PARSE_ERROR", "yarn.lock" => "YARN_LOCK_PARSE_ERROR", _ => "NPM_LOCK_PARSE_ERROR" };
+            res.OperationalErrors.Add(new OperationalError { Code = code, Scope = relLock, Message = ex.Message });
             return;
         }
 
@@ -364,6 +398,57 @@ public static class Discoverer
         res.Occurrences.AddRange(parsed.Occurrences);
         res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
         res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Assessed });
+    }
+
+    private static void ProcessPackagesConfig(string configPath, string root, DiscoveryResult res)
+    {
+        var dir = Path.GetDirectoryName(configPath)!;
+        string[] siblings;
+        try
+        {
+            siblings = Directory.GetFiles(dir, "*.csproj").Order(StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            siblings = [];
+        }
+
+        var csproj = siblings.FirstOrDefault();
+        var relInv = FileUtil.DisplayPath(root, configPath);
+        var relProj = csproj is null ? relInv : FileUtil.DisplayPath(root, csproj);
+        var isTest = false;
+        if (csproj is not null)
+        {
+            try
+            {
+                isTest = NuGetProjectInspector.Inspect(csproj, root).IsTestProject;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Xml.XmlException)
+            {
+                // Test detection is best-effort; the packages.config stays authoritative for the inventory.
+            }
+        }
+
+        InventoryParseResult parsed;
+        try
+        {
+            parsed = PackagesConfigParser.Parse(configPath, root, relProj, relInv, isTest);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relInv, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Failed, Reason = ex.Message });
+            res.OperationalErrors.Add(new OperationalError { Code = "NUGET_PACKAGES_CONFIG_PARSE_ERROR", Scope = relInv, Message = ex.Message });
+            return;
+        }
+
+        res.AssessedFiles.Add(parsed.InventoryFile);
+        res.Occurrences.AddRange(parsed.Occurrences);
+        res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
+        res.Coverage.Add(new CoverageItem
+        {
+            ProjectPath = relProj, InventoryPath = relInv, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Assessed,
+            Reason = "assessed via legacy packages.config (flat list: every package is reported as direct)",
+        });
     }
 
     private static void SortResult(DiscoveryResult res)

@@ -66,7 +66,7 @@ public sealed class RestoreTests
         Assert.StartsWith("dotnet restore failed: dotnet restore exited with code 1", item.GetProperty("reason").GetString(), StringComparison.Ordinal);
         var err = Assert.Single(root.GetProperty("operationalErrors").EnumerateArray(), e => e.GetProperty("code").GetString() == "DOTNET_RESTORE_FAILED");
         Assert.Equal("src/NoRestore/NoRestore.csproj", err.GetProperty("scope").GetString());
-        Assert.Equal(5, root.GetProperty("coverage").GetProperty("assessed").GetInt32()); // siblings unaffected
+        Assert.Equal(7, root.GetProperty("coverage").GetProperty("assessed").GetInt32()); // siblings unaffected
         Assert.Equal(8, root.GetProperty("findings").GetArrayLength());
     }
 

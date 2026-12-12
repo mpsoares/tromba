@@ -229,7 +229,7 @@ public class CliTests
         File.WriteAllText(Path.Combine(advDir, "none.json"), "[]");
         var r = await TestSupport.RunCli("scan", repo, "--source", "local:" + advDir);
         Assert.Equal(0, r.ExitCode);
-        Assert.Contains("No known vulnerabilities found in 5 assessed inventories against Local (", r.Stdout, StringComparison.Ordinal);
+        Assert.Contains("No known vulnerabilities found in 7 assessed inventories against Local (", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("2026-01-02T03:04:05Z", r.Stdout, StringComparison.Ordinal);
     }
 
