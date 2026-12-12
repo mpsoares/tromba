@@ -2,7 +2,7 @@
 
 NuGet + npm dependency vulnerability assessment for .NET 10 (Windows/Linux). CLI for CI gates, TUI for triage (planned). Functional parity target: Vigil (Go).
 
-> Status: **slice 3 – threat intel**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment with filters, `--sort epss` and policy gates, `table`/`json` output, full discovery/parsing/finding engine/policy. Cache, config, baselines, suppressions, licenses, other renderers and the TUI are tracked in [TODO.md](TODO.md).
+> Status: **slice 4 – config & triage**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment, repository config (`tromba.yaml` / `.tromba.yaml`), time-bounded suppressions, baselines (`--baseline`, `--fail-on-new-only`), license inventory and gates (`--licenses`, `--fail-on-license`), `--group-by package|project`, `tromba init`, `table`/`json` output. Cache, other renderers and the TUI are tracked in [TODO.md](TODO.md).
 
 ## Quick start
 
@@ -12,6 +12,12 @@ dotnet run --project src/Tromba.Cli -- scan <repo> --source local:<osv-json-file
 
 ```
 tromba scan . --source local:./advisories --min-severity high --view detailed --show-coverage gaps
+```
+
+```
+tromba init                      # writes a commented, validated .tromba.yaml (detects nuget/npm/all)
+tromba scan . --format json --output base.json
+tromba scan . --baseline base.json --fail-on-new-only --fail-on-license strong-copyleft,unknown
 ```
 
 Exit codes: `0` complete + pass, `1` complete + policy fail, `2` partial/failed assessment, usage/target error, zero assessable projects, or output write failure (`2` always wins over `1`). Reports go to stdout only; warnings/errors to stderr.
@@ -33,14 +39,24 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 - **Zero execution / zero mutation.** Scans read files only; no MSBuild, `dotnet`, `npm` or `node`; nothing is written inside the target. `--output` writes via same-directory temp file + atomic replace.
 - **CVSS.** v3.0/v3.1 base scores computed from vectors (FIRST Roundup semantics). CVSS v4.0 scoring is pending: v4-only vectors fall back to numeric/qualitative candidates.
 
+## Design decisions (slice 4)
+
+- **Config format.** Vigil's keys with `tromba` names: `tromba.yaml` wins over `.tromba.yaml` (a warning names both), searched from the target upward and stopping at the directory containing `.git`; `--config` overrides discovery. Explicit CLI flags always win; list values (`exclude_*`) are merged config-first. Relative `baseline` and `local:` paths in a config resolve against the config file's directory (guess: Vigil resolves them against the CWD; config-relative is safer for CI). `schemas/config.v1.schema.json` is published for editor completion.
+- **YAML subset, no dependency.** A strict in-house parser for the subset configs need (block/flow maps and sequences, quoted scalars, comments). Anchors, aliases, tags, block scalars, multi-document files and tabs are rejected with line numbers; booleans/numbers must be unquoted. The editor (used by the future TUI and `init`) rewrites single lines in place, so comments and layout survive, and re-validates before an atomic save. Chosen over YamlDotNet to keep zero runtime dependencies and get exact comment preservation.
+- **Not yet consumed config keys.** `allow_restore`, `cache_dir`, `cache_ttl` are validated and accepted with a stderr warning until slices 5/7.
+- **Suppressions** match advisory id or alias (case-insensitive), optionally scoped by package (`name` or `eco:name`); active through the `expires` date (UTC), then reported as expired with a warning while the finding reappears.
+- **Baselines** accept any Tromba/Vigil JSON report; findings are keyed by advisory id + ecosystem + package (NuGet case-insensitive) + version + project. `newlyKev` flags existing findings that entered CISA KEV since the baseline.
+- **Licenses** never touch the network: npm lockfile `license` fields and local NuGet `.nuspec` files from `project.assets.json` package folders (`<license>` expression/file or well-known `<licenseUrl>`). SPDX `OR` takes the most permissive branch, `AND` the most restrictive; config `licenses.tiers` overrides and `licenses.allow` exempts packages.
+
 ## Layout
 
 ```
 src/Tromba.Core      Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
-                     Engine (severity, CVSS, findings, filters, policy), Render (json, table), Scanning (pipeline)
-src/Tromba.Cli       tromba executable: argument parsing, stream contract, exit codes
+                     Config (YAML subset, config model/merge, editor, init template), Engine (severity, CVSS, findings, filters,
+                     policy, suppressions, baseline, licenses), Render (json, table, grouping), Scanning (pipeline)
+src/Tromba.Cli       tromba executable: argument parsing, init command, stream contract, exit codes
 tests/Tromba.Tests   xunit.v3 on Microsoft.Testing.Platform; offline fixtures under Fixtures/
-schemas/             report.v1.schema.json
+schemas/             report.v1.schema.json, config.v1.schema.json
 ```
 
 ## Tests

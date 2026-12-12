@@ -18,6 +18,7 @@ public static class NpmLockfileParser
         public bool Dev;
         public bool Optional;
         public bool DevOptional;
+        public string? License;
         public Dictionary<string, string> Dependencies = new(StringComparer.Ordinal);
         public Dictionary<string, string> DevDependencies = new(StringComparer.Ordinal);
         public Dictionary<string, string> OptionalDependencies = new(StringComparer.Ordinal);
@@ -86,6 +87,7 @@ public static class NpmLockfileParser
                     Dev = JsonUtil.Bool(p.Value, "dev"),
                     Optional = JsonUtil.Bool(p.Value, "optional"),
                     DevOptional = JsonUtil.Bool(p.Value, "devOptional"),
+                    License = NpmLicense(p.Value),
                     Dependencies = JsonUtil.StringMap(p.Value, "dependencies"),
                     DevDependencies = JsonUtil.StringMap(p.Value, "devDependencies"),
                     OptionalDependencies = JsonUtil.StringMap(p.Value, "optionalDependencies"),
@@ -363,6 +365,7 @@ public static class NpmLockfileParser
                         DependencyContext = DependencyRelationships.Direct,
                         IsDev = !prod && isDev, IsOptional = !prod && isOptional,
                         Dependencies = resolvedDeps,
+                        RawLicense = entry.License,
                     });
                 }
             }
@@ -376,6 +379,7 @@ public static class NpmLockfileParser
                     IsDev = isDev, IsOptional = isOptional,
                     DependencyPath = paths.TryGetValue(k, out var p) ? [.. p] : null,
                     Dependencies = resolvedDeps,
+                    RawLicense = entry.License,
                 });
             }
         }
@@ -474,5 +478,22 @@ public static class NpmLockfileParser
         }
 
         return (null, null);
+    }
+
+    /// <summary>"license": "MIT" or the legacy {"type": "MIT"} form.</summary>
+    private static string? NpmLicense(System.Text.Json.JsonElement e)
+    {
+        if (e.ValueKind != System.Text.Json.JsonValueKind.Object || !e.TryGetProperty("license", out var l))
+        {
+            return null;
+        }
+
+        var v = l.ValueKind switch
+        {
+            System.Text.Json.JsonValueKind.String => l.GetString(),
+            System.Text.Json.JsonValueKind.Object => JsonUtil.Str(l, "type"),
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
     }
 }

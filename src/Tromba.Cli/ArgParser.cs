@@ -29,8 +29,7 @@ public static class ArgParser
 {
     private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
     {
-        "--baseline", "--fail-on-new-only", "--licenses",
-        "--fail-on-license", "--config", "--cache-dir", "--no-cache", "--cache-ttl", "--allow-restore", "--output-dir", "--split-by", "--tui",
+        "--cache-dir", "--no-cache", "--cache-ttl", "--allow-restore", "--output-dir", "--split-by", "--tui",
     };
 
     private static readonly HashSet<string> PlannedFormats = new(StringComparer.Ordinal) { "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx" };
@@ -70,7 +69,7 @@ public static class ArgParser
                 parsed.Command = CliCommand.Scan;
                 rest.RemoveAt(0);
                 break;
-            case "init" or "cache":
+            case "cache":
                 throw new UsageException($"the '{rest[0]}' command is not implemented in this build yet");
         }
 
@@ -116,6 +115,7 @@ public static class ArgParser
                 throw new UsageException($"{flag} is not implemented in this build yet (offline scan slice)");
             }
 
+            o.ExplicitFlags.Add(flag == "--exclude-dev" ? "--prod-only" : flag);
             if (CliOutputFlags.Contains(flag))
             {
                 parsed.ExplicitCliOutput = true;
@@ -228,10 +228,6 @@ public static class ArgParser
                 {
                     Single(flag);
                     var g = OneOf(flag, Value().ToLowerInvariant(), "finding", "package", "project");
-                    if (g != "finding")
-                    {
-                        throw new UsageException($"--group-by {g} is not implemented in this build yet (available: finding)");
-                    }
 
                     o.GroupBy = g;
                     break;
@@ -324,6 +320,25 @@ public static class ArgParser
                     Single(flag);
                     o.FailOnEpss = Number(flag, Value(), 0, 1, integer: false);
                     break;
+                case "--config":
+                    Single(flag);
+                    o.ConfigPath = NonEmpty(flag, Value());
+                    break;
+                case "--baseline":
+                    Single(flag);
+                    o.Baseline = NonEmpty(flag, Value());
+                    break;
+                case "--fail-on-license":
+                    foreach (var t in LicenseTiers.ParseList(Value(), "--fail-on-license", m => new UsageException(m)))
+                    {
+                        if (!o.FailOnLicense.Contains(t, StringComparer.Ordinal))
+                        {
+                            o.FailOnLicense.Add(t);
+                        }
+                    }
+
+                    o.Licenses = true;
+                    break;
                 case "--timeout":
                     Single(flag);
                     o.TimeoutSeconds = (int)Number(flag, Value(), 1, 3600, integer: true);
@@ -380,6 +395,8 @@ public static class ArgParser
             case "--no-tui": parsed.NoTui = true; break;
             case "--kev-only": o.KevOnly = true; break;
             case "--fail-on-kev": o.FailOnKev = true; break;
+            case "--fail-on-new-only": o.FailOnNewOnly = true; break;
+            case "--licenses": o.Licenses = true; break;
         }
     }
 

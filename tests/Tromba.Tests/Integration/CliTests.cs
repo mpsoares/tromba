@@ -128,7 +128,7 @@ public class CliTests
     [InlineData("scan", "--max-width", "20")]
     [InlineData("scan", "--source", "pypi")]
     [InlineData("scan", "--source", "local:")]
-    [InlineData("scan", "--baseline", "b.json")]
+    [InlineData("scan", "--cache-dir", "x")]
     [InlineData("scan", "--format", "sarif")]
     [InlineData("scan", "--exclude-package", "pypi:x")]
     [InlineData("scan", "--min-coverage", "101")]

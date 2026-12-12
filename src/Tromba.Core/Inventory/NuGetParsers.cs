@@ -42,9 +42,24 @@ public static class ProjectAssetsParser
             };
 
             var libraryTypes = new Dictionary<string, string>(StringComparer.Ordinal);
+            var libraryPaths = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var lib in JsonUtil.ObjectProps(root, "libraries"))
             {
                 libraryTypes[lib.Name] = JsonUtil.Str(lib.Value, "type").Trim().ToLowerInvariant();
+                libraryPaths[lib.Name] = JsonUtil.Str(lib.Value, "path").Trim();
+            }
+
+            var packageFolders = JsonUtil.ObjectProps(root, "packageFolders").Select(f => f.Name.Trim()).Where(f => f.Length > 0).Order(StringComparer.Ordinal).ToList();
+            List<string> Nuspecs(string pkKey, string name, string version)
+            {
+                var rel = libraryPaths.GetValueOrDefault(pkKey, "");
+                if (rel.Length == 0)
+                {
+                    rel = name.ToLowerInvariant() + "/" + version.ToLowerInvariant();
+                }
+
+                rel = rel.Replace('\\', '/');
+                return packageFolders.Select(f => Path.Combine(f, rel.Replace('/', Path.DirectorySeparatorChar), name.ToLowerInvariant() + ".nuspec")).ToList();
             }
 
             // TFM aliases (".NETCoreApp,Version=v8.0" -> "net8.0") and direct dependency sets keyed by lower-cased TFM key/alias.
@@ -227,6 +242,7 @@ public static class ProjectAssetsParser
                         DependencyContext = direct ? DependencyRelationships.Direct : DependencyRelationships.Transitive,
                         DependencyPath = !direct && paths.TryGetValue(lower, out var path) ? [.. path] : null,
                         Dependencies = graph.ResolvedChildren(lower),
+                        NuspecCandidates = packageFolders.Count > 0 ? Nuspecs(p.Name, name, version) : null,
                     });
                 }
             }

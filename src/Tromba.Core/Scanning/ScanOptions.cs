@@ -7,6 +7,18 @@ namespace Tromba.Scanning;
 public sealed class ScanOptions
 {
     public string Target { get; set; } = ".";
+    /// <summary>Flags given explicitly on the command line (config values never override these).</summary>
+    public HashSet<string> ExplicitFlags { get; } = new(StringComparer.Ordinal);
+    /// <summary>--config path (explicit); after resolution, the config actually loaded.</summary>
+    public string? ConfigPath { get; set; }
+    public string? Baseline { get; set; }
+    public bool FailOnNewOnly { get; set; }
+    /// <summary>Time-bounded suppressions from the repository config.</summary>
+    public List<Config.SuppressionRule> Suppressions { get; set; } = [];
+    public Config.LicenseConfig? LicenseConfig { get; set; }
+    public bool Licenses { get; set; }
+    /// <summary>License tiers that fail the policy (permissive, weak-copyleft, strong-copyleft, unknown).</summary>
+    public List<string> FailOnLicense { get; set; } = [];
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
@@ -63,6 +75,11 @@ public sealed class ScanOptions
         FailOnUnassessed = FailOnUnassessed,
         MinCoverage = MinCoverage,
         FilterAffectsPolicy = FilterAffectsPolicy,
+        Baseline = Baseline,
+        FailOnNewOnly = FailOnNewOnly,
+        Licenses = Licenses,
+        FailOnLicense = FailOnLicense.Count > 0 ? [.. FailOnLicense] : null,
+        ConfigPath = ConfigPath,
         FailOnKev = FailOnKev,
         FailOnEpss = FailOnEpss,
         Severities = Severities.Count > 0 ? [.. Severities] : null,
