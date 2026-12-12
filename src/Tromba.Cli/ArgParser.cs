@@ -383,6 +383,28 @@ public static class ArgParser
                     break;
                 }
 
+                case "--health":
+                {
+                    Single(flag);
+                    var (kinds, err) = Tromba.Health.PackageHealth.ParseKinds(Value(), flag);
+                    if (err is not null) throw new UsageException(err);
+                    o.Health = kinds!;
+                    break;
+                }
+
+                case "--fail-on-health":
+                {
+                    Single(flag);
+                    var (kinds, err) = Tromba.Health.PackageHealth.ParseKinds(Value(), flag);
+                    if (err is not null) throw new UsageException(err);
+                    o.FailOnHealth = kinds!;
+                    break;
+                }
+
+                case "--abandoned-after":
+                    Single(flag);
+                    o.AbandonedAfterDays = (int)Number(flag, Value(), 1, 36500, integer: true);
+                    break;
                 case "--cache-dir":
                     Single(flag);
                     o.CacheDir = NonEmpty(flag, Value()).Trim();
@@ -472,6 +494,17 @@ public static class ArgParser
         if (o.Sources.Count == 0)
         {
             o.Sources.Add("osv");
+        }
+
+        // A health gate needs its check: --fail-on-health enables the named checks (added to an explicit --health list).
+        foreach (var k in o.FailOnHealth.Where(k => !o.Health.Contains(k, StringComparer.Ordinal)).ToList())
+        {
+            o.Health.Add(k);
+        }
+
+        if (seen.Contains("--abandoned-after") && !o.Health.Contains(HealthKinds.Abandoned, StringComparer.Ordinal))
+        {
+            throw new UsageException("--abandoned-after requires the abandoned check (--health abandoned or --health all)");
         }
 
         // KEV/EPSS filters, sort and gates are meaningless without their data: enable the enrichment implicitly.

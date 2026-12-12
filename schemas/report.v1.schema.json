@@ -75,6 +75,9 @@
             "reachabilitySymbols": { "type": "string" },
             "hideUnreachable": { "type": "boolean" },
             "ignoreUnreachableInPolicy": { "type": "boolean" },
+            "health": { "type": "array", "items": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] } },
+            "abandonedAfterDays": { "type": "integer", "minimum": 1 },
+            "failOnHealth": { "type": "array", "items": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] } },
             "severities": { "type": "array", "items": { "type": "string" } },
             "minSeverity": { "type": "string" },
             "fixableOnly": { "type": "boolean" },
@@ -440,6 +443,57 @@
           }
         },
         "packages": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "health": {
+      "type": "object",
+      "required": ["checks", "counts", "signals"],
+      "properties": {
+        "checks": { "type": "array", "items": { "type": "string" } },
+        "abandonedAfterDays": { "type": "integer" },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "malicious": { "type": "integer" }, "deprecated": { "type": "integer" }, "unlisted": { "type": "integer" },
+            "abandoned": { "type": "integer" }, "typosquat": { "type": "integer" }
+          }
+        },
+        "signals": { "type": "array", "items": {
+            "type": "object",
+            "required": ["kind", "ecosystem", "package", "resolvedVersion", "severity", "message", "projects"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] },
+              "ecosystem": { "type": "string" },
+              "package": { "type": "string" },
+              "resolvedVersion": { "type": "string" },
+              "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+              "message": { "type": "string" },
+              "alternative": { "type": "string" },
+              "similarTo": { "type": "string" },
+              "lastRelease": { "type": "string" },
+              "source": { "type": "string" },
+              "projects": { "type": "array", "items": { "type": "string" } },
+              "devOnly": { "type": "boolean" }
+            }
+          } },
+        "policyViolations": { "type": "array", "items": {
+            "type": "object",
+            "required": ["kind", "ecosystem", "package", "resolvedVersion", "severity", "message", "projects"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] },
+              "ecosystem": { "type": "string" },
+              "package": { "type": "string" },
+              "resolvedVersion": { "type": "string" },
+              "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+              "message": { "type": "string" },
+              "alternative": { "type": "string" },
+              "similarTo": { "type": "string" },
+              "lastRelease": { "type": "string" },
+              "source": { "type": "string" },
+              "projects": { "type": "array", "items": { "type": "string" } },
+              "devOnly": { "type": "boolean" }
+            }
+          } }
       }
     },
     "suppressedFindings": {

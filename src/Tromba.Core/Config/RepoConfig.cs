@@ -76,6 +76,14 @@ public sealed class ReachabilityConfig
     public bool? IgnoreUnreachableInPolicy { get; set; }
 }
 
+public sealed class HealthConfig
+{
+    /// <summary>"all", "none" or check names.</summary>
+    public List<string>? Checks { get; set; }
+    public int? AbandonedAfterDays { get; set; }
+    public List<string>? FailOn { get; set; }
+}
+
 public sealed class LicenseConfig
 {
     public bool? Enabled { get; set; }
@@ -115,6 +123,7 @@ public sealed class RepoConfig
     public List<SuppressionRule> Suppressions { get; set; } = [];
     public LicenseConfig Licenses { get; set; } = new();
     public ReachabilityConfig Reachability { get; set; } = new();
+    public HealthConfig Health { get; set; } = new();
 
     /// <summary>Discovered or explicit config path (null when none applies) plus non-fatal warnings.</summary>
     public sealed record Located(string? Path, IReadOnlyList<string> Warnings);
@@ -217,6 +226,7 @@ public sealed class RepoConfig
                 case "suppressions": cfg.Suppressions = ReadSuppressions(r, value); break;
                 case "licenses": cfg.Licenses = ReadLicenses(r, value); break;
                 case "reachability": cfg.Reachability = ReadReachability(r, value); break;
+                case "health": cfg.Health = ReadHealth(r, value); break;
                 default: throw r.Unknown(value, "", key);
             }
         }
@@ -249,6 +259,37 @@ public sealed class RepoConfig
         }
 
         return f;
+    }
+
+    private static HealthConfig ReadHealth(Reader r, YamlNode node)
+    {
+        var h = new HealthConfig();
+        foreach (var (key, v) in r.Map(node, "health"))
+        {
+            var path = "health." + key;
+            switch (key)
+            {
+                case "checks": h.Checks = r.StrList(v, path); break;
+                case "abandoned_after_days": h.AbandonedAfterDays = r.Int(v, path); break;
+                case "fail_on": h.FailOn = r.StrList(v, path); break;
+                default: throw r.Unknown(v, "health", key);
+            }
+        }
+
+        foreach (var (list, path) in new[] { (h.Checks, "health.checks"), (h.FailOn, "health.fail_on") })
+        {
+            if (list is not null && global::Tromba.Health.PackageHealth.ParseKinds(string.Join(',', list), path).Error is { } err)
+            {
+                throw new ConfigException(err);
+            }
+        }
+
+        if (h.AbandonedAfterDays is < 1)
+        {
+            throw new ConfigException("health.abandoned_after_days must be >= 1");
+        }
+
+        return h;
     }
 
     private static PolicyConfig ReadPolicy(Reader r, YamlNode node)

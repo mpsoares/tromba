@@ -147,6 +147,9 @@ public sealed class EffectiveOptions
     public string? ReachabilitySymbols { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool HideUnreachable { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IgnoreUnreachableInPolicy { get; init; }
+    public List<string>? Health { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int AbandonedAfterDays { get; init; }
+    public List<string>? FailOnHealth { get; init; }
     public List<string>? Severities { get; init; }
     public string? MinSeverity { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FixableOnly { get; init; }
@@ -365,6 +368,7 @@ public sealed class AssessmentReport
     public List<Finding> Findings { get; set; } = [];
     public BaselineSummary? BaselineSummary { get; set; }
     public LicenseSummary? Licenses { get; set; }
+    public HealthSummary? Health { get; set; }
     public List<SuppressedFinding>? SuppressedFindings { get; set; }
     public List<ExpiredSuppression>? ExpiredSuppressions { get; set; }
     public List<OperationalError> OperationalErrors { get; set; } = [];
@@ -468,4 +472,59 @@ public sealed class LicenseSummary
     public List<LicenseViolation>? PolicyViolations { get; set; }
     public List<ExpiredLicenseException>? ExpiredExceptions { get; set; }
     public List<LicenseInventoryItem> Packages { get; set; } = [];
+}
+
+/// <summary>Supply-chain / package-health signal kinds (<c>--health</c>).</summary>
+public static class HealthKinds
+{
+    public const string Malicious = "malicious";
+    public const string Deprecated = "deprecated";
+    public const string Unlisted = "unlisted";
+    public const string Abandoned = "abandoned";
+    public const string Typosquat = "typosquat";
+
+    public static readonly IReadOnlyList<string> All = [Malicious, Deprecated, Unlisted, Abandoned, Typosquat];
+
+    /// <summary>Kinds that need registry metadata (network); malicious and typosquat are offline.</summary>
+    public static bool NeedsRegistry(string kind) => kind is Deprecated or Unlisted or Abandoned;
+}
+
+public sealed class HealthSummary
+{
+    /// <summary>Checks that ran, in canonical order.</summary>
+    public required List<string> Checks { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int AbandonedAfterDays { get; init; }
+    public HealthCounts Counts { get; set; } = new();
+    public List<HealthSignal> Signals { get; set; } = [];
+    public List<HealthSignal>? PolicyViolations { get; set; }
+}
+
+public sealed class HealthCounts
+{
+    public int Malicious { get; set; }
+    public int Deprecated { get; set; }
+    public int Unlisted { get; set; }
+    public int Abandoned { get; set; }
+    public int Typosquat { get; set; }
+}
+
+public sealed class HealthSignal
+{
+    public required string Kind { get; init; }
+    public required string Ecosystem { get; init; }
+    public required string Package { get; init; }
+    public required string ResolvedVersion { get; init; }
+    /// <summary>critical | high | medium | low (signal weight, not a CVSS severity).</summary>
+    public required string Severity { get; init; }
+    public required string Message { get; init; }
+    /// <summary>Registry-suggested replacement (deprecation alternate package).</summary>
+    public string? Alternative { get; init; }
+    /// <summary>Typosquat: the popular package this name imitates.</summary>
+    public string? SimilarTo { get; init; }
+    /// <summary>Abandoned: last release date (UTC, yyyy-MM-dd).</summary>
+    public string? LastRelease { get; init; }
+    /// <summary>Advisory ids (malicious) or registry name (metadata signals).</summary>
+    public string? Source { get; init; }
+    public List<string> Projects { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DevOnly { get; init; }
 }

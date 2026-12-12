@@ -129,6 +129,7 @@ public static class MarkdownRenderer
         }
 
         Licenses(b, r, table: true);
+        Health(b, r, table: true);
         Suppressions(b, r, table: true);
         Exclusions(b, r);
         if (r.OperationalErrors.Count > 0)
@@ -173,6 +174,7 @@ public static class MarkdownRenderer
         {
             b.L("**No actionable vulnerabilities matched the selected scope and filters.**").L();
             Licenses(b, r, table: false);
+            Health(b, r, table: false);
             Suppressions(b, r, table: false);
             Errors(b, r);
             b.L("---").L($"_{Md(m.ScopeDisclaimer)}_  \n_{Md(m.AssessmentBoundary)}_");
@@ -198,6 +200,7 @@ public static class MarkdownRenderer
         b.L($"```powershell\n{Fence(plan.VerifyCommand)}\n```").L();
 
         Licenses(b, r, table: false);
+        Health(b, r, table: false);
         Suppressions(b, r, table: false);
         Errors(b, r);
         b.L("---").L($"_{Md(m.ScopeDisclaimer)}_  \n_{Md(m.AssessmentBoundary)}_");
@@ -257,7 +260,28 @@ public static class MarkdownRenderer
                 + (lic.ExpiredExceptions is { Count: > 0 } ee ? $" · :warning: {Plural(ee.Count, "expired exception", "expired exceptions")}" : ""));
         }
 
+        if (r.Health is { } health)
+        {
+            var hv = health.PolicyViolations?.Count ?? 0;
+            var hs = health.Signals.Count;
+            b.L($"  \nPackage health: {(hs == 0 ? "no signals" : Plural(hs, "signal", "signals"))}{(hv > 0 ? $" · **{Plural(hv, "policy violation", "policy violations")}**" : "")}"
+                + (health.Counts.Malicious > 0 ? $" · :rotating_light: **{health.Counts.Malicious} malicious**" : ""));
+        }
+
         b.L();
+
+        if (r.Health?.PolicyViolations is { Count: > 0 } healthViol)
+        {
+            b.L($"#### Package health violations ({healthViol.Count})").L();
+            b.L("| Package | Signal | Detail |\n| --- | --- | --- |");
+            foreach (var h in healthViol.Take(MaxListed))
+            {
+                b.L($"| `{MdCode(h.Package)}@{MdCode(h.ResolvedVersion)}` ({Md(h.Ecosystem)}) | `{MdCode(h.Kind)}` | {Md(h.Message)} |");
+            }
+
+            if (healthViol.Count > MaxListed) b.L($"| _...and {healthViol.Count - MaxListed} more_ | | |");
+            b.L();
+        }
 
         if (r.Licenses?.PolicyViolations is { Count: > 0 } licViol)
         {
@@ -436,6 +460,41 @@ public static class MarkdownRenderer
 
         b.L();
         ExpiredLicenseExceptions(b, lic);
+    }
+
+    private static void Health(StringBuilder b, AssessmentReport r, bool table)
+    {
+        if (r.Health is not { } h) return;
+        const int MaxListed = 10;
+        var c = h.Counts;
+        b.L($"## Package Health ({string.Join(", ", h.Checks)})").L();
+        if (table)
+        {
+            b.L("| Malicious | Deprecated | Unlisted | Abandoned | Typosquat | Policy Violations |\n| ---: | ---: | ---: | ---: | ---: | ---: |");
+            b.L($"| {c.Malicious} | {c.Deprecated} | {c.Unlisted} | {c.Abandoned} | {c.Typosquat} | {h.PolicyViolations?.Count ?? 0} |").L();
+            if (h.Signals.Count > 0)
+            {
+                b.L("| Signal | Ecosystem | Package | Version | Detail | Projects |\n| --- | --- | --- | --- | --- | --- |");
+                foreach (var s in h.Signals.Take(MaxListed * 4))
+                {
+                    b.L($"| **{Upper(s.Kind)}** | {Md(s.Ecosystem)} | `{MdCode(s.Package)}` | `{MdCode(s.ResolvedVersion)}` | {Md(s.Message)}{(s.DevOnly ? " _(dev only)_" : "")} | {Md(string.Join(", ", s.Projects.Take(3)))}{(s.Projects.Count > 3 ? $" +{s.Projects.Count - 3}" : "")} |");
+                }
+
+                if (h.Signals.Count > MaxListed * 4) b.L($"| _...and {h.Signals.Count - MaxListed * 4} more_ | | | | | |");
+                b.L();
+            }
+
+            return;
+        }
+
+        b.L($"- Malicious: `{c.Malicious}` | Deprecated: `{c.Deprecated}` | Unlisted: `{c.Unlisted}` | Abandoned: `{c.Abandoned}` | Typosquat: `{c.Typosquat}`");
+        foreach (var s in h.Signals.Take(MaxListed * 2))
+        {
+            b.L($"  - [{Upper(s.Kind)}] `{MdCode(s.Package)}@{MdCode(s.ResolvedVersion)}` ({Md(s.Ecosystem)}) — {Md(s.Message)}");
+        }
+
+        if (h.Signals.Count > MaxListed * 2) b.L($"  - _...and {h.Signals.Count - MaxListed * 2} more_");
+        b.L();
     }
 
     private static void ExpiredLicenseExceptions(StringBuilder b, LicenseSummary lic)

@@ -38,6 +38,10 @@ public sealed class ScanDependencies
     public string? EpssBaseUrl { get; init; }
     public string? OsvBaseUrl { get; init; }
     public string? GhsaBaseUrl { get; init; }
+    public string? NuGetRegistrationBaseUrl { get; init; }
+    public string? NpmRegistryBaseUrl { get; init; }
+    /// <summary>Override the registry metadata source for health checks (tests).</summary>
+    public Func<ScanOptions, Action<string>, Health.IRegistryMetadataSource>? RegistryFactory { get; init; }
     /// <summary>Override the opt-in restore runner (tests inject a fake; the default suite never starts dotnet restore).</summary>
     public Func<ScanOptions, Action<string>, Restore.IRestoreRunner>? RestoreRunnerFactory { get; init; }
 }
@@ -276,6 +280,29 @@ public static class ScanPipeline
             }, ct);
         }
 
+        // Package health (supply-chain signals) over the queryable inventory and all active findings.
+        if (opts.Health.Count > 0)
+        {
+            Health.IRegistryMetadataSource? registry = null;
+            if (opts.Health.Any(HealthKinds.NeedsRegistry))
+            {
+                registry = deps.RegistryFactory?.Invoke(opts, verbose) ?? new Health.RegistryMetadataClient(
+                    new AdvisoryHttp(http, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock }),
+                    verbose, deps.NuGetRegistrationBaseUrl, deps.NpmRegistryBaseUrl, cache);
+                (report.Metadata.EnrichmentSources ??= []).Add(registry.Name);
+            }
+
+            var (health, healthErrors) = await Health.PackageHealth.RunAsync(queryable, active, new Health.HealthOptions
+            {
+                Checks = opts.Health,
+                AbandonedAfterDays = opts.AbandonedAfterDays,
+                FailOn = opts.FailOnHealth,
+                IgnoreDevInPolicy = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly),
+            }, registry, deps.Clock(), ct).ConfigureAwait(false);
+            report.Health = health;
+            report.OperationalErrors.AddRange(healthErrors);
+        }
+
         // After enrichment, so existing findings that newly entered CISA KEV are detected.
         if (baseline is not null)
         {
@@ -317,7 +344,7 @@ public static class ScanPipeline
             FailOnNewOnly = opts.FailOnNewOnly,
             IgnoreUnreachableInPolicy = opts.IgnoreUnreachableInPolicy,
         });
-        if (report.Licenses?.PolicyViolations is { Count: > 0 } && report.AssessmentStatus != AssessmentStatuses.Failed)
+        if ((report.Licenses?.PolicyViolations is { Count: > 0 } || report.Health?.PolicyViolations is { Count: > 0 }) && report.AssessmentStatus != AssessmentStatuses.Failed)
         {
             report.PolicyStatus = PolicyStatuses.Fail;
         }

@@ -121,6 +121,15 @@ Opt-in, zero network, reads existing build output and sources only (never builds
 - **Use**: `--hide-unreachable` (display), `--ignore-unreachable-in-policy` (gate; `--fail-on-kev` still fails on unreachable KEV findings), `--sort reachability`; config `reachability: { enabled, symbols, hide_unreachable, ignore_unreachable_in_policy }`. Each implies `--reachability`.
 - **Not modelled**: reflection by string, dynamic assembly loading, host/framework conventions that activate types without IL references, native interop, code inside npm packages. `unreachable` means "no static path found", not "not exploitable".
 
+## Design decisions (package health)
+
+- **`--health all|none|<checks>`** (config `health.checks`), off by default. Checks: `malicious`, `deprecated`, `unlisted`, `abandoned`, `typosquat`. `--fail-on-health <checks>` (config `health.fail_on`) gates the policy and enables the named checks; `--ignore-dev-in-policy` exempts dev-only packages. Signals are one per (kind, package version) with the projects that use it, rendered in table / md / action-md / pr-comment / html, as SARIF rules `tromba/health/<kind>` and as the CycloneDX property `tromba:health`.
+- **Malicious.** OSV `MAL-` advisories (OpenSSF malicious-packages) already arrive through the advisory query; their findings are now always **critical** (`MALICIOUS_PACKAGE` severity source, no fake CVSS score), with or without `--health`. The health signal adds remediation wording (remove, rotate credentials).
+- **Registry metadata** (`deprecated`, `unlisted`, `abandoned`): NuGet V3 registration `registration5-gz-semver2` (catalog `listed`, the 1900 publish-date marker, `deprecation` reasons/message/alternate package; out-of-line pages followed on the registration origin only, ≤ 64 pages) and the npm packument (`versions[v].deprecated`, `time`; versions present in `time` but missing from `versions` = unpublished). ≤ 8 requests in flight, cached per package (`registry-meta-v1`), 404 = unknown package (private feed) and silently skipped, other failures → `REGISTRY_METADATA_ERROR` (partial). `CriticalBugs` deprecations are high, others medium.
+- **Abandoned** = no release of any listed version for `--abandoned-after` days (default 730), **direct dependencies only** (guess): on a real 430-package npm tree the unrestricted rule flagged 180 finished leaf packages, which is noise nobody can act on.
+- **Typosquat** is offline: not itself in an embedded, hand-curated list of ~520 popular npm/NuGet names (guess: no ranking API reachable), and either equal to a popular name after folding case and `-_.`, or one Damerau-Levenshtein edit from one (both ≥ 5 chars; trailing-digit variants exempt). Scope imitation (`@x/react`) is not flagged (legitimate framework bindings). Precision over recall.
+- **Not done.** GitHub-archived repositories, maintainer churn, install-script detection: they need extra APIs/tokens or tarball downloads.
+
 ## Layout
 
 ```

@@ -66,6 +66,17 @@ public static class SarifRenderer
 
     internal static string LicenseRuleId(string rule) => $"{ToolInfo.Name}/license/{rule}";
 
+    internal static string HealthRuleId(string kind) => $"{ToolInfo.Name}/health/{kind}";
+
+    private static string HealthRuleText(string kind) => kind switch
+    {
+        HealthKinds.Deprecated => "Package version is deprecated by its publisher",
+        HealthKinds.Unlisted => "Package version is unlisted or unpublished from its registry",
+        HealthKinds.Abandoned => "Package has had no release for longer than the abandonment threshold",
+        HealthKinds.Typosquat => "Package name closely imitates a popular package (possible typosquat)",
+        _ => "Package health signal",
+    };
+
     public static string Level(string severity) => severity switch
     {
         Severities.Critical or Severities.High => "error",
@@ -95,6 +106,10 @@ public static class SarifRenderer
         var licViolations = r.Licenses?.PolicyViolations ?? [];
         var licRules = licViolations.Select(v => v.Rule).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var licRuleIndex = licRules.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => rules.Count + x.i, StringComparer.Ordinal);
+        // Health signals (malicious ones are already advisory findings): one rule per kind, after the license rules.
+        var healthSignals = (r.Health?.Signals ?? []).Where(h => h.Kind != HealthKinds.Malicious).ToList();
+        var healthRules = HealthKinds.All.Where(k => healthSignals.Any(h => h.Kind == k)).ToList();
+        var healthRuleIndex = healthRules.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => rules.Count + licRules.Count + x.i, StringComparer.Ordinal);
         w.WriteStartObject();
         w.WriteString("$schema", "https://json.schemastore.org/sarif-2.1.0.json");
         w.WriteString("version", "2.1.0");
@@ -142,6 +157,24 @@ public static class SarifRenderer
             w.WriteStartObject("properties");
             w.Strings("tags", ["license", "compliance"]);
             w.WriteString("precision", "high");
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        foreach (var hr in healthRules)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", HealthRuleId(hr));
+            w.WriteString("name", "PackageHealth" + char.ToUpperInvariant(hr[0]) + hr[1..]);
+            w.WriteStartObject("shortDescription");
+            w.WriteString("text", HealthRuleText(hr));
+            w.WriteEndObject();
+            w.WriteStartObject("defaultConfiguration");
+            w.WriteString("level", hr is HealthKinds.Abandoned ? "note" : "warning");
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.Strings("tags", ["supply-chain", "package-health"]);
+            w.WriteString("precision", hr == HealthKinds.Typosquat ? "medium" : "high");
             w.WriteEndObject();
             w.WriteEndObject();
         }
@@ -278,6 +311,50 @@ public static class SarifRenderer
             w.WriteString("license", v.License);
             w.WriteString("licenseTier", v.Tier);
             if (v.MatchedLicense is { } ml) w.WriteString("matchedLicense", ml);
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        foreach (var h in healthSignals)
+        {
+            w.WriteStartObject();
+            w.WriteString("ruleId", HealthRuleId(h.Kind));
+            w.WriteNumber("ruleIndex", healthRuleIndex[h.Kind]);
+            w.WriteString("level", h.Severity is Severities.Critical or Severities.High ? "error" : h.Severity == Severities.Medium ? "warning" : "note");
+            w.WriteStartObject("message");
+            w.WriteString("text", TerminalText.Sanitize($"{h.Ecosystem} package {h.Package}@{h.ResolvedVersion}: {h.Message}"));
+            w.WriteEndObject();
+            w.WriteStartArray("locations");
+            var hits = h.Projects.Select(p => manifests?.Declaration(p, h.Ecosystem, h.Package) is { } d ? (d.Path, d.Line) : (p, 0)).Distinct().ToList();
+            if (hits.Any(x => x.Item2 > 0)) hits = hits.Where(x => x.Item2 > 0).ToList();
+            foreach (var (uri, line) in hits)
+            {
+                w.WriteStartObject();
+                w.WriteStartObject("physicalLocation");
+                w.WriteStartObject("artifactLocation");
+                w.WriteString("uri", uri);
+                w.WriteEndObject();
+                if (line > 0)
+                {
+                    w.WriteStartObject("region");
+                    w.WriteNumber("startLine", line);
+                    w.WriteEndObject();
+                }
+
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteStartObject("partialFingerprints");
+            w.WriteString("trombaHealth/v1", $"{h.Kind}|{h.Ecosystem}|{h.Package}|{h.ResolvedVersion}");
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.WriteString("ecosystem", h.Ecosystem);
+            w.WriteString("package", h.Package);
+            w.WriteString("resolvedVersion", h.ResolvedVersion);
+            if (h.Alternative is { } alt) w.WriteString("alternative", alt);
+            if (h.SimilarTo is { } sim) w.WriteString("similarTo", sim);
             w.WriteEndObject();
             w.WriteEndObject();
         }
@@ -464,6 +541,14 @@ public static class CycloneDxRenderer
             foreach (var p in r.Licenses.Packages.Where(p => p.Allowed)) excepted.Add(Purl(p.Ecosystem, p.Name, p.ResolvedVersion));
         }
 
+        var healthByPurl = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var h in r.Health?.Signals ?? [])
+        {
+            var hp = Purl(h.Ecosystem, h.Package, h.ResolvedVersion);
+            if (!healthByPurl.TryGetValue(hp, out var set)) healthByPurl[hp] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(h.Kind);
+        }
+
         var root = ReportText.ScopeTitle(r.Metadata.TargetPath) is { Length: > 0 } t ? t : "project";
         return JsonOut.Write(w =>
         {
@@ -506,6 +591,7 @@ public static class CycloneDxRenderer
                 Prop(w, ToolInfo.Name + ":relationship", a.Direct ? "direct" : "transitive");
                 if (a.HasDev) Prop(w, ToolInfo.Name + ":dev", a.AllDev ? "true" : "false");
                 if (a.Tier is not null) Prop(w, ToolInfo.Name + ":license-tier", a.Tier);
+                if (healthByPurl.TryGetValue(purl, out var hk)) Prop(w, ToolInfo.Name + ":health", string.Join(",", HealthKinds.All.Where(hk.Contains)));
                 if (policyRan)
                 {
                     var hasRule = violationRule.TryGetValue(purl, out var rule);

@@ -117,6 +117,16 @@
         "ignore_unreachable_in_policy": { "type": "boolean", "description": "Unreachable findings do not fail severity/EPSS gates (KEV still does)." }
       }
     },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Package-health / supply-chain checks (--health).",
+      "properties": {
+        "checks": { "type": "array", "items": { "type": "string", "enum": ["all", "none", "malicious", "deprecated", "unlisted", "abandoned", "typosquat"] }, "description": "Checks to run: all, none, or malicious, deprecated, unlisted, abandoned, typosquat." },
+        "abandoned_after_days": { "type": "integer", "minimum": 1, "description": "Days without a release before a package counts as abandoned (default 730)." },
+        "fail_on": { "type": "array", "items": { "type": "string", "enum": ["all", "none", "malicious", "deprecated", "unlisted", "abandoned", "typosquat"] }, "description": "Signal kinds that fail the policy; enables those checks." }
+      }
+    },
     "licenses": {
       "type": "object",
       "additionalProperties": false,
