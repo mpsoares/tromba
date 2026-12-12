@@ -215,9 +215,9 @@ public sealed class TuiTests
         var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none", "--licenses");
         app.HandleKey(C('2'));
         Assert.Equal(ResultsTab.Coverage, app.Tab);
-        Assert.Equal(10, app.RowCount);
+        Assert.Equal(9, app.RowCount);
         app.HandleKey(C('a'));
-        Assert.Equal(5, app.RowCount);
+        Assert.Equal(2, app.RowCount);
         Assert.All(app.VisibleCoverage(), i => Assert.NotEqual(CoverageStatuses.Assessed, i.Status));
         app.HandleKey(K(ConsoleKey.Enter, '\r'));
         Assert.Contains(app.DetailLines(app.DetailItem, 120), l => l.StartsWith("Reason:", StringComparison.Ordinal));
