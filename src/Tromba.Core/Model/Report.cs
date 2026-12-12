@@ -179,6 +179,8 @@ public sealed class ReportMetadata
     public int WithdrawnFiltered { get; set; }
     public required string ScopeDisclaimer { get; set; }
     public required string AssessmentBoundary { get; set; }
+
+    public ReportMetadata ShallowClone() => (ReportMetadata)MemberwiseClone();
 }
 
 public sealed class SeverityCounts
@@ -304,7 +306,7 @@ public sealed class Finding
     /// <summary>patch | minor | major.</summary>
     public string? UpgradeType { get; init; }
     public bool IsFixable { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool TestOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool TestOnly { get; set; }
     /// <summary>new | existing.</summary>
     public string? BaselineStatus { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool NewlyKev { get; set; }
@@ -326,6 +328,8 @@ public sealed class AssessmentReport
     public List<SuppressedFinding>? SuppressedFindings { get; set; }
     public List<ExpiredSuppression>? ExpiredSuppressions { get; set; }
     public List<OperationalError> OperationalErrors { get; set; } = [];
+
+    public AssessmentReport ShallowClone() => (AssessmentReport)MemberwiseClone();
 }
 
 public sealed class ResolvedFindingSummary

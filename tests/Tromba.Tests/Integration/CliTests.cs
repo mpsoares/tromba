@@ -129,7 +129,7 @@ public class CliTests
     [InlineData("scan", "--source", "pypi")]
     [InlineData("scan", "--source", "local:")]
     [InlineData("scan", "--allow-restore")]
-    [InlineData("scan", "--format", "sarif")]
+    [InlineData("scan", "--split-by", "service")]
     [InlineData("scan", "--exclude-package", "pypi:x")]
     [InlineData("scan", "--min-coverage", "101")]
     [InlineData("scan", "a", "b")]

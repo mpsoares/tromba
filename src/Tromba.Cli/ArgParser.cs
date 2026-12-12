@@ -1,6 +1,7 @@
 using System.Globalization;
 using Tromba.Engine;
 using Tromba.Model;
+using Tromba.Render;
 using Tromba.Scanning;
 
 namespace Tromba.Cli;
@@ -29,10 +30,8 @@ public static class ArgParser
 {
     private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
     {
-        "--allow-restore", "--output-dir", "--split-by", "--tui",
+        "--allow-restore", "--tui",
     };
-
-    private static readonly HashSet<string> PlannedFormats = new(StringComparer.Ordinal) { "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx" };
 
     private static readonly HashSet<string> BoolFlags = new(StringComparer.Ordinal)
     {
@@ -182,19 +181,22 @@ public static class ArgParser
                 case "--format":
                 {
                     Single(flag);
-                    var f = Value().ToLowerInvariant();
-                    if (PlannedFormats.Contains(f))
-                    {
-                        throw new UsageException($"--format {f} is not implemented in this build yet (available: table, json)");
-                    }
-
-                    o.Format = OneOf(flag, f, "table", "json");
+                    var f = Value();
+                    o.Format = ReportFormats.Normalize(f) ?? throw new UsageException($"invalid --format \"{f}\" (expected one of: {string.Join(", ", ReportFormats.Accepted)})");
                     break;
                 }
 
                 case "--output":
                     Single(flag);
                     o.Output = NonEmpty(flag, Value());
+                    break;
+                case "--output-dir":
+                    Single(flag);
+                    o.OutputDir = NonEmpty(flag, Value());
+                    break;
+                case "--split-by":
+                    Single(flag);
+                    o.SplitBy = OneOf(flag, Value().ToLowerInvariant(), SplitReports.ByService, SplitReports.ByPackage);
                     break;
                 case "--fail-on":
                     Single(flag);
@@ -368,6 +370,33 @@ public static class ArgParser
         if (o.FixableOnly && o.UnfixableOnly)
         {
             throw new UsageException("--fixable-only and --unfixable-only are mutually exclusive");
+        }
+
+        if (o.SplitBy is not null && o.OutputDir is null)
+        {
+            throw new UsageException("--split-by requires --output-dir <dir>");
+        }
+
+        if (o.OutputDir is not null && o.SplitBy is null)
+        {
+            throw new UsageException("--output-dir requires --split-by <service|package>");
+        }
+
+        if (o.Output is not null && o.OutputDir is not null)
+        {
+            throw new UsageException("--output and --output-dir cannot be used together");
+        }
+
+        if (o.SplitBy is not null)
+        {
+            if (!seen.Contains("--format"))
+            {
+                o.Format = ReportFormats.ActionMarkdown;
+            }
+            else if (o.Format == ReportFormats.CycloneDx)
+            {
+                throw new UsageException("--split-by does not support --format cyclonedx-json (an SBOM describes the whole target; use --output)");
+            }
         }
 
         if (o.Sources.Count == 0)

@@ -12,6 +12,8 @@ public static class LicenseTiers
     public const string StrongCopyleft = "strong-copyleft";
     public const string Unknown = "unknown";
 
+    public static bool IsKnownSpdxId(string id) => !string.IsNullOrWhiteSpace(id) && Builtin.ContainsKey(id.Trim().ToUpperInvariant());
+
     private static readonly Dictionary<string, string> Builtin = new(StringComparer.Ordinal)
     {
         ["MIT"] = Permissive, ["MIT-0"] = Permissive, ["ISC"] = Permissive, ["BSD-2-CLAUSE"] = Permissive, ["BSD-3-CLAUSE"] = Permissive,
