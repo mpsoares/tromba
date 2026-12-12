@@ -8,6 +8,7 @@ internal static class HelpText
         USAGE
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
           tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
+          tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
           tromba [target] [options]          (interactive TUI: not in this build; falls back to CLI with output flags or --no-tui)
           tromba -h | --help
           tromba -v | --version
@@ -31,6 +32,11 @@ internal static class HelpText
                                          epss  FIRST EPSS exploit probability (sends CVE ids only)
                                        Auto-enabled by --kev-only, --fail-on-kev (kev) and --min-epss, --fail-on-epss, --sort epss (epss).
           --timeout <seconds>          Per HTTP request (default 30). 429/503/transient errors retry 3x with backoff.
+
+        CACHE (CLI: opt-in; never caches local: sources, credentials, or partial/failed responses)
+          --cache-dir <path>           Enable the disk cache (or TROMBA_CACHE_DIR, or cache_dir in config).
+          --no-cache                   Disable caching unconditionally (or TROMBA_NO_CACHE=1).
+          --cache-ttl <duration>       Entry lifetime, e.g. 6h (default), 30m, 1h30m.
 
         OUTPUT
           --format table|json          Default: table. JSON follows schemas/report.v1.schema.json.

@@ -30,8 +30,10 @@ public static class EnrichmentKinds
 }
 
 /// <summary>CISA Known Exploited Vulnerabilities catalog (whole-feed download, matched on CVE id/alias).</summary>
-public sealed class KevEnricher(AdvisoryHttp http, Action<string>? verboseLog = null, string? feedUrl = null) : IEnricher
+public sealed class KevEnricher(AdvisoryHttp http, Action<string>? verboseLog = null, string? feedUrl = null, Cache.DiskCache? cache = null) : IEnricher
 {
+    public const string CacheNamespace = "kev-catalog-v1";
+
     public const string DefaultFeedUrl = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 
     private static readonly KeyValuePair<string, string>[] Headers = [new("Accept", "application/json")];
@@ -47,29 +49,55 @@ public sealed class KevEnricher(AdvisoryHttp http, Action<string>? verboseLog = 
             return [];
         }
 
-        verboseLog?.Invoke($"fetching CISA KEV catalog from {UrlRedaction.SanitizeUrl(FeedUrl)}");
         var byCve = new Dictionary<string, (string Added, string Due, string Ransomware)>(StringComparer.Ordinal);
-        try
+        var cacheKey = UrlRedaction.SanitizeUrl(FeedUrl);
+        if (cache is not null && cache.TryGet(CacheNamespace, cacheKey, Cache.CacheJsonContext.Default.KevCatalog, out var cached))
         {
-            var payload = await http.SendAsync(HttpMethod.Get, FeedUrl, null, Headers, cancellationToken).ConfigureAwait(false);
-            using var doc = Parse(payload.Body, "malformed CISA KEV JSON");
-            if (!doc.RootElement.TryGetProperty("vulnerabilities", out var vulns) || vulns.ValueKind != JsonValueKind.Array)
+            verboseLog?.Invoke($"CISA KEV catalog loaded from local disk cache ({cached.Vulnerabilities.Count} entries)");
+            foreach (var v in cached.Vulnerabilities)
             {
-                throw new AdvisoryHttpException("malformed CISA KEV JSON: missing \"vulnerabilities\" array");
-            }
-
-            foreach (var v in vulns.EnumerateArray())
-            {
-                var id = JsonUtil.Str(v, "cveID").Trim().ToUpperInvariant();
-                if (id.Length > 0)
-                {
-                    byCve[id] = (JsonUtil.Str(v, "dateAdded").Trim(), JsonUtil.Str(v, "dueDate").Trim(), JsonUtil.Str(v, "knownRansomwareCampaignUse").Trim());
-                }
+                byCve[v.CveId] = (v.DateAdded ?? "", v.DueDate ?? "", v.Ransomware ?? "");
             }
         }
-        catch (AdvisoryHttpException ex)
+        else
         {
-            return [new OperationalError { Code = "KEV_ENRICH_ERROR", Scope = Name, Message = UrlRedaction.SanitizeErrorText(ex.Message) }];
+            verboseLog?.Invoke($"fetching CISA KEV catalog from {cacheKey}");
+            try
+            {
+                var payload = await http.SendAsync(HttpMethod.Get, FeedUrl, null, Headers, cancellationToken).ConfigureAwait(false);
+                using var doc = Parse(payload.Body, "malformed CISA KEV JSON");
+                if (!doc.RootElement.TryGetProperty("vulnerabilities", out var vulns) || vulns.ValueKind != JsonValueKind.Array)
+                {
+                    throw new AdvisoryHttpException("malformed CISA KEV JSON: missing \"vulnerabilities\" array");
+                }
+
+                foreach (var v in vulns.EnumerateArray())
+                {
+                    var id = JsonUtil.Str(v, "cveID").Trim().ToUpperInvariant();
+                    if (id.Length > 0)
+                    {
+                        byCve[id] = (JsonUtil.Str(v, "dateAdded").Trim(), JsonUtil.Str(v, "dueDate").Trim(), JsonUtil.Str(v, "knownRansomwareCampaignUse").Trim());
+                    }
+                }
+            }
+            catch (AdvisoryHttpException ex)
+            {
+                return [new OperationalError { Code = "KEV_ENRICH_ERROR", Scope = Name, Message = UrlRedaction.SanitizeErrorText(ex.Message) }];
+            }
+
+            if (cache is not null)
+            {
+                var catalog = new Cache.KevCatalog
+                {
+                    Vulnerabilities = byCve.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                        .Select(kv => new Cache.KevCatalogEntry { CveId = kv.Key, DateAdded = NullIfEmpty(kv.Value.Added), DueDate = NullIfEmpty(kv.Value.Due), Ransomware = NullIfEmpty(kv.Value.Ransomware) })
+                        .ToList(),
+                };
+                if (cache.Set(CacheNamespace, cacheKey, catalog, Cache.CacheJsonContext.Default.KevCatalog) is { } err)
+                {
+                    verboseLog?.Invoke($"CISA KEV cache write skipped: {err}");
+                }
+            }
         }
 
         var matched = 0;
