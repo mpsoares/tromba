@@ -25,6 +25,10 @@ internal static class HelpText
                                          osv           https://api.osv.dev/v1 (querybatch, pagination, hydration)
                                          ghsa          https://api.github.com/advisories (GITHUB_TOKEN optional)
                                          local:<path>  OSV JSON file or directory. Zero network calls.
+          --enrich none|kev|epss|all   Threat intel (repeatable / comma-separated; default none; "none" clears).
+                                         kev   CISA Known Exploited Vulnerabilities catalog
+                                         epss  FIRST EPSS exploit probability (sends CVE ids only)
+                                       Auto-enabled by --kev-only, --fail-on-kev (kev) and --min-epss, --fail-on-epss, --sort epss (epss).
           --timeout <seconds>          Per HTTP request (default 30). 429/503/transient errors retry 3x with backoff.
 
         OUTPUT
@@ -32,11 +36,12 @@ internal static class HelpText
           --output <file>              Write atomically to <file> instead of stdout.
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
-          --sort cvss|severity|package|count
+          --sort cvss|severity|package|count|epss   (epss: KEV first, then EPSS descending)
 
         FILTERS (display)
           --severity <list>  --min-severity <low|medium|high|critical>  --fixable-only | --unfixable-only
           --quick-wins-only  --prod-only (--exclude-dev)  --exclude-optional  --exclude-test-projects  --direct-only
+          --kev-only  --min-epss <0.0-1.0>
 
         EXCLUSIONS
           --ecosystem all|nuget|npm    --exclude-path <glob>    --exclude-package <nuget:glob|npm:glob>
@@ -45,6 +50,7 @@ internal static class HelpText
         POLICY
           --fail-on low|medium|high|critical|none (default high)   --fail-on-unknown   --fail-on-fixable-only
           --ignore-dev-in-policy   --fail-on-unassessed   --min-coverage <0-100>   --filter-affects-policy
+          --fail-on-kev   --fail-on-epss <0.0-1.0>
 
         EXIT CODES
           0  assessment complete and policy passed
@@ -54,7 +60,8 @@ internal static class HelpText
         PRIVACY & NETWORK
           Scans read existing files only, execute no build tools or package managers, and write nothing inside the
           scanned repository. osv/ghsa transmit only deduplicated (ecosystem, package name, exact version)
-          coordinates over HTTPS; no paths, project names or source code. GITHUB_TOKEN, when set, is sent only to
+          coordinates over HTTPS; no paths, project names or source code. kev downloads the public CISA catalog;
+          epss sends only matched CVE ids to api.first.org. GITHUB_TOKEN, when set, is sent only to
           the GitHub API origin and never logged. Use --source local:<path> for fully offline scans.
 
         """;

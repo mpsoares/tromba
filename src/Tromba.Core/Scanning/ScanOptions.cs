@@ -9,6 +9,8 @@ public sealed class ScanOptions
     public string Target { get; set; } = ".";
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
+    /// <summary>kev | epss, in request order.</summary>
+    public List<string> Enrichments { get; set; } = [];
     public string Format { get; set; } = "table";
     public string? Output { get; set; }
     public string FailOn { get; set; } = "high";
@@ -18,11 +20,15 @@ public sealed class ScanOptions
     public bool FailOnUnassessed { get; set; }
     public double MinCoverage { get; set; }
     public bool FilterAffectsPolicy { get; set; }
+    public bool FailOnKev { get; set; }
+    public double FailOnEpss { get; set; }
 
     public List<string> Severities { get; set; } = [];
     public string? MinSeverity { get; set; }
     public bool FixableOnly { get; set; }
     public bool UnfixableOnly { get; set; }
+    public bool KevOnly { get; set; }
+    public double MinEpss { get; set; }
     public bool ProdOnly { get; set; }
     public bool ExcludeOptional { get; set; }
     public bool ExcludeTestProjects { get; set; }
@@ -47,6 +53,7 @@ public sealed class ScanOptions
     {
         Ecosystem = Ecosystem,
         Sources = Sources.Count > 0 ? [.. Sources] : null,
+        Enrichments = Enrichments.Count > 0 ? [.. Enrichments] : null,
         Format = Format,
         Output = Output,
         FailOn = FailOn,
@@ -56,10 +63,14 @@ public sealed class ScanOptions
         FailOnUnassessed = FailOnUnassessed,
         MinCoverage = MinCoverage,
         FilterAffectsPolicy = FilterAffectsPolicy,
+        FailOnKev = FailOnKev,
+        FailOnEpss = FailOnEpss,
         Severities = Severities.Count > 0 ? [.. Severities] : null,
         MinSeverity = MinSeverity,
         FixableOnly = FixableOnly,
         UnfixableOnly = UnfixableOnly,
+        KevOnly = KevOnly,
+        MinEpss = MinEpss,
         ProdOnly = ProdOnly,
         ExcludeOptional = ExcludeOptional,
         ExcludeTestProjects = ExcludeTestProjects,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Tromba.Advisory;
+using Tromba.Enrichment;
 using Tromba.Discovery;
 using Tromba.Engine;
 using Tromba.Model;
@@ -27,6 +28,10 @@ public sealed class ScanDependencies
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
     /// <summary>Environment lookup (GITHUB_TOKEN).</summary>
     public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
+    /// <summary>Override enricher construction (tests). Default: built from ScanOptions.Enrichments.</summary>
+    public Func<ScanOptions, Action<string>, IReadOnlyList<IEnricher>>? EnricherFactory { get; init; }
+    public string? KevFeedUrl { get; init; }
+    public string? EpssBaseUrl { get; init; }
     public string? OsvBaseUrl { get; init; }
     public string? GhsaBaseUrl { get; init; }
 }
@@ -106,6 +111,14 @@ public static class ScanPipeline
         var (active, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
         report.Coverage.ExcludedAdvisories = excludedAdvisories;
 
+        // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
+        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose);
+        foreach (var enricher in enrichers)
+        {
+            (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
+            report.OperationalErrors.AddRange(await enricher.EnrichAsync(active, ct).ConfigureAwait(false));
+        }
+
         var filtered = FindingFilter.Apply(active, new FilterOptions
         {
             Severities = opts.Severities,
@@ -117,6 +130,8 @@ public static class ScanPipeline
             ExcludeTestProjects = opts.ExcludeTestProjects,
             QuickWinsOnly = opts.QuickWinsOnly,
             DirectOnly = opts.DirectOnly,
+            KevOnly = opts.KevOnly,
+            MinEpss = opts.MinEpss,
         });
         report.Findings = FindingSorter.Sort(filtered, opts.Sort);
         report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count);
@@ -133,6 +148,8 @@ public static class ScanPipeline
             IgnoreDevInPolicy = opts.IgnoreDevInPolicy,
             FailOnUnassessed = opts.FailOnUnassessed,
             MinCoverage = opts.MinCoverage,
+            FailOnKev = opts.FailOnKev,
+            FailOnEpss = opts.FailOnEpss,
         });
 
         report.OperationalErrors = report.OperationalErrors
@@ -147,6 +164,17 @@ public static class ScanPipeline
         deps.HttpHandler is { } h
             ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+
+    public static IReadOnlyList<IEnricher> BuildEnrichers(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose)
+    {
+        var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
+        return opts.Enrichments.Select(e => e switch
+        {
+            EnrichmentKinds.Kev => (IEnricher)new KevEnricher(http, verbose, deps.KevFeedUrl),
+            EnrichmentKinds.Epss => new EpssEnricher(http, verbose, deps.EpssBaseUrl),
+            _ => throw new NotSupportedException($"enrichment \"{e}\" is not supported"),
+        }).ToList();
+    }
 
     public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose)
     {
