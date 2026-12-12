@@ -1,0 +1,57 @@
+namespace Tromba.Cli;
+
+internal static class HelpText
+{
+    public const string Text = """
+        tromba - NuGet and npm dependency vulnerability assessment
+
+        USAGE
+          tromba scan [target] --source local:<path> [options]
+          tromba [target] [options]          (interactive TUI: not in this build; falls back to CLI with output flags or --no-tui)
+          tromba -h | --help
+          tromba -v | --version
+
+        TARGET
+          A directory (scanned recursively; skips .git, node_modules, bin, obj, .vs, .idea) or a single
+          *.csproj / package.json. Default: current directory.
+
+        INVENTORIES
+          NuGet: SDK-style *.csproj -> obj/project.assets.json (preferred) or packages.lock.json.
+          npm:   package.json -> npm-shrinkwrap.json (preferred) or package-lock.json (lockfileVersion 2/3).
+          Unsupported (reported, never silently skipped): packages.config, yarn.lock, pnpm-lock.yaml, npm lockfile v1.
+
+        ADVISORY SOURCES
+          --source local:<path>        OSV JSON file or directory (repeatable / comma-separated). Zero network calls.
+                                       (osv and ghsa network providers: not in this build)
+
+        OUTPUT
+          --format table|json          Default: table. JSON follows schemas/report.v1.schema.json.
+          --output <file>              Write atomically to <file> instead of stdout.
+          --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
+          --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
+          --sort cvss|severity|package|count
+
+        FILTERS (display)
+          --severity <list>  --min-severity <low|medium|high|critical>  --fixable-only | --unfixable-only
+          --quick-wins-only  --prod-only (--exclude-dev)  --exclude-optional  --exclude-test-projects  --direct-only
+
+        EXCLUSIONS
+          --ecosystem all|nuget|npm    --exclude-path <glob>    --exclude-package <nuget:glob|npm:glob>
+          --exclude-advisory <id>
+
+        POLICY
+          --fail-on low|medium|high|critical|none (default high)   --fail-on-unknown   --fail-on-fixable-only
+          --ignore-dev-in-policy   --fail-on-unassessed   --min-coverage <0-100>   --filter-affects-policy
+
+        EXIT CODES
+          0  assessment complete and policy passed
+          1  assessment complete and policy failed
+          2  partial/failed assessment, invalid arguments, no assessable projects, or output write failure (wins over 1)
+
+        PRIVACY & NETWORK
+          This build performs no network calls. Scans read existing files only, execute no build tools or package
+          managers, and write nothing inside the scanned repository. Future network providers will transmit only
+          deduplicated (ecosystem, package name, exact version) coordinates.
+
+        """;
+}

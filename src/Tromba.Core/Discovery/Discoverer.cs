@@ -1,0 +1,374 @@
+using Tromba.Inventory;
+using Tromba.IO;
+using Tromba.Model;
+using Tromba.Text;
+
+namespace Tromba.Discovery;
+
+public sealed class DiscoveryOptions
+{
+    public required string Target { get; init; }
+    /// <summary>all | nuget | npm.</summary>
+    public string Ecosystem { get; init; } = "all";
+    public IReadOnlyList<string> ExcludePaths { get; init; } = [];
+    public Action<string>? VerboseLog { get; init; }
+}
+
+public sealed class DiscoveryResult
+{
+    public string RootDir { get; set; } = "";
+    public List<PackageOccurrence> Occurrences { get; } = [];
+    public List<InventoryFile> AssessedFiles { get; } = [];
+    public CoverageSummary Coverage { get; } = new();
+    public List<OperationalError> OperationalErrors { get; } = [];
+}
+
+/// <summary>Target validation failure (inaccessible path, unrecognized file type): exit code 2, fail fast.</summary>
+public sealed class TargetException(string message, Exception? inner = null) : Exception(message, inner);
+
+public static class Discoverer
+{
+    private static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", "bin", "obj", ".vs", ".idea" };
+
+    private sealed class Found
+    {
+        public List<string> Csproj { get; } = [];
+        public List<string> PackageJson { get; } = [];
+        public List<string> PackagesConfig { get; } = [];
+        public List<string> YarnLock { get; } = [];
+        public List<string> PnpmLock { get; } = [];
+    }
+
+    public static DiscoveryResult DiscoverAndParse(DiscoveryOptions opts)
+    {
+        var res = new DiscoveryResult();
+        string absTarget;
+        try
+        {
+            absTarget = Path.GetFullPath(opts.Target);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new TargetException($"resolve target path \"{opts.Target}\": {ex.Message}", ex);
+        }
+
+        var includeNuGet = opts.Ecosystem is "all" or "nuget";
+        var includeNpm = opts.Ecosystem is "all" or "npm";
+        var found = new Found();
+
+        void Classify(string path)
+        {
+            var lower = Path.GetFileName(path).ToLowerInvariant();
+            if (lower.EndsWith(".csproj", StringComparison.Ordinal)) { if (includeNuGet) found.Csproj.Add(path); }
+            else if (lower == "package.json") { if (includeNpm) found.PackageJson.Add(path); }
+            else if (lower == "packages.config") { if (includeNuGet) found.PackagesConfig.Add(path); }
+            else if (lower == "yarn.lock") { if (includeNpm) found.YarnLock.Add(path); }
+            else if (lower == "pnpm-lock.yaml") { if (includeNpm) found.PnpmLock.Add(path); }
+        }
+
+        if (File.Exists(absTarget))
+        {
+            res.RootDir = Path.GetDirectoryName(absTarget)!;
+            var lower = Path.GetFileName(absTarget).ToLowerInvariant();
+            if (!(lower.EndsWith(".csproj", StringComparison.Ordinal) || lower is "package.json" or "packages.config" or "yarn.lock" or "pnpm-lock.yaml"))
+            {
+                throw new TargetException($"unsupported target file \"{opts.Target}\"; expected a directory, *.csproj, or package.json");
+            }
+
+            Classify(absTarget);
+        }
+        else if (Directory.Exists(absTarget))
+        {
+            res.RootDir = absTarget;
+            Walk(absTarget, absTarget, Classify, res);
+        }
+        else
+        {
+            throw new TargetException($"target path \"{opts.Target}\" is not accessible: no such file or directory");
+        }
+
+        foreach (var list in new[] { found.Csproj, found.PackageJson, found.PackagesConfig, found.YarnLock, found.PnpmLock })
+        {
+            list.Sort(StringComparer.Ordinal);
+        }
+
+        var root = res.RootDir;
+        bool Excluded(string rel, string ecosystem)
+        {
+            var pat = Glob.MatchPathOrAncestor(opts.ExcludePaths, rel);
+            if (pat is null)
+            {
+                return false;
+            }
+
+            res.Coverage.Add(new CoverageItem { ProjectPath = rel, Ecosystem = ecosystem, Status = CoverageStatuses.Excluded, Reason = $"excluded by --exclude-path \"{pat}\"" });
+            return true;
+        }
+
+        var packagesConfigDirs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in found.PackagesConfig)
+        {
+            var rel = FileUtil.DisplayPath(root, p);
+            if (Excluded(rel, Ecosystems.NuGet)) continue;
+            packagesConfigDirs.Add(Path.GetDirectoryName(p)!);
+            res.Coverage.Add(new CoverageItem { ProjectPath = rel, InventoryPath = rel, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Unsupported, Reason = "legacy NuGet packages.config is not supported" });
+        }
+
+        var unsupportedNpmDirs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (files, label) in new[] { (found.YarnLock, "yarn.lock"), (found.PnpmLock, "pnpm-lock.yaml") })
+        {
+            foreach (var p in files)
+            {
+                var rel = FileUtil.DisplayPath(root, p);
+                if (Excluded(rel, Ecosystems.Npm)) continue;
+                unsupportedNpmDirs.Add(Path.GetDirectoryName(p)!);
+                res.Coverage.Add(new CoverageItem { ProjectPath = rel, InventoryPath = rel, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Unsupported, Reason = $"{label} is not supported" });
+            }
+        }
+
+        foreach (var csproj in found.Csproj)
+        {
+            ProcessCsproj(csproj, root, res, packagesConfigDirs, Excluded);
+        }
+
+        // Shallowest first so root workspace lockfiles register member directories before members are visited.
+        found.PackageJson.Sort((a, b) =>
+        {
+            var da = FileUtil.ToSlash(a).Count(c => c == '/');
+            var db = FileUtil.ToSlash(b).Count(c => c == '/');
+            return da != db ? da.CompareTo(db) : string.CompareOrdinal(a, b);
+        });
+
+        var coveredWorkspaceDirs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pkgJson in found.PackageJson)
+        {
+            ProcessPackageJson(pkgJson, root, res, coveredWorkspaceDirs, unsupportedNpmDirs, Excluded);
+        }
+
+        res.Coverage.RecomputePercent();
+        SortResult(res);
+        return res;
+    }
+
+    private static void Walk(string dir, string root, Action<string> classify, DiscoveryResult res)
+    {
+        string[] entries;
+        try
+        {
+            entries = Directory.GetFileSystemEntries(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            res.OperationalErrors.Add(new OperationalError { Code = "DISCOVERY_READ_ERROR", Scope = FileUtil.DisplayPath(root, dir), Message = ex.Message });
+            return;
+        }
+
+        Array.Sort(entries, StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            FileAttributes attrs;
+            try
+            {
+                attrs = File.GetAttributes(entry);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                res.OperationalErrors.Add(new OperationalError { Code = "DISCOVERY_READ_ERROR", Scope = FileUtil.DisplayPath(root, entry), Message = ex.Message });
+                continue;
+            }
+
+            if ((attrs & FileAttributes.Directory) != 0)
+            {
+                // Never descend into symlinked/junction directories (loop safety; matches non-following walk semantics).
+                if ((attrs & FileAttributes.ReparsePoint) != 0 || SkipDirs.Contains(Path.GetFileName(entry)))
+                {
+                    continue;
+                }
+
+                Walk(entry, root, classify, res);
+            }
+            else
+            {
+                classify(entry);
+            }
+        }
+    }
+
+    private static void ProcessCsproj(string csproj, string root, DiscoveryResult res, HashSet<string> packagesConfigDirs, Func<string, string, bool> excluded)
+    {
+        var relProj = FileUtil.DisplayPath(root, csproj);
+        if (excluded(relProj, Ecosystems.NuGet))
+        {
+            return;
+        }
+
+        NuGetProjectInfo info;
+        try
+        {
+            info = NuGetProjectInspector.Inspect(csproj, root);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Failed, Reason = ex.Message });
+            res.OperationalErrors.Add(new OperationalError { Code = "NUGET_PROJECT_PARSE_ERROR", Scope = relProj, Message = ex.Message });
+            return;
+        }
+
+        var assetsPath = NuGetProjectInspector.ResolveProjectAssetsPath(info);
+        var lockPath = NuGetProjectInspector.ResolvePackagesLockPath(info);
+        var assetsExists = File.Exists(assetsPath);
+
+        if (!info.IsSdkStyle && !info.HasPackageReferences && !assetsExists && lockPath is null)
+        {
+            var reason = packagesConfigDirs.Contains(info.ProjectDir)
+                ? "legacy non-SDK .csproj using packages.config is not supported"
+                : "legacy non-SDK .csproj without PackageReference is not supported (requires SDK-style or PackageReference)";
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Unsupported, Reason = reason });
+            return;
+        }
+
+        string inventoryPath;
+        string errorCode;
+        Func<string, string, string, InventoryParseResult> parse;
+        if (assetsExists)
+        {
+            inventoryPath = assetsPath;
+            errorCode = "NUGET_ASSETS_PARSE_ERROR";
+            parse = ProjectAssetsParser.Parse;
+        }
+        else if (lockPath is not null)
+        {
+            inventoryPath = lockPath;
+            errorCode = "NUGET_LOCK_PARSE_ERROR";
+            parse = PackagesLockParser.Parse;
+        }
+        else
+        {
+            res.Coverage.Add(new CoverageItem
+            {
+                ProjectPath = relProj,
+                Ecosystem = Ecosystems.NuGet,
+                Status = CoverageStatuses.Unassessed,
+                Reason = "missing project.assets.json and packages.lock.json",
+                Instructions = $"Run 'dotnet restore \"{relProj}\"' to generate obj/project.assets.json, or enable packages.lock.json via <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>.",
+            });
+            return;
+        }
+
+        var relInv = FileUtil.DisplayPath(root, inventoryPath);
+        InventoryParseResult parsed;
+        try
+        {
+            parsed = parse(inventoryPath, relProj, relInv);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relInv, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Failed, Reason = ex.Message });
+            res.OperationalErrors.Add(new OperationalError { Code = errorCode, Scope = relInv, Message = ex.Message });
+            return;
+        }
+
+        if (info.IsTestProject)
+        {
+            parsed.Occurrences.ForEach(o => o.IsTestProject = true);
+        }
+
+        res.AssessedFiles.Add(parsed.InventoryFile);
+        res.Occurrences.AddRange(parsed.Occurrences);
+        res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
+        res.Coverage.Add(new CoverageItem
+        {
+            ProjectPath = relProj,
+            InventoryPath = relInv,
+            Ecosystem = Ecosystems.NuGet,
+            Status = CoverageStatuses.Assessed,
+            Reason = assetsExists && info.ManagePackageVersionsCentrally ? "assessed via project.assets.json (Central Package Management detected)" : null,
+        });
+    }
+
+    private static void ProcessPackageJson(string pkgJson, string root, DiscoveryResult res, HashSet<string> coveredWorkspaceDirs, HashSet<string> unsupportedNpmDirs, Func<string, string, bool> excluded)
+    {
+        var relProj = FileUtil.DisplayPath(root, pkgJson);
+        if (excluded(relProj, Ecosystems.Npm))
+        {
+            return;
+        }
+
+        var dir = Path.GetDirectoryName(pkgJson)!;
+        var shrinkwrap = Path.Combine(dir, "npm-shrinkwrap.json");
+        var pkgLock = Path.Combine(dir, "package-lock.json");
+        var (lockPath, kind) = File.Exists(shrinkwrap) ? (shrinkwrap, "npm-shrinkwrap.json")
+            : File.Exists(pkgLock) ? (pkgLock, "package-lock.json")
+            : ((string?)null, "");
+
+        if (lockPath is null)
+        {
+            if (coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)) || unsupportedNpmDirs.Contains(dir))
+            {
+                return;
+            }
+
+            res.Coverage.Add(new CoverageItem
+            {
+                ProjectPath = relProj,
+                Ecosystem = Ecosystems.Npm,
+                Status = CoverageStatuses.Unassessed,
+                Reason = "missing package-lock.json or npm-shrinkwrap.json",
+                Instructions = $"Run 'npm install --package-lock-only' in the directory containing \"{relProj}\" to generate package-lock.json (lockfileVersion 2 or 3).",
+            });
+            return;
+        }
+
+        var relLock = FileUtil.DisplayPath(root, lockPath);
+        InventoryParseResult parsed;
+        try
+        {
+            parsed = NpmLockfileParser.Parse(lockPath, pkgJson, relProj, relLock, kind);
+        }
+        catch (UnsupportedLockfileException ex)
+        {
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Unsupported, Reason = ex.Message });
+            return;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Failed, Reason = ex.Message });
+            res.OperationalErrors.Add(new OperationalError { Code = "NPM_LOCK_PARSE_ERROR", Scope = relLock, Message = ex.Message });
+            return;
+        }
+
+        foreach (var ws in parsed.WorkspaceDirs)
+        {
+            coveredWorkspaceDirs.Add(ws);
+        }
+
+        res.AssessedFiles.Add(parsed.InventoryFile);
+        res.Occurrences.AddRange(parsed.Occurrences);
+        res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
+        res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Assessed });
+    }
+
+    private static void SortResult(DiscoveryResult res)
+    {
+        res.AssessedFiles.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        var items = res.Coverage.Items.OrderBy(a => a.ProjectPath, StringComparer.Ordinal).ThenBy(a => a.InventoryPath ?? "", StringComparer.Ordinal).ToList();
+        res.Coverage.Items.Clear();
+        res.Coverage.Items.AddRange(items);
+        var unresolved = res.Coverage.UnresolvedItems.OrderBy(a => a.ProjectPath, StringComparer.Ordinal).ThenBy(a => a.Name, StringComparer.Ordinal).ToList();
+        res.Coverage.UnresolvedItems.Clear();
+        res.Coverage.UnresolvedItems.AddRange(unresolved);
+        // Stable sort (List.Sort is unstable): order by composite key, then original index.
+        var ordered = res.Occurrences
+            .Select((o, i) => (o, i))
+            .OrderBy(x => x.o.Ecosystem, StringComparer.Ordinal)
+            .ThenBy(x => x.o.Name, StringComparer.Ordinal)
+            .ThenBy(x => x.o.ResolvedVersion, StringComparer.Ordinal)
+            .ThenBy(x => x.o.ProjectPath, StringComparer.Ordinal)
+            .ThenBy(x => x.o.Context, StringComparer.Ordinal)
+            .ThenBy(x => x.i)
+            .Select(x => x.o)
+            .ToList();
+        res.Occurrences.Clear();
+        res.Occurrences.AddRange(ordered);
+    }
+}

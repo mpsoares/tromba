@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>tromba</AssemblyName>
+    <RootNamespace>Tromba.Cli</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- dotnet tool distribution -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>tromba</ToolCommandName>
+    <PackageId>Tromba</PackageId>
+    <Description>Offline-capable NuGet and npm dependency vulnerability scanner (CLI/TUI).</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>security;vulnerability;sca;nuget;npm;osv;sbom</PackageTags>
+    <!-- Single-file publish is documented in README.md (Distribution). -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tromba.Core\Tromba.Core.csproj" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

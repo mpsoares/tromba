@@ -1,0 +1,322 @@
+using System.Text.Json.Serialization;
+
+namespace Tromba.Model;
+
+// Property declaration order is the JSON field order. Field names and omission rules mirror
+// Vigil's report schema 1.4.0 so reports are baseline-interchangeable.
+// Convention: optional strings/lists are null when empty (omitted); optional value types use WhenWritingDefault.
+
+public sealed record PackageCoordinate(string Ecosystem, string Name, string ResolvedVersion);
+
+public sealed class PackageOccurrence
+{
+    public required string Ecosystem { get; set; }
+    public required string Name { get; set; }
+    public required string ResolvedVersion { get; set; }
+    public string? LocalAlias { get; set; }
+    public required string ProjectPath { get; set; }
+    public required string Context { get; set; }
+    public required string InventoryPath { get; set; }
+    public required string DependencyContext { get; set; }
+    public List<string>? DependencyPath { get; set; }
+    public List<string>? Dependencies { get; set; }
+    public string? License { get; set; }
+    public string? LicenseTier { get; set; }
+    public bool? IsDev { get; set; }
+    public bool? IsOptional { get; set; }
+    public bool IsTestProject { get; set; }
+
+    public PackageCoordinate Coordinate => new(Ecosystem, Name, ResolvedVersion);
+}
+
+public sealed class InventoryFile
+{
+    public required string Path { get; init; }
+    public required string Sha256 { get; init; }
+    public required string Kind { get; init; }
+    public required string Ecosystem { get; init; }
+}
+
+public sealed class CoverageItem
+{
+    public required string ProjectPath { get; init; }
+    public string? InventoryPath { get; init; }
+    public required string Ecosystem { get; init; }
+    public required string Status { get; init; }
+    public string? Reason { get; init; }
+    public string? Instructions { get; init; }
+}
+
+public sealed class UnresolvedItem
+{
+    public required string ProjectPath { get; init; }
+    public required string InventoryPath { get; init; }
+    public required string Ecosystem { get; init; }
+    public required string Name { get; init; }
+    public string? RawSpec { get; init; }
+    public required string Reason { get; init; }
+}
+
+public sealed class ExcludedPackageItem
+{
+    public required string Ecosystem { get; init; }
+    public required string Name { get; init; }
+    public required string ResolvedVersion { get; init; }
+    public required string Pattern { get; init; }
+    public required string ProjectPath { get; init; }
+    public required string Context { get; init; }
+}
+
+public sealed class CoverageSummary
+{
+    public int Discovered { get; set; }
+    public int Assessed { get; set; }
+    public int Unassessed { get; set; }
+    public int Excluded { get; set; }
+    public int Unsupported { get; set; }
+    public int Failed { get; set; }
+    public double CoveragePercent { get; set; }
+    public List<CoverageItem> Items { get; set; } = [];
+    public List<UnresolvedItem> UnresolvedItems { get; set; } = [];
+    public List<ExcludedPackageItem> ExcludedPackages { get; set; } = [];
+    public List<string> ExcludedAdvisories { get; set; } = [];
+
+    public void Add(CoverageItem item)
+    {
+        Items.Add(item);
+        Discovered++;
+        switch (item.Status)
+        {
+            case CoverageStatuses.Assessed: Assessed++; break;
+            case CoverageStatuses.Unassessed: Unassessed++; break;
+            case CoverageStatuses.Excluded: Excluded++; break;
+            case CoverageStatuses.Unsupported: Unsupported++; break;
+            case CoverageStatuses.Failed: Failed++; break;
+        }
+    }
+
+    /// <summary>assessed / (discovered - excluded) * 100, rounded half-up to 1 decimal.</summary>
+    public void RecomputePercent()
+    {
+        var eligible = Discovered - Excluded;
+        CoveragePercent = eligible > 0 ? Math.Floor((Assessed * 1000.0 / eligible) + 0.5) / 10.0 : 0;
+    }
+}
+
+public sealed class OperationalError
+{
+    public required string Code { get; init; }
+    public string? Scope { get; init; }
+    public required string Message { get; init; }
+}
+
+public sealed class EffectiveOptions
+{
+    public required string Ecosystem { get; init; }
+    public List<string>? Sources { get; init; }
+    public List<string>? Enrichments { get; init; }
+    public required string Format { get; init; }
+    public string? Output { get; init; }
+    public string? OutputDir { get; init; }
+    public string? SplitBy { get; init; }
+    public required string FailOn { get; init; }
+    public bool FailOnUnknown { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnFixableOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnKev { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double FailOnEpss { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IgnoreDevInPolicy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnUnassessed { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double MinCoverage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FilterAffectsPolicy { get; init; }
+    public string? Baseline { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnNewOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Licenses { get; init; }
+    public List<string>? FailOnLicense { get; init; }
+    public List<string>? Severities { get; init; }
+    public string? MinSeverity { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FixableOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool UnfixableOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool KevOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double MinEpss { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ProdOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ExcludeOptional { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ExcludeTestProjects { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool QuickWinsOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DirectOnly { get; init; }
+    public string? GroupBy { get; init; }
+    public string? View { get; init; }
+    public string? Sort { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Limit { get; init; }
+    public string? ShowCoverage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int MaxWidth { get; init; }
+    public List<string> ExcludePaths { get; init; } = [];
+    public List<string> ExcludePackages { get; init; } = [];
+    public List<string>? ExcludeAdvisories { get; init; }
+    public bool AllowRestore { get; init; }
+    public int TimeoutSeconds { get; init; }
+    public string? ConfigPath { get; init; }
+    public string? CacheDir { get; init; }
+    public string? CacheTtl { get; init; }
+    public bool NoColor { get; init; }
+    public bool Verbose { get; init; }
+}
+
+public sealed class ReportMetadata
+{
+    public required string SchemaVersion { get; set; }
+    public required string ToolVersion { get; set; }
+    public required string ScanTimestamp { get; set; }
+    public required string TargetPath { get; set; }
+    public string? ConfigPath { get; set; }
+    public string AdvisorySource { get; set; } = "";
+    public List<string>? EnrichmentSources { get; set; }
+    public required EffectiveOptions EffectiveOptions { get; set; }
+    public List<InventoryFile> AssessedFiles { get; set; } = [];
+    public int WithdrawnFiltered { get; set; }
+    public required string ScopeDisclaimer { get; set; }
+    public required string AssessmentBoundary { get; set; }
+}
+
+public sealed class SeverityCounts
+{
+    public int Critical { get; set; }
+    public int High { get; set; }
+    public int Medium { get; set; }
+    public int Low { get; set; }
+    public int Unknown { get; set; }
+}
+
+public sealed class Metrics
+{
+    public int UniqueAdvisories { get; set; }
+    public int AffectedPackageVersions { get; set; }
+    public int AffectedOccurrences { get; set; }
+    public int TotalFindings { get; set; }
+    public int DisplayedFindings { get; set; }
+    public int FilteredOutFindings { get; set; }
+    public SeverityCounts BySeverity { get; set; } = new();
+    public int DirectFindings { get; set; }
+    public int TransitiveFindings { get; set; }
+    public int ProdFindings { get; set; }
+    public int DevOnlyFindings { get; set; }
+    public int OptionalFindings { get; set; }
+    public int FixableFindings { get; set; }
+    public int UnfixableFindings { get; set; }
+    public int QuickWinFindings { get; set; }
+    public int MajorUpgradeFindings { get; set; }
+    public int TestOnlyFindings { get; set; }
+    public int KnownExploitedFindings { get; set; }
+}
+
+public sealed class FindingPackage
+{
+    public required string Ecosystem { get; init; }
+    public required string Name { get; init; }
+    public required string ResolvedVersion { get; init; }
+    public string? LocalAlias { get; init; }
+    public string? License { get; init; }
+    public string? LicenseTier { get; init; }
+}
+
+public sealed class FindingLocation
+{
+    public required string ProjectPath { get; set; }
+    public required string Context { get; set; }
+    public required string InventoryPath { get; set; }
+    public string? LocalAlias { get; set; }
+    public required string DependencyContext { get; set; }
+    public List<string>? DependencyPath { get; set; }
+    public bool? IsDev { get; set; }
+    public bool? IsOptional { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IsTestProject { get; set; }
+}
+
+public sealed class FindingDependencyContext
+{
+    public required string Relationship { get; init; }
+    public bool? IsDev { get; init; }
+    public bool? IsOptional { get; init; }
+}
+
+public sealed record AdvisoryReference
+{
+    public string? Type { get; init; }
+    public required string Url { get; init; }
+}
+
+public sealed class FindingAdvisory
+{
+    public required string Id { get; init; }
+    public List<string> Aliases { get; init; } = [];
+    public string Summary { get; init; } = "";
+    public List<AdvisoryReference> References { get; init; } = [];
+    public string? Published { get; init; }
+    public string? Modified { get; init; }
+    public List<string> Sources { get; init; } = [];
+    public string RetrievedAt { get; init; } = "";
+}
+
+public sealed class SeverityInfo
+{
+    public required string Normalized { get; init; }
+    public double? RawScore { get; init; }
+    public string? Vector { get; init; }
+    public string? Source { get; init; }
+
+    public static SeverityInfo Unknown { get; } = new() { Normalized = Severities.Unknown };
+}
+
+public sealed class RemediationCandidate
+{
+    /// <summary>"fixed" | "last_affected".</summary>
+    public required string Type { get; init; }
+    public required string Version { get; init; }
+    public string? RangeType { get; init; }
+    public string? AdvisoryId { get; init; }
+}
+
+public sealed class ThreatIntel
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool KnownExploited { get; set; }
+    public string? KevDateAdded { get; set; }
+    public string? KevDueDate { get; set; }
+    [JsonPropertyName("kevRansomwareUse")] public string? KevRansomware { get; set; }
+    public double? EpssScore { get; set; }
+    public double? EpssPercentile { get; set; }
+    public string? EpssDate { get; set; }
+}
+
+public sealed class Finding
+{
+    public required FindingPackage Package { get; init; }
+    public List<FindingLocation> Locations { get; set; } = [];
+    public required FindingDependencyContext DependencyContext { get; set; }
+    public List<string>? DependencyPath { get; set; }
+    public required FindingAdvisory Advisory { get; init; }
+    public required SeverityInfo Severity { get; init; }
+    public ThreatIntel? ThreatIntel { get; set; }
+    public List<RemediationCandidate> Remediation { get; init; } = [];
+    public string? RecommendedFix { get; init; }
+    /// <summary>patch | minor | major.</summary>
+    public string? UpgradeType { get; init; }
+    public bool IsFixable { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool TestOnly { get; init; }
+    /// <summary>new | existing.</summary>
+    public string? BaselineStatus { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool NewlyKev { get; set; }
+    public List<string> Limitations { get; init; } = [];
+
+    public Finding ShallowClone() => (Finding)MemberwiseClone();
+}
+
+public sealed class AssessmentReport
+{
+    public required ReportMetadata Metadata { get; set; }
+    public string AssessmentStatus { get; set; } = AssessmentStatuses.Failed;
+    public string PolicyStatus { get; set; } = PolicyStatuses.NotEvaluated;
+    public Metrics Metrics { get; set; } = new();
+    public CoverageSummary Coverage { get; set; } = new();
+    public List<Finding> Findings { get; set; } = [];
+    // baselineSummary, licenses, suppressedFindings, expiredSuppressions: later slices (omitted when absent).
+    public List<OperationalError> OperationalErrors { get; set; } = [];
+}

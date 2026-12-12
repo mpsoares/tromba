@@ -1,0 +1,117 @@
+using Tromba.IO;
+using Tromba.Model;
+using Tromba.Render;
+using Tromba.Scanning;
+
+namespace Tromba.Cli;
+
+/// <summary>Process-independent entry point: reports go to <c>stdout</c> only; progress, warnings and errors to <c>stderr</c>.</summary>
+public static class CliApp
+{
+    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default)
+    {
+        ParsedArgs parsed;
+        try
+        {
+            parsed = ArgParser.Parse(args);
+        }
+        catch (UsageException ex)
+        {
+            await stderr.WriteLineAsync($"error: {ex.Message}").ConfigureAwait(false);
+            await stderr.WriteLineAsync($"Run '{ToolInfo.Name} --help' for usage.").ConfigureAwait(false);
+            return ExitCodes.OperationalError;
+        }
+
+        switch (parsed.Command)
+        {
+            case CliCommand.Help:
+                await stdout.WriteAsync(HelpText.Text).ConfigureAwait(false);
+                return ExitCodes.Ok;
+            case CliCommand.Version:
+                await stdout.WriteLineAsync($"{ToolInfo.Name} {ToolInfo.Version}").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            case CliCommand.Interactive when stdoutIsTerminal && !parsed.ExplicitCliOutput && !parsed.NoTui:
+                await stderr.WriteLineAsync($"error: the interactive TUI is not implemented in this build yet; use '{ToolInfo.Name} scan' or pass --no-tui").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+        }
+
+        var opts = parsed.Options;
+        void Verbose(string msg)
+        {
+            if (opts.Verbose)
+            {
+                stderr.WriteLine($"[verbose] {msg}");
+            }
+        }
+
+        // Fail fast on an unwritable --output before scanning; an existing file is never touched on failure.
+        if (opts.Output is not null)
+        {
+            var full = Path.GetFullPath(opts.Output);
+            var dir = Path.GetDirectoryName(full);
+            if (Directory.Exists(full) || dir is null || !Directory.Exists(dir))
+            {
+                await stderr.WriteLineAsync($"error: --output \"{opts.Output}\" is not a writable file path (parent directory must exist)").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+            }
+        }
+
+        ScanOutcome outcome;
+        try
+        {
+            outcome = await ScanPipeline.ExecuteAsync(opts, deps ?? new ScanDependencies(), Verbose, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await stderr.WriteLineAsync("error: scan cancelled").ConfigureAwait(false);
+            return ExitCodes.OperationalError;
+        }
+
+        if (outcome.FatalError is not null)
+        {
+            await stderr.WriteLineAsync($"error: {outcome.FatalError}").ConfigureAwait(false);
+            return ExitCodes.OperationalError;
+        }
+
+        var report = outcome.Report;
+        foreach (var e in report.OperationalErrors)
+        {
+            await stderr.WriteLineAsync($"warning: [{e.Code}] {TerminalText.Sanitize(e.Scope)}: {TerminalText.Sanitize(e.Message)}").ConfigureAwait(false);
+        }
+
+        byte[] payload = opts.Format switch
+        {
+            "json" => JsonReport.Serialize(report),
+            _ => FileUtil.Utf8NoBom.GetBytes(TableRenderer.Render(report, new TableOptions
+            {
+                UseColor = !opts.NoColor && opts.Output is null && stdoutIsTerminal && Environment.GetEnvironmentVariable("NO_COLOR") is null,
+                View = opts.View,
+                Limit = opts.Limit,
+                ShowCoverage = opts.ShowCoverage,
+                MaxWidth = opts.MaxWidth,
+                FailOn = opts.FailOn,
+            })),
+        };
+
+        try
+        {
+            if (opts.Output is not null)
+            {
+                AtomicFile.Write(opts.Output, payload);
+                Verbose($"wrote {opts.Format} report atomically to {opts.Output}");
+            }
+            else
+            {
+                await stdout.WriteAsync(FileUtil.Utf8NoBom.GetString(payload)).ConfigureAwait(false);
+                await stdout.FlushAsync(ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await stderr.WriteLineAsync($"error: failed to write report: {ex.Message}").ConfigureAwait(false);
+            return ExitCodes.OperationalError;
+        }
+
+        return ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
+    }
+}

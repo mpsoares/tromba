@@ -1,0 +1,82 @@
+using Tromba.Engine;
+using Tromba.Model;
+
+namespace Tromba.Scanning;
+
+/// <summary>Validated scan options (CLI flags after defaults). Fields not yet consumed are carried for report parity.</summary>
+public sealed class ScanOptions
+{
+    public string Target { get; set; } = ".";
+    public string Ecosystem { get; set; } = "all";
+    public List<string> Sources { get; set; } = [];
+    public string Format { get; set; } = "table";
+    public string? Output { get; set; }
+    public string FailOn { get; set; } = "high";
+    public bool FailOnUnknown { get; set; }
+    public bool FailOnFixableOnly { get; set; }
+    public bool IgnoreDevInPolicy { get; set; }
+    public bool FailOnUnassessed { get; set; }
+    public double MinCoverage { get; set; }
+    public bool FilterAffectsPolicy { get; set; }
+
+    public List<string> Severities { get; set; } = [];
+    public string? MinSeverity { get; set; }
+    public bool FixableOnly { get; set; }
+    public bool UnfixableOnly { get; set; }
+    public bool ProdOnly { get; set; }
+    public bool ExcludeOptional { get; set; }
+    public bool ExcludeTestProjects { get; set; }
+    public bool QuickWinsOnly { get; set; }
+    public bool DirectOnly { get; set; }
+    public List<string> ExcludeAdvisories { get; set; } = [];
+
+    public string GroupBy { get; set; } = "finding";
+    public string View { get; set; } = "compact";
+    public string Sort { get; set; } = "cvss";
+    public int Limit { get; set; }
+    public string ShowCoverage { get; set; } = "summary";
+    public int MaxWidth { get; set; } = 140;
+
+    public List<string> ExcludePaths { get; set; } = [];
+    public List<PackageExclusionRule> ExcludePackages { get; set; } = [];
+    public int TimeoutSeconds { get; set; } = 30;
+    public bool NoColor { get; set; }
+    public bool Verbose { get; set; }
+
+    public EffectiveOptions ToEffectiveOptions() => new()
+    {
+        Ecosystem = Ecosystem,
+        Sources = Sources.Count > 0 ? [.. Sources] : null,
+        Format = Format,
+        Output = Output,
+        FailOn = FailOn,
+        FailOnUnknown = FailOnUnknown,
+        FailOnFixableOnly = FailOnFixableOnly,
+        IgnoreDevInPolicy = IgnoreDevInPolicy,
+        FailOnUnassessed = FailOnUnassessed,
+        MinCoverage = MinCoverage,
+        FilterAffectsPolicy = FilterAffectsPolicy,
+        Severities = Severities.Count > 0 ? [.. Severities] : null,
+        MinSeverity = MinSeverity,
+        FixableOnly = FixableOnly,
+        UnfixableOnly = UnfixableOnly,
+        ProdOnly = ProdOnly,
+        ExcludeOptional = ExcludeOptional,
+        ExcludeTestProjects = ExcludeTestProjects,
+        QuickWinsOnly = QuickWinsOnly,
+        DirectOnly = DirectOnly,
+        GroupBy = GroupBy,
+        View = View,
+        Sort = Sort,
+        Limit = Limit,
+        ShowCoverage = ShowCoverage,
+        MaxWidth = MaxWidth,
+        ExcludePaths = [.. ExcludePaths],
+        ExcludePackages = ExcludePackages.Select(p => p.Raw).ToList(),
+        ExcludeAdvisories = ExcludeAdvisories.Count > 0 ? [.. ExcludeAdvisories] : null,
+        AllowRestore = false,
+        TimeoutSeconds = TimeoutSeconds,
+        NoColor = NoColor,
+        Verbose = Verbose,
+    };
+}

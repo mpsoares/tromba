@@ -1,0 +1,360 @@
+using System.Globalization;
+using Tromba.Engine;
+using Tromba.Model;
+using Tromba.Scanning;
+
+namespace Tromba.Cli;
+
+public sealed class UsageException(string message) : Exception(message);
+
+public enum CliCommand
+{
+    Scan,
+    Interactive,
+    Help,
+    Version,
+}
+
+public sealed class ParsedArgs
+{
+    public CliCommand Command { get; set; } = CliCommand.Interactive;
+    public ScanOptions Options { get; } = new();
+    /// <summary>Flags that force non-interactive CLI output when used with the default launch.</summary>
+    public bool ExplicitCliOutput { get; set; }
+    public bool NoTui { get; set; }
+}
+
+/// <summary>Strict, dependency-free argument parser: unknown flags, bad values and contradictions are usage errors (exit 2).</summary>
+public static class ArgParser
+{
+    private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
+    {
+        "--enrich", "--kev-only", "--min-epss", "--fail-on-kev", "--fail-on-epss", "--baseline", "--fail-on-new-only", "--licenses",
+        "--fail-on-license", "--config", "--cache-dir", "--no-cache", "--cache-ttl", "--allow-restore", "--output-dir", "--split-by", "--tui",
+    };
+
+    private static readonly HashSet<string> PlannedFormats = new(StringComparer.Ordinal) { "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx" };
+
+    private static readonly HashSet<string> BoolFlags = new(StringComparer.Ordinal)
+    {
+        "--fail-on-unknown", "--fail-on-fixable-only", "--ignore-dev-in-policy", "--fail-on-unassessed", "--filter-affects-policy",
+        "--fixable-only", "--unfixable-only", "--prod-only", "--exclude-dev", "--exclude-optional", "--exclude-test-projects",
+        "--quick-wins-only", "--direct-only", "--no-color", "--verbose", "--no-tui",
+        "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--allow-restore", "--tui",
+    };
+
+    private static readonly HashSet<string> CliOutputFlags = new(StringComparer.Ordinal)
+    {
+        "--format", "--output", "--output-dir", "--split-by", "--view", "--limit", "--show-coverage", "--group-by", "--max-width",
+    };
+
+    public static ParsedArgs Parse(IReadOnlyList<string> args)
+    {
+        var parsed = new ParsedArgs();
+        var o = parsed.Options;
+        if (args.Count == 0)
+        {
+            return parsed;
+        }
+
+        var rest = args.ToList();
+        switch (rest[0])
+        {
+            case "-h" or "--help" or "help":
+                parsed.Command = CliCommand.Help;
+                return parsed;
+            case "-v" or "--version":
+                parsed.Command = CliCommand.Version;
+                return parsed;
+            case "scan":
+                parsed.Command = CliCommand.Scan;
+                rest.RemoveAt(0);
+                break;
+            case "init" or "cache":
+                throw new UsageException($"the '{rest[0]}' command is not implemented in this build yet");
+        }
+
+        string? target = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < rest.Count; i++)
+        {
+            var arg = rest[i];
+            if (arg is "-h" or "--help")
+            {
+                parsed.Command = CliCommand.Help;
+                return parsed;
+            }
+
+            if (arg is "-v" or "--version")
+            {
+                parsed.Command = CliCommand.Version;
+                return parsed;
+            }
+
+            if (!arg.StartsWith('-') || arg == "-")
+            {
+                if (target is not null)
+                {
+                    throw new UsageException($"unexpected extra argument \"{arg}\" (target already set to \"{target}\")");
+                }
+
+                target = arg;
+                continue;
+            }
+
+            string flag = arg;
+            string? inlineValue = null;
+            var eq = arg.IndexOf('=', StringComparison.Ordinal);
+            if (arg.StartsWith("--", StringComparison.Ordinal) && eq > 2)
+            {
+                flag = arg[..eq];
+                inlineValue = arg[(eq + 1)..];
+            }
+
+            if (PlannedFlags.Contains(flag))
+            {
+                throw new UsageException($"{flag} is not implemented in this build yet (offline scan slice)");
+            }
+
+            if (CliOutputFlags.Contains(flag))
+            {
+                parsed.ExplicitCliOutput = true;
+            }
+
+            if (BoolFlags.Contains(flag))
+            {
+                if (inlineValue is not null)
+                {
+                    throw new UsageException($"{flag} does not take a value");
+                }
+
+                ApplyBool(parsed, flag);
+                continue;
+            }
+
+            string Value()
+            {
+                if (inlineValue is not null)
+                {
+                    return inlineValue;
+                }
+
+                if (i + 1 >= rest.Count || (rest[i + 1].StartsWith("--", StringComparison.Ordinal) && rest[i + 1].Length > 2))
+                {
+                    throw new UsageException($"{flag} requires a value");
+                }
+
+                return rest[++i];
+            }
+
+            bool Single(string f) => seen.Add(f) ? true : throw new UsageException($"{f} specified more than once");
+
+            switch (flag)
+            {
+                case "--ecosystem":
+                    Single(flag);
+                    o.Ecosystem = OneOf(flag, Value().ToLowerInvariant(), "all", "nuget", "npm");
+                    break;
+                case "--source":
+                    foreach (var s in SplitList(Value()))
+                    {
+                        var lower = s.ToLowerInvariant();
+                        if (lower is "osv" or "ghsa")
+                        {
+                            throw new UsageException($"--source {lower} requires network providers, which are not implemented in this build yet; use --source local:<path>");
+                        }
+
+                        if (!lower.StartsWith("local:", StringComparison.Ordinal) || s.Length <= "local:".Length)
+                        {
+                            throw new UsageException($"invalid --source \"{s}\" (expected osv, ghsa, or local:<path>)");
+                        }
+
+                        if (!o.Sources.Contains(s, StringComparer.Ordinal))
+                        {
+                            o.Sources.Add(s);
+                        }
+                    }
+
+                    break;
+                case "--format":
+                {
+                    Single(flag);
+                    var f = Value().ToLowerInvariant();
+                    if (PlannedFormats.Contains(f))
+                    {
+                        throw new UsageException($"--format {f} is not implemented in this build yet (available: table, json)");
+                    }
+
+                    o.Format = OneOf(flag, f, "table", "json");
+                    break;
+                }
+
+                case "--output":
+                    Single(flag);
+                    o.Output = NonEmpty(flag, Value());
+                    break;
+                case "--fail-on":
+                    Single(flag);
+                    o.FailOn = OneOf(flag, Value().ToLowerInvariant(), "low", "medium", "high", "critical", "none");
+                    break;
+                case "--min-coverage":
+                    Single(flag);
+                    o.MinCoverage = Number(flag, Value(), 0, 100);
+                    break;
+                case "--severity":
+                    foreach (var s in SplitList(Value()))
+                    {
+                        var sev = OneOf(flag, s.ToLowerInvariant(), Severities.All);
+                        if (!o.Severities.Contains(sev, StringComparer.Ordinal))
+                        {
+                            o.Severities.Add(sev);
+                        }
+                    }
+
+                    break;
+                case "--min-severity":
+                    Single(flag);
+                    o.MinSeverity = OneOf(flag, Value().ToLowerInvariant(), "low", "medium", "high", "critical");
+                    break;
+                case "--exclude-advisory":
+                    o.ExcludeAdvisories.AddRange(SplitList(Value()).Where(a => !o.ExcludeAdvisories.Contains(a, StringComparer.OrdinalIgnoreCase)));
+                    break;
+                case "--group-by":
+                {
+                    Single(flag);
+                    var g = OneOf(flag, Value().ToLowerInvariant(), "finding", "package", "project");
+                    if (g != "finding")
+                    {
+                        throw new UsageException($"--group-by {g} is not implemented in this build yet (available: finding)");
+                    }
+
+                    o.GroupBy = g;
+                    break;
+                }
+
+                case "--view":
+                    Single(flag);
+                    o.View = OneOf(flag, Value().ToLowerInvariant(), "summary", "compact", "detailed");
+                    break;
+                case "--sort":
+                {
+                    Single(flag);
+                    var s = OneOf(flag, Value().ToLowerInvariant(), FindingSorter.Modes);
+                    if (s == "epss")
+                    {
+                        throw new UsageException("--sort epss requires EPSS enrichment, which is not implemented in this build yet");
+                    }
+
+                    o.Sort = s;
+                    break;
+                }
+
+                case "--limit":
+                    Single(flag);
+                    o.Limit = (int)Number(flag, Value(), 0, int.MaxValue, integer: true);
+                    break;
+                case "--show-coverage":
+                    Single(flag);
+                    o.ShowCoverage = OneOf(flag, Value().ToLowerInvariant(), "summary", "gaps", "all");
+                    break;
+                case "--max-width":
+                {
+                    Single(flag);
+                    var w = (int)Number(flag, Value(), 0, 100000, integer: true);
+                    if (w is > 0 and < 60)
+                    {
+                        throw new UsageException("--max-width must be 0 (unlimited) or at least 60");
+                    }
+
+                    o.MaxWidth = w;
+                    break;
+                }
+
+                case "--exclude-path":
+                    foreach (var p in SplitList(Value()).Where(p => !o.ExcludePaths.Contains(p, StringComparer.Ordinal)))
+                    {
+                        o.ExcludePaths.Add(p);
+                    }
+
+                    break;
+                case "--exclude-package":
+                    foreach (var raw in SplitList(Value()))
+                    {
+                        var rule = PackageExclusionRule.Parse(raw) ?? throw new UsageException($"invalid --exclude-package \"{raw}\" (expected nuget:<pattern> or npm:<pattern>)");
+                        if (!o.ExcludePackages.Any(r => r.Raw == rule.Raw))
+                        {
+                            o.ExcludePackages.Add(rule);
+                        }
+                    }
+
+                    break;
+                case "--timeout":
+                    Single(flag);
+                    o.TimeoutSeconds = (int)Number(flag, Value(), 1, 3600, integer: true);
+                    break;
+                default:
+                    throw new UsageException($"unknown option \"{flag}\"");
+            }
+        }
+
+        o.Target = target ?? ".";
+        if (o.FixableOnly && o.UnfixableOnly)
+        {
+            throw new UsageException("--fixable-only and --unfixable-only are mutually exclusive");
+        }
+
+        if (o.Sources.Count == 0)
+        {
+            throw new UsageException("no advisory source: this build supports only offline sources; pass --source local:<path-to-osv-json>");
+        }
+
+        return parsed;
+    }
+
+    private static void ApplyBool(ParsedArgs parsed, string flag)
+    {
+        var o = parsed.Options;
+        switch (flag)
+        {
+            case "--fail-on-unknown": o.FailOnUnknown = true; break;
+            case "--fail-on-fixable-only": o.FailOnFixableOnly = true; break;
+            case "--ignore-dev-in-policy": o.IgnoreDevInPolicy = true; break;
+            case "--fail-on-unassessed": o.FailOnUnassessed = true; break;
+            case "--filter-affects-policy": o.FilterAffectsPolicy = true; break;
+            case "--fixable-only": o.FixableOnly = true; break;
+            case "--unfixable-only": o.UnfixableOnly = true; break;
+            case "--prod-only" or "--exclude-dev": o.ProdOnly = true; break;
+            case "--exclude-optional": o.ExcludeOptional = true; break;
+            case "--exclude-test-projects": o.ExcludeTestProjects = true; break;
+            case "--quick-wins-only": o.QuickWinsOnly = true; break;
+            case "--direct-only": o.DirectOnly = true; break;
+            case "--no-color": o.NoColor = true; break;
+            case "--verbose": o.Verbose = true; break;
+            case "--no-tui": parsed.NoTui = true; break;
+        }
+    }
+
+    private static IEnumerable<string> SplitList(string v) =>
+        v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 0 } parts
+            ? parts
+            : throw new UsageException("list value must not be empty");
+
+    private static string NonEmpty(string flag, string v) => v.Trim().Length > 0 ? v : throw new UsageException($"{flag} requires a non-empty value");
+
+    private static string OneOf(string flag, string v, params string[] allowed) =>
+        Array.IndexOf(allowed, v) >= 0 ? v : throw new UsageException($"invalid {flag} \"{v}\" (expected one of: {string.Join(", ", allowed)})");
+
+    private static double Number(string flag, string v, double min, double max, bool integer = false)
+    {
+        var ok = integer
+            ? long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) && (double)l is var d1 && Check(d1)
+            : double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d) && Check(d);
+        bool Check(double x) => x >= min && x <= max;
+        if (!ok)
+        {
+            throw new UsageException($"invalid {flag} \"{v}\" (expected {(integer ? "an integer" : "a number")} between {min.ToString(CultureInfo.InvariantCulture)} and {max.ToString(CultureInfo.InvariantCulture)})");
+        }
+
+        return double.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
+}

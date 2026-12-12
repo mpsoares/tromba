@@ -1,0 +1,153 @@
+using System.Globalization;
+using Tromba.Advisory;
+using Tromba.Discovery;
+using Tromba.Engine;
+using Tromba.Model;
+
+namespace Tromba.Scanning;
+
+public sealed class ScanOutcome
+{
+    public required AssessmentReport Report { get; init; }
+    /// <summary>All active findings before display filters (for interactive triage).</summary>
+    public List<Finding> AllActiveFindings { get; init; } = [];
+    public List<PackageOccurrence> Occurrences { get; init; } = [];
+    /// <summary>Fatal pre-scan error (target/config/baseline): caller fails fast with exit 2 and never writes --output.</summary>
+    public string? FatalError { get; init; }
+}
+
+public sealed class ScanDependencies
+{
+    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+    /// <summary>Override provider construction (tests). Default: build from ScanOptions.Sources.</summary>
+    public Func<ScanOptions, Func<DateTimeOffset>, Action<string>, IAdvisoryProvider>? ProviderFactory { get; init; }
+}
+
+public static class ScanPipeline
+{
+    public const string ScopeDisclaimer =
+        "Results apply strictly to the assessed local dependency inventories listed in this report, queried against the configured advisory source at the scan timestamp. Excluded, unassessed, unsupported, failed, and unresolved items are outside scanned coverage.";
+
+    public const string AssessmentBoundary =
+        "A finding indicates that an exact resolved package version matches a published advisory. Tromba does not evaluate code reachability, exploitability, or upgrade compatibility.";
+
+    public static string FormatTimestamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    public static async Task<ScanOutcome> ExecuteAsync(ScanOptions opts, ScanDependencies deps, Action<string> verbose, CancellationToken ct)
+    {
+        var scanTs = FormatTimestamp(deps.Clock());
+        string displayTarget;
+        try
+        {
+            displayTarget = Path.GetFullPath(opts.Target);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            displayTarget = opts.Target;
+        }
+
+        var provider = deps.ProviderFactory?.Invoke(opts, deps.Clock, verbose) ?? BuildProvider(opts, deps.Clock, verbose);
+        var report = new AssessmentReport
+        {
+            Metadata = new ReportMetadata
+            {
+                SchemaVersion = ToolInfo.SchemaVersion,
+                ToolVersion = ToolInfo.Version,
+                ScanTimestamp = scanTs,
+                TargetPath = displayTarget,
+                AdvisorySource = provider.Name,
+                EffectiveOptions = opts.ToEffectiveOptions(),
+                ScopeDisclaimer = ScopeDisclaimer,
+                AssessmentBoundary = AssessmentBoundary,
+            },
+        };
+
+        verbose($"starting scan of target \"{opts.Target}\" (ecosystem={opts.Ecosystem})");
+        DiscoveryResult disc;
+        try
+        {
+            disc = Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = opts.Target, Ecosystem = opts.Ecosystem, ExcludePaths = opts.ExcludePaths, VerboseLog = verbose });
+        }
+        catch (TargetException ex)
+        {
+            report.OperationalErrors.Add(new OperationalError { Code = "TARGET_ERROR", Scope = opts.Target, Message = ex.Message });
+            return new ScanOutcome { Report = report, FatalError = ex.Message };
+        }
+
+        report.Metadata.AssessedFiles = disc.AssessedFiles;
+        report.Coverage = disc.Coverage;
+        report.OperationalErrors.AddRange(disc.OperationalErrors);
+
+        var (queryable, excludedPkgs) = FindingEngine.FilterExcludedPackages(disc.Occurrences, opts.ExcludePackages);
+        report.Coverage.ExcludedPackages = excludedPkgs;
+
+        if (report.Coverage.Assessed == 0)
+        {
+            report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
+            return new ScanOutcome { Report = report, Occurrences = disc.Occurrences };
+        }
+
+        var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
+        verbose($"querying {provider.Name} for {coords.Count} unique package coordinates");
+        var query = await provider.QueryAsync(coords, ct).ConfigureAwait(false);
+        report.Metadata.WithdrawnFiltered = query.WithdrawnFiltered;
+        report.OperationalErrors.AddRange(query.OperationalErrors);
+
+        var all = FindingEngine.BuildFindings(queryable, query);
+        var (active, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
+        report.Coverage.ExcludedAdvisories = excludedAdvisories;
+
+        var filtered = FindingFilter.Apply(active, new FilterOptions
+        {
+            Severities = opts.Severities,
+            MinSeverity = opts.MinSeverity,
+            FixableOnly = opts.FixableOnly,
+            UnfixableOnly = opts.UnfixableOnly,
+            ProdOnly = opts.ProdOnly,
+            ExcludeOptional = opts.ExcludeOptional,
+            ExcludeTestProjects = opts.ExcludeTestProjects,
+            QuickWinsOnly = opts.QuickWinsOnly,
+            DirectOnly = opts.DirectOnly,
+        });
+        report.Findings = FindingSorter.Sort(filtered, opts.Sort);
+        report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count);
+
+        report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
+            : query.Partial || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0 ? AssessmentStatuses.Partial
+            : AssessmentStatuses.Complete;
+
+        report.PolicyStatus = PolicyEvaluator.Evaluate(report.AssessmentStatus, opts.FilterAffectsPolicy ? report.Findings : active, report.Coverage, new PolicyOptions
+        {
+            FailOn = opts.FailOn,
+            FailOnUnknown = opts.FailOnUnknown,
+            FailOnFixableOnly = opts.FailOnFixableOnly,
+            IgnoreDevInPolicy = opts.IgnoreDevInPolicy,
+            FailOnUnassessed = opts.FailOnUnassessed,
+            MinCoverage = opts.MinCoverage,
+        });
+
+        report.OperationalErrors = report.OperationalErrors
+            .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)
+            .ThenBy(x => x.e.Message, StringComparer.Ordinal).ThenBy(x => x.i).Select(x => x.e).ToList();
+
+        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences };
+    }
+
+    public static IAdvisoryProvider BuildProvider(ScanOptions opts, Func<DateTimeOffset> clock, Action<string> verbose)
+    {
+        var providers = new List<IAdvisoryProvider>();
+        foreach (var src in opts.Sources)
+        {
+            if (src.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
+            {
+                providers.Add(new LocalOsvProvider(src["local:".Length..].Trim(), clock, verbose));
+            }
+            else
+            {
+                throw new NotSupportedException($"advisory source \"{src}\" is not available in this build");
+            }
+        }
+
+        return CompositeProvider.Create(providers);
+    }
+}
