@@ -172,6 +172,18 @@ public sealed class ReachabilityCliTests
     }
 
     [Fact]
+    public async Task Boundary_footer_says_reachability_was_not_evaluated_without_the_flag()
+    {
+        var (repo, src) = NuGetRepo();
+        var r = await TestSupport.RunCli("scan", repo, "--source", src, "--format", "json", "--fail-on", "none");
+        Assert.Equal(0, r.ExitCode);
+        var boundary = Root(r.Stdout).GetProperty("metadata").GetProperty("assessmentBoundary").GetString()!;
+        Assert.Contains("Code reachability was not evaluated for this scan (enable with --reachability)", boundary, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not evaluate code reachability", boundary, StringComparison.Ordinal);
+        Assert.False(Root(r.Stdout).TryGetProperty("findings", out var fs) && fs.EnumerateArray().Any(f => f.TryGetProperty("reachability", out var re) && re.ValueKind != JsonValueKind.Null));
+    }
+
+    [Fact]
     public async Task Interface_dispatch_and_unbuilt_projects()
     {
         var (repoB, srcB) = NuGetRepo("AppStepB");

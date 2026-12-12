@@ -54,10 +54,13 @@ public static class ScanPipeline
         "Results apply strictly to the assessed local dependency inventories listed in this report, queried against the configured advisory source at the scan timestamp. Excluded, unassessed, unsupported, failed, and unresolved items are outside scanned coverage.";
 
     public const string AssessmentBoundary =
-        "A finding indicates that an exact resolved package version matches a published advisory. Tromba does not evaluate code reachability, exploitability, or upgrade compatibility.";
+        "A finding indicates that an exact resolved package version matches a published advisory. Code reachability was not evaluated for this scan (enable with --reachability). Tromba does not evaluate exploitability or upgrade compatibility.";
 
     public const string AssessmentBoundaryWithReachability =
         "A finding indicates that an exact resolved package version matches a published advisory. Static reachability (--reachability) is a best-effort, conservative analysis of build outputs (NuGet IL) and source imports (npm); 'unreachable' means no static path was found, not that exploitation is impossible. Tromba does not evaluate exploitability or upgrade compatibility.";
+
+    /// <summary>Assessment-boundary footer text matching whether reachability analysis was requested for this scan.</summary>
+    public static string BoundaryFor(ScanOptions opts) => opts.Reachability ? AssessmentBoundaryWithReachability : AssessmentBoundary;
 
     public static string FormatTimestamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
@@ -144,7 +147,7 @@ public static class ScanPipeline
                     ConfigPath = opts.ConfigPath,
                     EffectiveOptions = opts.ToEffectiveOptions(),
                     ScopeDisclaimer = ScopeDisclaimer,
-                    AssessmentBoundary = AssessmentBoundary,
+                    AssessmentBoundary = BoundaryFor(opts),
                 },
             };
             r.OperationalErrors.Add(new OperationalError { Code = code, Scope = scope, Message = message });
@@ -185,7 +188,7 @@ public static class ScanPipeline
                 AdvisorySource = provider.Name,
                 EffectiveOptions = opts.ToEffectiveOptions(),
                 ScopeDisclaimer = ScopeDisclaimer,
-                AssessmentBoundary = opts.Reachability ? AssessmentBoundaryWithReachability : AssessmentBoundary,
+                AssessmentBoundary = BoundaryFor(opts),
             },
         };
 

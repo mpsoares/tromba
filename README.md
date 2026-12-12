@@ -40,7 +40,7 @@ gh release download v0.1.0 -R mpsoares/tromba -p "Tromba.0.1.0.nupkg" -D tromba-
 gh attestation verify tromba-0.1.0-win-x64.zip --repo mpsoares/tromba
 ```
 
-**From source:** `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out` (needs the .NET 10 SDK). A container image can be built from the repository `Dockerfile`; see [docs/azure-devops.md](docs/azure-devops.md#container-image).
+**From source:** `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out` (needs the .NET 10 SDK). A container image can be built from the repository `Dockerfile`; see [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md#container-image).
 
 ## Quick start
 
@@ -116,7 +116,7 @@ suppressions:
     expires: "2027-01-12"
 ```
 
-Expired suppressions stop applying and are reported. Full reference (all keys, suppressions, baselines, licenses, cache, environment variables): [docs/configuration.md](docs/configuration.md).
+Expired suppressions stop applying and are reported. Full reference (all keys, suppressions, baselines, licenses, cache, environment variables): [docs/configuration.md](https://github.com/mpsoares/tromba/blob/main/docs/configuration.md).
 
 ## CI
 
@@ -132,7 +132,7 @@ An incomplete scan is never a pass: treat `2` as a failure.
 
 ### Azure DevOps
 
-Use the steps template [`ci/azure-pipelines/tromba-scan.yml`](ci/azure-pipelines/tromba-scan.yml): install, restore, cache, scan, SARIF publishing (build artifact or Advanced Security), one PR comment thread updated in place, optional PR status, gate.
+Use the steps template [`ci/azure-pipelines/tromba-scan.yml`](https://github.com/mpsoares/tromba/blob/main/ci/azure-pipelines/tromba-scan.yml): install, restore, cache, scan, SARIF publishing (build artifact or Advanced Security), one PR comment thread updated in place, optional PR status, gate.
 
 ```yaml
 resources:
@@ -151,7 +151,7 @@ steps:
       restoreProjects: ['**/*.sln']
 ```
 
-Setup, parameters, baseline-on-main, PR comment permissions and gating patterns: [docs/azure-devops.md](docs/azure-devops.md).
+Setup, parameters, baseline-on-main, PR comment permissions and gating patterns: [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md).
 
 Outside the template, the same building blocks are two commands:
 
@@ -203,7 +203,7 @@ SARIF results point at the line to edit (`PackageReference` in the `.csproj`, `P
 | `--format` | Use |
 | --- | --- |
 | `table` (default) | terminal; `--view summary\|compact\|detailed`, `--show-coverage summary\|gaps\|all` |
-| `json` | machine-readable report ([schema](schemas/report.v1.schema.json)); input for `--baseline` |
+| `json` | machine-readable report ([schema](https://github.com/mpsoares/tromba/blob/main/schemas/report.v1.schema.json)); input for `--baseline` |
 | `markdown` (`md`) | wiki / issue |
 | `action-md` | remediation plan: one risk-ordered queue (P0 = KEV or critical) with fix commands per project |
 | `pr-comment` | compact PR comment: verdict, severity counts, new / resolved vs baseline, top actions |
@@ -212,7 +212,7 @@ SARIF results point at the line to edit (`PackageReference` in the `.csproj`, `P
 | `csv` | spreadsheet export |
 | `cyclonedx-json` (`cyclonedx`) | CycloneDX 1.5 SBOM of every resolved component |
 
-Details, split reports and the JSON report schema: [docs/output-formats.md](docs/output-formats.md).
+Details, split reports and the JSON report schema: [docs/output-formats.md](https://github.com/mpsoares/tromba/blob/main/docs/output-formats.md).
 
 ## Interactive UI
 
@@ -231,15 +231,15 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](docs
 
 | Topic | Doc |
 | --- | --- |
-| Config file, suppressions, baselines, licenses, cache, environment variables | [docs/configuration.md](docs/configuration.md) |
-| Report formats, split reports, SARIF, JSON schema | [docs/output-formats.md](docs/output-formats.md) |
-| Azure DevOps template and PR comments | [docs/azure-devops.md](docs/azure-devops.md) |
-| `tromba fix` | [docs/fix.md](docs/fix.md) |
-| `tromba org` | [docs/org.md](docs/org.md) |
-| Reachability analysis | [docs/reachability.md](docs/reachability.md) |
-| Package health signals | [docs/package-health.md](docs/package-health.md) |
-| Building, testing, releasing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Config file, suppressions, baselines, licenses, cache, environment variables | [docs/configuration.md](https://github.com/mpsoares/tromba/blob/main/docs/configuration.md) |
+| Report formats, split reports, SARIF, JSON schema | [docs/output-formats.md](https://github.com/mpsoares/tromba/blob/main/docs/output-formats.md) |
+| Azure DevOps template and PR comments | [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md) |
+| `tromba fix` | [docs/fix.md](https://github.com/mpsoares/tromba/blob/main/docs/fix.md) |
+| `tromba org` | [docs/org.md](https://github.com/mpsoares/tromba/blob/main/docs/org.md) |
+| Reachability analysis | [docs/reachability.md](https://github.com/mpsoares/tromba/blob/main/docs/reachability.md) |
+| Package health signals | [docs/package-health.md](https://github.com/mpsoares/tromba/blob/main/docs/package-health.md) |
+| Building, testing, releasing | [CONTRIBUTING.md](https://github.com/mpsoares/tromba/blob/main/CONTRIBUTING.md) |
 
 ## License
 
-[MIT](LICENSE). Third-party notices: [LICENSES.md](LICENSES.md).
+[MIT](https://github.com/mpsoares/tromba/blob/main/LICENSE). Third-party notices: [LICENSES.md](https://github.com/mpsoares/tromba/blob/main/LICENSES.md).
