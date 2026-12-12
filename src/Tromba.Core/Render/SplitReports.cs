@@ -164,7 +164,7 @@ public static class SplitReports
         {
             var findings = grouped[key];
             var sub = Scoped(report, key, findings);
-            var plan = ActionPlan.Build(sub);
+            var plan = ActionPlan.Build(sub, settings.Manifests);
             var data = ReportFormats.Render(sub, format, settings with { UseColor = false });
 
             var baseSlug = SafeFileSlug(key);
@@ -198,8 +198,8 @@ public static class SplitReports
                 Priority = ActionPlan.PriorityTier(hasKev, maxSev),
                 FindingsCount = findings.Count,
                 PackagesCount = plan.TotalPackages,
-                QuickWins = plan.QuickWins.Count,
-                MajorUpgrades = plan.MajorUpgrades.Count,
+                QuickWins = plan.QuickWins,
+                MajorUpgrades = plan.MajorUpgrades,
                 HasKev = hasKev,
                 SeverityCounts = sub.Metrics.BySeverity,
             });

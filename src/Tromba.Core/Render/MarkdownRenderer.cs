@@ -146,9 +146,9 @@ public static class MarkdownRenderer
         return b.ToString();
     }
 
-    public static string RenderAction(AssessmentReport r)
+    public static string RenderAction(AssessmentReport r, IManifestLocator? manifests = null)
     {
-        var plan = ActionPlan.Build(r);
+        var plan = ActionPlan.Build(r, manifests);
         var b = new StringBuilder();
         var m = r.Metadata;
         var title = ScopeTitle(m.TargetPath);
@@ -162,7 +162,7 @@ public static class MarkdownRenderer
         b.Append(CultureInfo.InvariantCulture, $"- **Coverage:** `{c.Assessed}/{eligible}` projects assessed (`{F1(c.CoveragePercent)}%`)");
         if (c.Assessed < eligible) b.Append(" — _").Append(CoverageGaps(c)).Append('_');
         b.L();
-        b.L($"- **Action Summary:** `{plan.TotalPackages}` packages to address (`{plan.QuickWins.Count}` Quick Wins [Patch/Minor], `{plan.MajorUpgrades.Count}` Major Upgrades, `{plan.TransitiveOrUnfixable.Count}` Transitive/Unfixable) across `{plan.ProdProjectCount}` prod and `{plan.TestProjectCount}` test projects");
+        b.L($"- **Action Summary:** {ActionSummary(plan)}");
         if (r.BaselineSummary is { } bs)
         {
             b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** `{bs.NewCount}` new, `{bs.ExistingCount}` existing, `{bs.ResolvedCount}` resolved");
@@ -180,20 +180,16 @@ public static class MarkdownRenderer
         }
 
         var s = r.Metrics.BySeverity;
-        b.L("| Priority | Critical | High | Medium | Low | CISA KEV | Quick Wins | Major Upgrades | Transitive/Unfixable |");
-        b.L("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
-        b.L($"| Findings / Pkgs | {s.Critical} | {s.High} | {s.Medium} | {s.Low} | {r.Metrics.KnownExploitedFindings} | {plan.QuickWins.Count} pkgs | {plan.MajorUpgrades.Count} pkgs | {plan.TransitiveOrUnfixable.Count} pkgs |").L();
+        b.L("| Findings | Critical | High | Medium | Low | Unknown | CISA KEV |");
+        b.L("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+        b.L($"| {r.Metrics.TotalFindings} | {s.Critical} | {s.High} | {s.Medium} | {s.Low} | {s.Unknown} | {r.Metrics.KnownExploitedFindings} |").L();
 
-        void Bucket(string heading, List<ActionItem> items)
-        {
-            if (items.Count == 0) return;
-            b.L(heading).L();
-            foreach (var i in items) Item(b, i);
-        }
-
-        Bucket("## 1. Quick Wins — Direct Patch & Minor Upgrades (Low Breaking Risk)", plan.QuickWins);
-        Bucket("## 2. Planned Upgrades — Direct Major Version Jumps (Review Breaking Changes)", plan.MajorUpgrades);
-        Bucket("## 3. Transitive Dependencies & Unfixable Advisories", plan.TransitiveOrUnfixable);
+        b.L("## Remediation Queue (highest risk first)").L();
+        b.L("Work top to bottom. Rank is global: KEV, then severity, CVSS score, EPSS, advisory count.").L();
+        QueueTable(b, plan.Items, plan.Items.Count);
+        b.L(ChangeLegend).L();
+        b.L("## Remediation Details").L();
+        foreach (var i in plan.Items) Item(b, i);
 
         b.L("## Definition of Done").L();
         b.L("- [ ] Update package versions and regenerate lockfiles/assets (`dotnet restore` / `npm install`)");
@@ -208,6 +204,148 @@ public static class MarkdownRenderer
         return b.ToString();
     }
 
+    /// <summary>
+    /// Compact pull-request comment: gate verdict, severity counts, baseline delta (new / resolved), coverage, the top
+    /// remediation actions, and the rest of the queue folded into a details block. Bounded output: a PR comment is read in a
+    /// review, not archived, so lists are capped and the full report is the place for everything else.
+    /// </summary>
+    public static string RenderPrComment(AssessmentReport r, IManifestLocator? manifests = null)
+    {
+        const int TopActions = 5;
+        const int MaxListed = 10;
+        const int MaxFolded = 40;
+        var plan = ActionPlan.Build(r, manifests);
+        var b = new StringBuilder();
+        var m = r.Metadata;
+        var o = m.EffectiveOptions;
+        var verdict = r.PolicyStatus switch
+        {
+            PolicyStatuses.Pass => "PASS",
+            PolicyStatuses.Fail => "FAIL",
+            _ => "NOT EVALUATED",
+        };
+        b.L($"### {ToolInfo.Name}: policy **{verdict}** (fail-on `{MdCode(o.FailOn)}`) · assessment `{MdCode(r.AssessmentStatus)}`").L();
+
+        var s = r.Metrics.BySeverity;
+        var sev = new List<string>();
+        if (s.Critical > 0) sev.Add($"{s.Critical} critical");
+        if (s.High > 0) sev.Add($"{s.High} high");
+        if (s.Medium > 0) sev.Add($"{s.Medium} medium");
+        if (s.Low > 0) sev.Add($"{s.Low} low");
+        if (s.Unknown > 0) sev.Add($"{s.Unknown} unknown");
+        if (r.Metrics.KnownExploitedFindings > 0) sev.Add($"**{r.Metrics.KnownExploitedFindings} CISA KEV**");
+        b.L(r.Findings.Count == 0
+            ? "**No vulnerable package versions** in the assessed scope.  "
+            : $"**{Plural(r.Metrics.TotalFindings, "finding", "findings")}** in {Plural(plan.TotalPackages, "package", "packages")}: {string.Join(" · ", sev)}  ");
+
+        if (r.BaselineSummary is { } bs)
+        {
+            b.L($"Baseline: **{bs.NewCount} new** · {bs.ExistingCount} existing · {bs.ResolvedCount} resolved{(bs.NewlyKevCount > 0 ? $" · **{bs.NewlyKevCount} newly KEV**" : "")}  ");
+        }
+
+        var c = r.Coverage;
+        var eligible = Eligible(c);
+        var coverage = $"Coverage: {c.Assessed}/{eligible} projects assessed ({F1(c.CoveragePercent)}%){(c.Assessed < eligible ? " — " + CoverageGaps(c) : "")}";
+        b.L(r.OperationalErrors.Count > 0
+            ? $"{coverage}  \n:warning: {Plural(r.OperationalErrors.Count, "operational error", "operational errors")} — results may be incomplete; see the full report."
+            : coverage);
+        if (r.Licenses is { } lic)
+        {
+            var lv = lic.PolicyViolations?.Count ?? 0;
+            b.L($"  \nLicenses: {Plural(lic.TotalPackages, "package", "packages")} · {(lv > 0 ? $"**{Plural(lv, "policy violation", "policy violations")}**" : "no policy violations")}"
+                + (lic.ExpiredExceptions is { Count: > 0 } ee ? $" · :warning: {Plural(ee.Count, "expired exception", "expired exceptions")}" : ""));
+        }
+
+        b.L();
+
+        if (r.Licenses?.PolicyViolations is { Count: > 0 } licViol)
+        {
+            b.L($"#### License policy violations ({licViol.Count})").L();
+            b.L("| Package | License | Rule | Reason |\n| --- | --- | --- | --- |");
+            foreach (var v in licViol.Take(MaxListed))
+            {
+                b.L($"| `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) | `{MdCode(v.License)}` | `{MdCode(v.Rule)}` | {Md(v.Reason)} |");
+            }
+
+            if (licViol.Count > MaxListed) b.L($"| _...and {licViol.Count - MaxListed} more_ | | | |");
+            b.L();
+        }
+
+        if (r.BaselineSummary is not null)
+        {
+            var fresh = r.Findings.Where(f => f.BaselineStatus == "new").ToList();
+            if (fresh.Count > 0)
+            {
+                b.L($"#### New in this change ({fresh.Count})").L();
+                b.L("| Severity | Package | Advisory | Fix |\n| --- | --- | --- | --- |");
+                foreach (var f in fresh.Take(MaxListed))
+                {
+                    var fsev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? " " + F1(rs) : "") + (f.ThreatIntel?.KnownExploited == true ? " · KEV" : "");
+                    b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.RecommendedFix is { } fx ? $"`>= {MdCode(fx)}`" : "—")} |");
+                }
+
+                if (fresh.Count > MaxListed) b.L($"| | _...and {fresh.Count - MaxListed} more_ | | |");
+                b.L();
+            }
+
+            if (r.BaselineSummary.ResolvedFindings is { Count: > 0 } resolved)
+            {
+                b.L($"#### Resolved ({resolved.Count})").L();
+                foreach (var x in resolved.Take(MaxListed)) b.L($"- ~~`{MdCode(x.AdvisoryId)}` `{MdCode(x.Package)}@{MdCode(x.ResolvedVersion)}`~~ ({Md(x.Ecosystem)}, {Md(x.Severity)})");
+                if (resolved.Count > MaxListed) b.L($"- _...and {resolved.Count - MaxListed} more_");
+                b.L();
+            }
+        }
+
+        if (plan.Items.Count > 0)
+        {
+            b.L($"#### Top actions").L();
+            QueueTable(b, plan.Items, TopActions, moreRow: false);
+            if (plan.Items.Count > TopActions)
+            {
+                b.L($"<details><summary>Remaining {Plural(plan.Items.Count - TopActions, "action", "actions")}</summary>").L();
+                QueueTable(b, plan.Items.Skip(TopActions).ToList(), MaxFolded);
+                b.L("</details>").L();
+            }
+
+            b.L(ChangeLegend).L();
+        }
+
+        b.L($"<sub>{ToolInfo.Name} {MdCode(m.ToolVersion)} · {MdCode(m.ScanTimestamp)} · {Md(m.AdvisorySource)} · exact-version advisory matches; reachability not evaluated</sub>");
+        return b.ToString();
+    }
+
+    /// <summary>One sentence of package counts; the same quick-win / major / no-fix rule as triage and the table metrics.</summary>
+    internal static string ActionSummary(ActionPlan plan)
+    {
+        var parts = new List<string>();
+        if (plan.QuickWins > 0) parts.Add($"`{plan.QuickWins}` quick {(plan.QuickWins == 1 ? "win" : "wins")} (patch/minor)");
+        if (plan.MajorUpgrades > 0) parts.Add($"`{plan.MajorUpgrades}` major {(plan.MajorUpgrades == 1 ? "upgrade" : "upgrades")}");
+        if (plan.NoFix > 0) parts.Add($"`{plan.NoFix}` without a published fix");
+        var pins = plan.Pins > 0 ? $"; `{plan.Pins}` of the fixable ones are transitive (pin or upgrade the parent)" : "";
+        return $"`{plan.TotalPackages}` {(plan.TotalPackages == 1 ? "package" : "packages")}: {string.Join(", ", parts)}{pins} — across `{plan.ProdProjectCount}` prod and `{plan.TestProjectCount}` test projects";
+    }
+
+    internal const string ChangeLegend = "<sub>Change: <code>upgrade</code> bumps the direct reference; <code>pin</code> is a transitive dependency (upgrade the parent, or pin/override it); patch / minor / major is the size of the version jump.</sub>";
+
+    /// <summary>Compact queue: one row per package in rank order.</summary>
+    internal static void QueueTable(StringBuilder b, IReadOnlyList<ActionItem> items, int max, bool moreRow = true)
+    {
+        b.L("| # | Priority | Package | Version | Fix | Change | Advisories |");
+        b.L("| ---: | --- | --- | --- | --- | --- | --- |");
+        foreach (var i in items.Take(max))
+        {
+            var g = i.Group;
+            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + (g.BaselineStatus == "new" ? " · NEW" : "");
+            var fix = g.TargetFix is null ? "—" : $"`>= {MdCode(g.TargetFix)}`";
+            var adv = string.Join(", ", i.TopAdvisories.Take(2).Select(a => $"`{MdCode(a.Cve ?? a.Id)}`")) + (g.AdvisoryCount > 2 ? $" +{g.AdvisoryCount - 2}" : "");
+            b.L($"| {i.Rank} | **{i.Priority}** {sev} | `{MdCode(g.Name)}` ({Md(g.Ecosystem)}{(i.IsDev ? ", dev" : "")}) | `{MdCode(g.ResolvedVersion)}` | {fix} | {Md(i.FixLabel)} | {adv} |");
+        }
+
+        if (moreRow && items.Count > max) b.L($"| | | _...and {items.Count - max} more_ | | | | |");
+        b.L();
+    }
+
     private static string Fence(string s) => s.Replace("```", "'''", StringComparison.Ordinal);
 
     private static void Item(StringBuilder b, ActionItem i)
@@ -215,10 +353,10 @@ public static class MarkdownRenderer
         var g = i.Group;
         var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · CISA KEV" : "")
                   + (g.MaxEpss is { } e ? $" · EPSS {Pct0(e)}" : "") + (g.BaselineStatus is { } st ? " · " + Upper(st) : "");
-        var target = g.TargetFix is null ? "no published fix" : $"`>= {MdCode(g.TargetFix)}` ({Upper(i.UpgradeType)})";
+        var target = g.TargetFix is null ? "no published fix" : $"`>= {MdCode(g.TargetFix)}` ({Upper(i.FixLabel)})";
         var role = g.Relationship + (i.IsDev ? ", dev" : "");
-        b.L($"### [{i.Priority} · {sev}] `{MdCode(g.Name)}` `{MdCode(g.ResolvedVersion)}` → {target}").L();
-        b.L($"- **Ecosystem / Scope:** {Md(g.Ecosystem)} ({role}) — **{g.AdvisoryCount} advisories** ({Chips(g.Counts)})");
+        b.L($"### #{i.Rank} [{i.Priority} · {sev}] `{MdCode(g.Name)}` `{MdCode(g.ResolvedVersion)}` → {target}").L();
+        b.L($"- **Ecosystem / Scope:** {Md(g.Ecosystem)} ({role}) — **{Plural(g.AdvisoryCount, "advisory", "advisories")}** ({Chips(g.Counts)})");
         if (g.DependencyPath is { Count: > 0 } dp) b.L($"- **Introduced By:** `{MdCode(string.Join(" -> ", dp))}`");
         if (i.Guidance.Length > 0) b.L($"- **Action:** {Md(i.Guidance)}");
         if (i.TopAdvisories.Count > 0)
@@ -274,11 +412,12 @@ public static class MarkdownRenderer
             b.L($"| {t.Permissive} | {t.WeakCopyleft} | {t.StrongCopyleft} | {t.Unknown} | {viol.Count} |").L();
             if (viol.Count > 0)
             {
-                b.L("| Tier | Ecosystem | Package | Version | License |\n| --- | --- | --- | --- | --- |");
-                foreach (var v in viol) b.L($"| **{Upper(v.Tier)}** | {Md(v.Ecosystem)} | `{MdCode(v.Package)}` | `{MdCode(v.ResolvedVersion)}` | `{MdCode(v.License)}` |");
+                b.L("| Tier | Ecosystem | Package | Version | License | Rule | Reason |\n| --- | --- | --- | --- | --- | --- | --- |");
+                foreach (var v in viol) b.L($"| **{Upper(v.Tier)}** | {Md(v.Ecosystem)} | `{MdCode(v.Package)}` | `{MdCode(v.ResolvedVersion)}` | `{MdCode(v.License)}` | `{MdCode(v.Rule)}` | {Md(v.Reason)} |");
                 b.L();
             }
 
+            ExpiredLicenseExceptions(b, lic);
             return;
         }
 
@@ -286,9 +425,18 @@ public static class MarkdownRenderer
         if (viol.Count > 0)
         {
             b.L($"- **License Policy Violations ({viol.Count}):**");
-            foreach (var v in viol) b.L($"  - [{Upper(v.Tier)}] `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) — `{MdCode(v.License)}`");
+            foreach (var v in viol) b.L($"  - [{Upper(v.Tier)}] `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) — `{MdCode(v.License)}`: {Md(v.Reason)}");
         }
 
+        b.L();
+        ExpiredLicenseExceptions(b, lic);
+    }
+
+    private static void ExpiredLicenseExceptions(StringBuilder b, LicenseSummary lic)
+    {
+        if (lic.ExpiredExceptions is not { Count: > 0 } exp) return;
+        b.L($"**Expired license exceptions ({exp.Count}):**").L();
+        foreach (var x in exp) b.L($"- **Expired {Md(x.Expires)}** `{MdCode(x.Package)}`{(x.Reason is null ? "" : " — " + Md(x.Reason))}{(x.Author is null ? "" : $" _(author: {Md(x.Author)})_")}");
         b.L();
     }
 

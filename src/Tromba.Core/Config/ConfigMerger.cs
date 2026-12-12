@@ -157,6 +157,18 @@ public static class ConfigMerger
                 // fail_on auto-enables the inventory unless licenses.enabled is explicitly false.
                 if (lic.Enabled is null or true) o.Licenses = true;
             }
+
+            if (!Set("--deny-license") && lic.DenyLicenses is { Count: > 0 })
+            {
+                o.DenyLicenses = lic.DenyLicenses.Select(d => d.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // A deny list is a gate, so it enables the inventory like fail_on does.
+                if (lic.Enabled is null or true) o.Licenses = true;
+            }
+
+            if (!Set("--allow-license") && lic.AllowLicenses is { Count: > 0 })
+            {
+                o.AllowLicenses = lic.AllowLicenses.Select(d => d.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            }
         }
         ApplyDerivedDefaults(o);
         return warnings;

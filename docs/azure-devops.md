@@ -82,7 +82,7 @@ Parameters reach scripts only through environment variables (`extraArgs` as JSON
 | `CodeAnalysisLogs` artifact | [SARIF SAST Scans Tab](https://marketplace.visualstudio.com/items?itemName=sariftools.scans) extension | Results tab on the run |
 | Advanced Security | GitHub Advanced Security for Azure DevOps enabled on the repo | `AdvancedSecurity-Publish@1`, category `tromba`; 5,000 results per run (top by `security-severity`, which Tromba sets from CVSS) |
 
-SARIF paths are relative to the scan target, so keep `target` at the repository root. NuGet results currently point at `obj/project.assets.json`, which is not committed, so Advanced Security may show those alerts without a source link until results carry manifest (`.csproj` / `Directory.Packages.props`) locations (tracked separately). npm results point at the committed lockfile.
+SARIF paths are relative to the scan target, so keep `target` at the repository root. NuGet results are located on the committed manifest line (`PackageReference` in the `.csproj`, or `PackageVersion` in `Directory.Packages.props`), so Advanced Security alerts link to source; license-policy violations appear as `tromba/license/*` rules.
 
 ## Gating patterns
 

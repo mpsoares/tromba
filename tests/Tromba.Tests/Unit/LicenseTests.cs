@@ -64,4 +64,71 @@ public sealed class LicenseTests
         Assert.Throws<ArgumentException>(() => LicenseTiers.ParseList("gpl", "x", m => new ArgumentException(m)));
         Assert.Throws<ArgumentException>(() => LicenseTiers.ParseList(" , ", "x", m => new ArgumentException(m)));
     }
+
+    [Theory]
+    // tier gate only
+    [InlineData("GPL-3.0-only", "strong-copyleft", "", "", "fail-on-tier")]
+    [InlineData("MIT", "strong-copyleft", "", "", null)]
+    [InlineData("GPL-2.0 OR MIT", "strong-copyleft", "", "", null)]
+    [InlineData("MIT AND GPL-3.0", "strong-copyleft", "", "", "fail-on-tier")]
+    [InlineData("UNKNOWN", "unknown", "", "", "fail-on-tier")]
+    [InlineData("", "unknown", "", "", "fail-on-tier")]
+    [InlineData("SEE LICENSE IN LICENSE", "strong-copyleft", "", "", null)]
+    // deny list beats tiers and is case-insensitive / canonicalised
+    [InlineData("mit", "", "MIT", "", "deny-license")]
+    [InlineData("GPL-3.0", "", "GPL-3.0-only", "", "deny-license")]
+    [InlineData("GPL-2.0+", "", "GPL-2.0-or-later", "", "deny-license")]
+    [InlineData("MIT OR AGPL-3.0-only", "", "AGPL-3.0-only", "", null)]
+    [InlineData("MIT AND AGPL-3.0-only", "", "AGPL-3.0-only", "", "deny-license")]
+    [InlineData("(Apache-2.0 OR MIT) AND SSPL-1.0", "", "SSPL-1.0", "", "deny-license")]
+    // allow list exempts a leaf from the tier gate but never from deny
+    [InlineData("LGPL-2.1", "weak-copyleft", "", "LGPL-2.1-only", null)]
+    [InlineData("LicenseRef-Corp", "unknown", "", "LicenseRef-Corp", null)]
+    [InlineData("LGPL-2.1 AND GPL-3.0", "weak-copyleft,strong-copyleft", "", "LGPL-2.1-only", "fail-on-tier")]
+    // WITH: exact "id WITH exception" entries win over base-id entries
+    [InlineData("GPL-2.0-only WITH Classpath-exception-2.0", "", "GPL-2.0-only", "", "deny-license")]
+    [InlineData("GPL-2.0-only WITH Classpath-exception-2.0", "", "GPL-2.0-only", "GPL-2.0-only WITH Classpath-exception-2.0", null)]
+    [InlineData("GPL-2.0-only WITH Classpath-exception-2.0", "strong-copyleft", "", "GPL-2.0-only", null)]
+    public void Policy_evaluates_spdx_leaves(string license, string tiers, string deny, string allow, string? expectedRule)
+    {
+        static string[] Split(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var v = new LicensePolicy(Split(tiers), Split(deny), Split(allow)).Evaluate(license);
+        Assert.Equal(expectedRule is not null, v.Violates);
+        Assert.Equal(expectedRule, v.Rule);
+        if (v.Violates)
+        {
+            Assert.False(string.IsNullOrEmpty(v.Reason));
+            Assert.False(string.IsNullOrEmpty(v.Matched));
+        }
+    }
+
+    [Fact]
+    public void Policy_is_inactive_with_only_an_allow_list()
+    {
+        Assert.False(new LicensePolicy([], [], ["MIT"]).IsActive);
+        Assert.True(new LicensePolicy([], ["MIT"], []).IsActive);
+        Assert.True(new LicensePolicy(["unknown"], [], []).IsActive);
+    }
+
+    [Theory]
+    [InlineData("mit", "MIT")]
+    [InlineData("GPL-2.0", "GPL-2.0-ONLY")]
+    [InlineData("LGPL-2.1+", "LGPL-2.1-OR-LATER")]
+    [InlineData("AGPL-3.0", "AGPL-3.0-ONLY")]
+    [InlineData("GPL-2.0-or-later", "GPL-2.0-OR-LATER")]
+    [InlineData("Apache-2.0 with LLVM-exception", "APACHE-2.0 WITH LLVM-EXCEPTION")]
+    [InlineData("MPL-2.0", "MPL-2.0")]
+    public void Canonicalises_spdx_ids(string id, string expected) => Assert.Equal(expected, LicensePolicy.Canon(id));
+
+    [Theory]
+    [InlineData("MIT", true)]
+    [InlineData("GPL-2.0-only WITH Classpath-exception-2.0", true)]
+    [InlineData("", false)]
+    [InlineData("MIT OR Apache-2.0", false)]
+    [InlineData("(MIT)", false)]
+    [InlineData("MIT Apache-2.0", false)]
+    public void Validates_policy_ids(string id, bool ok) => Assert.Equal(ok, LicensePolicy.ValidateId(id) is null);
+
+    [Fact]
+    public void Classify_canonicalises_plus_suffix() => Assert.Equal("strong-copyleft", LicenseTiers.Classify("GPL-2.0+"));
 }

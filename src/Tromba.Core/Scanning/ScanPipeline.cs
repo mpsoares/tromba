@@ -204,7 +204,11 @@ public static class ScanPipeline
         if (opts.Licenses)
         {
             var ignoreDevLic = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly);
-            report.Licenses = LicenseInventory.Build(disc.Occurrences, opts.FailOnLicense, ignoreDevLic, opts.LicenseConfig);
+            report.Licenses = LicenseInventory.Build(disc.Occurrences, opts.FailOnLicense, ignoreDevLic, opts.LicenseConfig, opts.DenyLicenses, opts.AllowLicenses, deps.Clock());
+            if (report.Licenses.ExpiredExceptions is { } expiredLic)
+            {
+                warnings.AddRange(expiredLic.Select(e => e.Message));
+            }
         }
 
         var (queryable, excludedPkgs) = FindingEngine.FilterExcludedPackages(disc.Occurrences, opts.ExcludePackages);

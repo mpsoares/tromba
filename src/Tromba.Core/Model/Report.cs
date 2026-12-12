@@ -136,6 +136,8 @@ public sealed class EffectiveOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnNewOnly { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Licenses { get; init; }
     public List<string>? FailOnLicense { get; init; }
+    public List<string>? DenyLicenses { get; init; }
+    public List<string>? AllowLicenses { get; init; }
     public List<string>? Severities { get; init; }
     public string? MinSeverity { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FixableOnly { get; init; }
@@ -393,6 +395,8 @@ public sealed class LicenseInventoryItem
     public List<string>? Projects { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Allowed { get; init; }
     public string? AllowReason { get; init; }
+    /// <summary>Expiry (YYYY-MM-DD) of the active <c>licenses.allow</c> exception, when it has one.</summary>
+    public string? AllowExpires { get; init; }
 }
 
 public sealed class LicenseViolation
@@ -403,6 +407,20 @@ public sealed class LicenseViolation
     public required string License { get; init; }
     public required string Tier { get; init; }
     public List<string>? Projects { get; init; }
+    /// <summary>deny-license | fail-on-tier.</summary>
+    public required string Rule { get; init; }
+    /// <summary>The SPDX leaf of the expression that failed the policy.</summary>
+    public string? MatchedLicense { get; init; }
+    public required string Reason { get; init; }
+}
+
+public sealed class ExpiredLicenseException
+{
+    public required string Package { get; init; }
+    public string? Reason { get; init; }
+    public string? Author { get; init; }
+    public required string Expires { get; init; }
+    public required string Message { get; init; }
 }
 
 public sealed class LicenseSummary
@@ -410,5 +428,6 @@ public sealed class LicenseSummary
     public int TotalPackages { get; set; }
     public LicenseTierCounts ByTier { get; set; } = new();
     public List<LicenseViolation>? PolicyViolations { get; set; }
+    public List<ExpiredLicenseException>? ExpiredExceptions { get; set; }
     public List<LicenseInventoryItem> Packages { get; set; } = [];
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Web;
 using Tromba.Cli;
+using Tromba.Model;
 using Tromba.Render;
 using Tromba.Scanning;
 
@@ -213,18 +214,176 @@ public sealed class RendererTests
     }
 
     [Fact]
-    public async Task Action_md_buckets_and_priorities_follow_kev_and_severity()
+    public async Task Action_md_is_one_risk_ordered_queue_with_global_ranks()
     {
         var r = await Run(Intel(), "scan", CleanRepo(), "--source", Src, "--enrich", "kev", "--format", "action-md");
         var md = r.Stdout;
-        Assert.Contains("## 1. Quick Wins", md, StringComparison.Ordinal);
-        Assert.Contains("## 2. Planned Upgrades", md, StringComparison.Ordinal);
-        Assert.Contains("## 3. Transitive Dependencies & Unfixable Advisories", md, StringComparison.Ordinal);
-        Assert.Contains("[P0 · HIGH 7.2 · CISA KEV] `lodash`", md, StringComparison.Ordinal); // KEV lifts a high to P0
-        Assert.Contains("[P1 · HIGH 7.5] `Newtonsoft.Json`", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Quick Wins —", md, StringComparison.Ordinal); // no fix-type sections any more
+        Assert.Contains("## Remediation Queue (highest risk first)", md, StringComparison.Ordinal);
+        Assert.Contains("[P0 · CRITICAL 9.8] `System.Text.Encodings.Web` `4.5.0` → `>= 4.5.1` (PATCH PIN)", md, StringComparison.Ordinal); // transitive fixable: a tagged pin, not "unfixable"
+        // KEV lifts a high to P0 and above a non-KEV critical.
+        var lodashRank = int.Parse(System.Text.RegularExpressions.Regex.Match(md, @"### #(\d+) \[P0 · HIGH 7\.2 · CISA KEV\] `lodash`").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var stewRank = int.Parse(System.Text.RegularExpressions.Regex.Match(md, @"### #(\d+) \[P0 · CRITICAL 9\.8\] `System\.Text\.Encodings\.Web`").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(lodashRank < stewRank);
+        Assert.Contains("[P1 · HIGH 7.5] `Newtonsoft.Json` `12.0.1` → `>= 13.0.1` (MAJOR UPGRADE)", md, StringComparison.Ordinal);
         Assert.Contains("[P2 · MEDIUM 5.3] `Microsoft.Data.SqlClient`", md, StringComparison.Ordinal);
+        Assert.Contains("no published fix", md, StringComparison.Ordinal);
+        Assert.Contains("**1 advisory**", md, StringComparison.Ordinal);
         Assert.Contains("dotnet add \"src/Api/Api.csproj\" package Newtonsoft.Json --version 13.0.1", md, StringComparison.Ordinal);
         Assert.Contains("Definition of Done", md, StringComparison.Ordinal);
+
+        // Ranks are global and strictly increasing down the document; priorities never go back up.
+        var heads = System.Text.RegularExpressions.Regex.Matches(md, @"^### #(\d+) \[(P\d)", System.Text.RegularExpressions.RegexOptions.Multiline);
+        Assert.Equal(Enumerable.Range(1, heads.Count), heads.Select(h => int.Parse(h.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)));
+        var pri = heads.Select(h => h.Groups[2].Value).ToList();
+        Assert.Equal(pri.Order(StringComparer.Ordinal), pri);
+    }
+
+    [Fact]
+    public async Task Quick_win_counts_agree_across_table_action_md_and_json()
+    {
+        var repo = CleanRepo();
+        var json = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--fail-on", "none");
+        using var doc = System.Text.Json.JsonDocument.Parse(json.Stdout);
+        var quickWinFindings = doc.RootElement.GetProperty("metrics").GetProperty("quickWinFindings").GetInt32();
+        var md = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "action-md", "--fail-on", "none")).Stdout;
+        var table = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "table", "--fail-on", "none", "--no-color")).Stdout;
+
+        // The clean fixture has one finding per package, so package and finding counts must coincide.
+        Assert.Equal(5, quickWinFindings);
+        Assert.Contains("`5` quick wins (patch/minor), `1` major upgrade, `2` without a published fix; `3` of the fixable ones are transitive", md, StringComparison.Ordinal);
+        Assert.Contains("quick-wins 5", table, StringComparison.Ordinal);
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(md, @"\| (patch|minor) (upgrade|pin) \|").Count);
+    }
+
+    [Fact]
+    public async Task Pr_comment_leads_with_verdict_and_caps_the_queue()
+    {
+        var r = await Run(Intel(), "scan", CleanRepo(), "--source", Src, "--enrich", "kev", "--format", "pr-comment");
+        Assert.Equal(1, r.ExitCode);
+        var md = r.Stdout;
+        Assert.StartsWith("### tromba: policy **FAIL** (fail-on `high`)", md, StringComparison.Ordinal);
+        Assert.Matches(@"\*\*8 findings\*\* in 8 packages: 2 critical · 2 high · 2 medium · 1 low · 1 unknown · \*\*\d+ CISA KEV\*\*", md);
+        Assert.Contains("#### Top actions", md, StringComparison.Ordinal);
+        Assert.Contains("<details><summary>Remaining 3 actions</summary>", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Baseline:", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("...and", md, StringComparison.Ordinal);
+        var top = md[..md.IndexOf("<details>", StringComparison.Ordinal)];
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(top, @"^\| \d+ \|", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
+        Assert.True(md.Split('\n').Length <= 60, "PR comment must stay within its line budget");
+    }
+
+    [Fact]
+    public async Task Pr_comment_shows_baseline_new_and_resolved()
+    {
+        var repo = CleanRepo();
+        var first = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--fail-on", "none");
+        var baseline = System.Text.Json.Nodes.JsonNode.Parse(first.Stdout)!.AsObject();
+        var findings = baseline["findings"]!.AsArray();
+        findings.Remove(findings.Single(f => f!["advisory"]!["id"]!.GetValue<string>() == "GHSA-35jh-r3h4-6jhm"));
+        var gone = System.Text.Json.Nodes.JsonNode.Parse(findings[0]!.ToJsonString())!;
+        gone["advisory"]!["id"] = "GHSA-gone-0000-0000";
+        findings.Add(gone);
+        var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
+        File.WriteAllText(basePath, baseline.ToJsonString());
+
+        var md = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "pr-comment", "--baseline", basePath, "--fail-on", "none")).Stdout;
+        Assert.StartsWith("### tromba: policy **PASS** (fail-on `none`)", md, StringComparison.Ordinal);
+        Assert.Contains("Baseline: **1 new** · 7 existing · 1 resolved", md, StringComparison.Ordinal);
+        Assert.Contains("#### New in this change (1)", md, StringComparison.Ordinal);
+        Assert.Contains("| HIGH 7.2 | `lodash@4.17.20` (npm) | `GHSA-35jh-r3h4-6jhm` | `>= 4.17.21` |", md, StringComparison.Ordinal);
+        Assert.Contains("#### Resolved (1)", md, StringComparison.Ordinal);
+        Assert.Contains("~~`GHSA-gone-0000-0000`", md, StringComparison.Ordinal);
+        Assert.Contains("| 4 | **P1** HIGH 7.2 · NEW | `lodash`", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pr_comment_with_no_findings_and_split_rejection()
+    {
+        var md = (await Run(null, "scan", CleanRepo(), "--source", Src, "--enrich", "none", "--format", "pr-comment", "--min-severity", "critical", "--exclude-advisory", "GHSA-ghhp-997w-qr28,CVE-2023-45133", "--fail-on", "none")).Stdout;
+        Assert.Contains("**No vulnerable package versions** in the assessed scope.", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Top actions", md, StringComparison.Ordinal);
+
+        var split = await Run(null, "scan", CleanRepo(), "--source", Src, "--format", "pr-comment", "--split-by", "service", "--output-dir", TestSupport.NewTempDir());
+        Assert.Equal(2, split.ExitCode);
+        Assert.Contains("--split-by does not support --format pr-comment", split.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Sarif_points_at_the_manifest_line_to_edit()
+    {
+        var r = await Offline(CleanRepo(), "sarif");
+        var results = JsonDocument.Parse(r.Stdout).RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray().ToList();
+        List<(string Uri, int Line)> Locs(string id) => results.Single(x => x.GetProperty("ruleId").GetString() == id).GetProperty("locations").EnumerateArray()
+            .Select(l => l.GetProperty("physicalLocation"))
+            .Select(p => (p.GetProperty("artifactLocation").GetProperty("uri").GetString()!, p.TryGetProperty("region", out var reg) ? reg.GetProperty("startLine").GetInt32() : 0))
+            .ToList();
+
+        Assert.Equal([("src/Api/Api.csproj", 6), ("tests/Api.Tests/Api.Tests.csproj", 6)], Locs("GHSA-5crp-9r3c-p9vr"));     // direct PackageReference lines
+        Assert.Equal([("src/Shared/Shared.csproj", 3)], Locs("GHSA-sqlc-0000-0000"));                                           // declaring project only, not the inheritor
+        Assert.Equal([("src/Worker/packages.lock.json", 14)], Locs("GHSA-ghhp-997w-qr28"));                                    // transitive: committed lock entry
+        Assert.Equal([("web/package.json", 8), ("web/package.json", 9)], Locs("GHSA-35jh-r3h4-6jhm"));                           // lodash + my-lodash alias
+        Assert.Equal([("web/package-lock.json", 56)], Locs("GHSA-67hx-6x53-jw92"));                                             // transitive npm: lockfile entry
+        Assert.DoesNotContain(results.SelectMany(x => x.GetProperty("locations").EnumerateArray()),
+            l => l.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString()!.Contains("/obj/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fix_commands_follow_cpm_and_declaring_projects()
+    {
+        var md = (await Offline(CleanRepo(), "action-md")).Stdout;
+        // Direct reference declared only in Shared; Api inherits it through a ProjectReference.
+        Assert.Contains("dotnet add \"src/Shared/Shared.csproj\" package Microsoft.Data.SqlClient --version 1.1.4", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet add \"src/Api/Api.csproj\" package Microsoft.Data.SqlClient", md, StringComparison.Ordinal);
+        Assert.Contains("Inherited through a project reference (no edit needed): src/Api/Api.csproj.", md, StringComparison.Ordinal);
+        // Transitive under CPM: central pin with transitive pinning, plus the "why" query.
+        Assert.Contains("dotnet nuget why \"src/Api/Api.csproj\" System.Text.Encodings.Web", md, StringComparison.Ordinal);
+        Assert.Contains("# src/Directory.Packages.props (Central Package Management): pin the transitive version", md, StringComparison.Ordinal);
+        Assert.Contains("<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Version_less_reference_under_cpm_is_fixed_in_directory_packages_props()
+    {
+        var root = TestSupport.NewTempDir();
+        Directory.CreateDirectory(Path.Combine(root, "src", "App"));
+        File.WriteAllText(Path.Combine(root, "Directory.Packages.props"),
+            "<Project>\n  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>\n  <ItemGroup>\n    <PackageVersion Include=\"Foo\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(root, "src", "App", "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Foo\" />\n    <PackageReference Include=\"Bar\" VersionOverride=\"2.0.0\" />\n    <PackageReference Include=\"Baz\">\n      <Version>3.0.0</Version>\n    </PackageReference>\n  </ItemGroup>\n</Project>\n");
+        var m = FileManifestLocator.ForTarget(root)!;
+        Assert.Equal(new ManifestHit("src/App/App.csproj", 3), m.Declaration("src/App/App.csproj", "NuGet", "foo")); // NuGet ids are case-insensitive
+        Assert.False(m.DeclaresVersion("src/App/App.csproj", "Foo"));
+        Assert.True(m.DeclaresVersion("src/App/App.csproj", "Bar"));
+        Assert.True(m.DeclaresVersion("src/App/App.csproj", "Baz"));
+        Assert.Equal("Directory.Packages.props", m.CentralPackagesFile("src/App/App.csproj"));
+        Assert.Equal(new ManifestHit("Directory.Packages.props", 4), m.CentralVersion("src/App/App.csproj", "Foo"));
+
+        var f = new Finding
+        {
+            Package = new FindingPackage { Ecosystem = "NuGet", Name = "Foo", ResolvedVersion = "1.0.0" },
+            Locations = [new FindingLocation { ProjectPath = "src/App/App.csproj", Context = "net8.0", InventoryPath = "src/App/obj/project.assets.json", DependencyContext = "direct" }],
+            DependencyContext = new FindingDependencyContext { Relationship = "direct" },
+            Advisory = new FindingAdvisory { Id = "GHSA-x" },
+            Severity = SeverityInfo.Unknown,
+        };
+        Assert.Equal(("Directory.Packages.props", 4), SarifRenderer.Where(f, f.Locations[0], m));
+    }
+
+    [Fact]
+    public void Manifest_locator_stays_inside_the_target_and_tolerates_missing_files()
+    {
+        var parent = TestSupport.NewTempDir();
+        var root = Path.Combine(parent, "repo");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(parent, "outside.csproj"), "<Project><ItemGroup><PackageReference Include=\"Foo\" Version=\"1\" /></ItemGroup></Project>");
+        var m = FileManifestLocator.ForTarget(root)!;
+        Assert.Null(m.Declaration("../outside.csproj", "NuGet", "Foo"));
+        Assert.Null(m.Declaration("missing/App.csproj", "NuGet", "Foo"));
+        Assert.Null(m.LockEntry("missing/package-lock.json", "npm", "foo"));
+        Assert.Null(m.LockEntry("src/obj/project.assets.json", "NuGet", "Foo")); // only committed lock files
+        Assert.Null(m.CentralPackagesFile("src/App/App.csproj"));
+        Assert.Null(FileManifestLocator.ForTarget(Path.Combine(parent, "does-not-exist")));
     }
 
     [Theory]

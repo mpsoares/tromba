@@ -352,6 +352,32 @@ public static class ArgParser
 
                     o.Licenses = true;
                     break;
+                case "--deny-license":
+                case "--allow-license":
+                {
+                    var list = flag == "--deny-license" ? o.DenyLicenses : o.AllowLicenses;
+                    foreach (var id in Value().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (LicensePolicy.ValidateId(id) is { } err)
+                        {
+                            throw new UsageException($"{flag} \"{id}\": {err}");
+                        }
+
+                        if (!list.Contains(id, StringComparer.OrdinalIgnoreCase))
+                        {
+                            list.Add(id);
+                        }
+                    }
+
+                    if (list.Count == 0)
+                    {
+                        throw new UsageException($"{flag} requires at least one SPDX identifier");
+                    }
+
+                    o.Licenses = true;
+                    break;
+                }
+
                 case "--cache-dir":
                     Single(flag);
                     o.CacheDir = NonEmpty(flag, Value()).Trim();
@@ -431,6 +457,10 @@ public static class ArgParser
             else if (o.Format == ReportFormats.CycloneDx)
             {
                 throw new UsageException("--split-by does not support --format cyclonedx-json (an SBOM describes the whole target; use --output)");
+            }
+            else if (o.Format == ReportFormats.PrComment)
+            {
+                throw new UsageException("--split-by does not support --format pr-comment (one comment summarises the whole change; use --output)");
             }
         }
 

@@ -53,7 +53,7 @@ public static class FindingFilter
 
             if (opts.ProdOnly && f.DependencyContext.IsDev == true) continue;
             if (opts.ExcludeOptional && f.DependencyContext.IsOptional == true) continue;
-            if (opts.QuickWinsOnly && (!f.IsFixable || f.UpgradeType is not ("patch" or "minor"))) continue;
+            if (opts.QuickWinsOnly && !Remediation.IsQuickWin(f.IsFixable, f.UpgradeType)) continue;
             if (opts.DirectOnly && f.DependencyContext.Relationship != DependencyRelationships.Direct) continue;
             result.Add(f);
         }
@@ -160,8 +160,8 @@ public static class MetricsCalculator
             if (f.IsFixable)
             {
                 m.FixableFindings++;
-                if (f.UpgradeType is "patch" or "minor") m.QuickWinFindings++;
-                else if (f.UpgradeType == "major") m.MajorUpgradeFindings++;
+                if (Remediation.IsQuickWin(f.IsFixable, f.UpgradeType)) m.QuickWinFindings++;
+                else m.MajorUpgradeFindings++;
             }
             else
             {

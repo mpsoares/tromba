@@ -48,14 +48,15 @@ internal static class HelpText
           --cache-ttl <duration>       Entry lifetime, e.g. 6h (default), 30m, 1h30m.
 
         OUTPUT
-          --format <fmt>               table (default) | json | markdown (md) | action-md | html | sarif | csv |
-                                       cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
+          --format <fmt>               table (default) | json | markdown (md) | action-md | pr-comment | html |
+                                       sarif | csv | cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
+                                       pr-comment: compact gate + baseline delta + top actions for a PR comment.
           --output <file>              Write atomically to <file> instead of stdout.
           --emit <format>=<file>       Also write <format> to <file> from the same scan (repeatable), e.g.
                                        --format json --output r.json --emit sarif=r.sarif --emit markdown=r.md
           --split-by service|package   One work-item report per service or package version, plus an index
           --output-dir <dir>           (index.md, or index.html for html); both flags required together.
-                                       Default format with --split-by: action-md. Not with --output or cyclonedx-json.
+                                       Default format with --split-by: action-md. Not with --output, cyclonedx-json or pr-comment.
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
           --sort cvss|severity|package|count|epss   (epss: KEV first, then EPSS descending)
@@ -81,11 +82,15 @@ internal static class HelpText
           --licenses                   Add a license inventory classified into permissive / weak-copyleft /
                                        strong-copyleft / unknown tiers.
           --fail-on-license <tiers>    Comma-separated tiers that fail the policy (implies --licenses).
+          --deny-license <ids>         Comma-separated SPDX ids that always fail the policy (implies --licenses).
+          --allow-license <ids>        Comma-separated SPDX ids exempt from --fail-on-license tiers. Per SPDX leaf:
+                                       deny > allow > tier; OR passes if any branch passes, AND only if all do.
 
         CONFIGURATION
           --config <file>              Explicit config. Otherwise tromba.yaml, then .tromba.yaml, is searched from the
                                        target upward (stops at the repository root). CLI flags override config values.
-                                       Config adds time-bounded suppressions, license tier overrides and allow rules.
+                                       Config adds time-bounded suppressions, license tier overrides and package exceptions
+                                       (licenses.allow, optional expires).
                                        Schema: schemas/config.v1.schema.json.
 
         EXIT CODES
