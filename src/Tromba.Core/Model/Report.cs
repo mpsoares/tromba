@@ -22,6 +22,10 @@ public sealed class PackageOccurrence
     public List<string>? Dependencies { get; set; }
     public string? License { get; set; }
     public string? LicenseTier { get; set; }
+    /// <summary>Raw license expression from the inventory (npm lockfile); applied only when license scanning is on.</summary>
+    [JsonIgnore] public string? RawLicense { get; set; }
+    /// <summary>Candidate local .nuspec paths (NuGet global packages folders); read only when license scanning is on.</summary>
+    [JsonIgnore] public IReadOnlyList<string>? NuspecCandidates { get; set; }
     public bool? IsDev { get; set; }
     public bool? IsOptional { get; set; }
     public bool IsTestProject { get; set; }
@@ -317,6 +321,90 @@ public sealed class AssessmentReport
     public Metrics Metrics { get; set; } = new();
     public CoverageSummary Coverage { get; set; } = new();
     public List<Finding> Findings { get; set; } = [];
-    // baselineSummary, licenses, suppressedFindings, expiredSuppressions: later slices (omitted when absent).
+    public BaselineSummary? BaselineSummary { get; set; }
+    public LicenseSummary? Licenses { get; set; }
+    public List<SuppressedFinding>? SuppressedFindings { get; set; }
+    public List<ExpiredSuppression>? ExpiredSuppressions { get; set; }
     public List<OperationalError> OperationalErrors { get; set; } = [];
+}
+
+public sealed class ResolvedFindingSummary
+{
+    public required string AdvisoryId { get; init; }
+    public required string Ecosystem { get; init; }
+    public required string Package { get; init; }
+    public required string ResolvedVersion { get; init; }
+    public required string Severity { get; init; }
+    public List<string>? Projects { get; init; }
+}
+
+public sealed class BaselineSummary
+{
+    public required string BaselinePath { get; init; }
+    [JsonPropertyName("new")] public int NewCount { get; set; }
+    [JsonPropertyName("existing")] public int ExistingCount { get; set; }
+    [JsonPropertyName("resolved")] public int ResolvedCount { get; set; }
+    [JsonPropertyName("newlyKev"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int NewlyKevCount { get; set; }
+    public List<ResolvedFindingSummary>? ResolvedFindings { get; set; }
+}
+
+public sealed class SuppressedFinding
+{
+    public required Finding Finding { get; init; }
+    public required string RuleId { get; init; }
+    public string? Package { get; init; }
+    public required string Reason { get; init; }
+    public string? Author { get; init; }
+    public required string Expires { get; init; }
+}
+
+public sealed class ExpiredSuppression
+{
+    public required string Id { get; init; }
+    public string? Package { get; init; }
+    public required string Reason { get; init; }
+    public string? Author { get; init; }
+    public required string Expires { get; init; }
+    public required string Message { get; init; }
+}
+
+public sealed class LicenseTierCounts
+{
+    public int Permissive { get; set; }
+    public int WeakCopyleft { get; set; }
+    public int StrongCopyleft { get; set; }
+    public int Unknown { get; set; }
+}
+
+public sealed class LicenseInventoryItem
+{
+    public required string Ecosystem { get; init; }
+    public required string Name { get; init; }
+    public required string ResolvedVersion { get; init; }
+    public required string License { get; init; }
+    /// <summary>permissive | weak-copyleft | strong-copyleft | unknown.</summary>
+    public required string Tier { get; init; }
+    public required string Relationship { get; init; }
+    public bool? IsDev { get; init; }
+    public List<string>? Projects { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Allowed { get; init; }
+    public string? AllowReason { get; init; }
+}
+
+public sealed class LicenseViolation
+{
+    public required string Ecosystem { get; init; }
+    public required string Package { get; init; }
+    public required string ResolvedVersion { get; init; }
+    public required string License { get; init; }
+    public required string Tier { get; init; }
+    public List<string>? Projects { get; init; }
+}
+
+public sealed class LicenseSummary
+{
+    public int TotalPackages { get; set; }
+    public LicenseTierCounts ByTier { get; set; } = new();
+    public List<LicenseViolation>? PolicyViolations { get; set; }
+    public List<LicenseInventoryItem> Packages { get; set; } = [];
 }

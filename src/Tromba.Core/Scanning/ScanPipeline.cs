@@ -1,5 +1,6 @@
 using System.Globalization;
 using Tromba.Advisory;
+using Tromba.Config;
 using Tromba.Enrichment;
 using Tromba.Discovery;
 using Tromba.Engine;
@@ -10,6 +11,8 @@ namespace Tromba.Scanning;
 public sealed class ScanOutcome
 {
     public required AssessmentReport Report { get; init; }
+    /// <summary>Non-fatal warnings for stderr (config notices, expired suppressions).</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
     /// <summary>All active findings before display filters (for interactive triage).</summary>
     public List<Finding> AllActiveFindings { get; init; } = [];
     public List<PackageOccurrence> Occurrences { get; init; } = [];
@@ -59,6 +62,66 @@ public static class ScanPipeline
             displayTarget = opts.Target;
         }
 
+        // Repository config (explicit --config or discovered) is merged before anything reads the options.
+        var warnings = new List<string>();
+        RepoConfig.Located located;
+        try
+        {
+            located = RepoConfig.Locate(opts.Target, opts.ConfigPath);
+            warnings.AddRange(located.Warnings);
+            if (located.Path is not null)
+            {
+                warnings.AddRange(ConfigMerger.Apply(opts, RepoConfig.LoadFile(located.Path), located.Path));
+                verbose($"loaded repository config from {located.Path}");
+            }
+            else
+            {
+                ConfigMerger.ApplyDerivedDefaults(opts);
+            }
+        }
+        catch (ConfigException ex)
+        {
+            return Fatal("CONFIG_ERROR", opts.ConfigPath, ex.Message);
+        }
+
+        List<BaselineFinding>? baseline = null;
+        if (opts.Baseline is not null)
+        {
+            try
+            {
+                baseline = Baseline.Load(opts.Baseline);
+                verbose($"loaded baseline report from {opts.Baseline} ({baseline.Count} baseline findings)");
+            }
+            catch (BaselineException ex)
+            {
+                return Fatal("BASELINE_ERROR", opts.Baseline, ex.Message);
+            }
+        }
+        else if (opts.FailOnNewOnly)
+        {
+            return Fatal("BASELINE_ERROR", null, "--fail-on-new-only requires --baseline <report.json> (or baseline in config)");
+        }
+
+        ScanOutcome Fatal(string code, string? scope, string message)
+        {
+            var r = new AssessmentReport
+            {
+                Metadata = new ReportMetadata
+                {
+                    SchemaVersion = ToolInfo.SchemaVersion,
+                    ToolVersion = ToolInfo.Version,
+                    ScanTimestamp = scanTs,
+                    TargetPath = displayTarget,
+                    ConfigPath = opts.ConfigPath,
+                    EffectiveOptions = opts.ToEffectiveOptions(),
+                    ScopeDisclaimer = ScopeDisclaimer,
+                    AssessmentBoundary = AssessmentBoundary,
+                },
+            };
+            r.OperationalErrors.Add(new OperationalError { Code = code, Scope = scope, Message = message });
+            return new ScanOutcome { Report = r, FatalError = message, Warnings = warnings };
+        }
+
         using var http = CreateHttpClient(deps);
         var provider = deps.ProviderFactory?.Invoke(opts, deps.Clock, verbose) ?? BuildProvider(opts, deps, http, verbose);
         var report = new AssessmentReport
@@ -69,6 +132,7 @@ public static class ScanPipeline
                 ToolVersion = ToolInfo.Version,
                 ScanTimestamp = scanTs,
                 TargetPath = displayTarget,
+                ConfigPath = opts.ConfigPath,
                 AdvisorySource = provider.Name,
                 EffectiveOptions = opts.ToEffectiveOptions(),
                 ScopeDisclaimer = ScopeDisclaimer,
@@ -85,12 +149,19 @@ public static class ScanPipeline
         catch (TargetException ex)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "TARGET_ERROR", Scope = opts.Target, Message = ex.Message });
-            return new ScanOutcome { Report = report, FatalError = ex.Message };
+            return new ScanOutcome { Report = report, FatalError = ex.Message, Warnings = warnings };
         }
 
         report.Metadata.AssessedFiles = disc.AssessedFiles;
         report.Coverage = disc.Coverage;
         report.OperationalErrors.AddRange(disc.OperationalErrors);
+
+        // Opt-in, zero-network license inventory (npm lockfile metadata + local NuGet .nuspec), before package exclusion.
+        if (opts.Licenses)
+        {
+            var ignoreDevLic = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly);
+            report.Licenses = LicenseInventory.Build(disc.Occurrences, opts.FailOnLicense, ignoreDevLic, opts.LicenseConfig);
+        }
 
         var (queryable, excludedPkgs) = FindingEngine.FilterExcludedPackages(disc.Occurrences, opts.ExcludePackages);
         report.Coverage.ExcludedPackages = excludedPkgs;
@@ -98,7 +169,7 @@ public static class ScanPipeline
         if (report.Coverage.Assessed == 0)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
-            return new ScanOutcome { Report = report, Occurrences = disc.Occurrences };
+            return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Warnings = warnings };
         }
 
         var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
@@ -111,12 +182,27 @@ public static class ScanPipeline
         var (active, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
         report.Coverage.ExcludedAdvisories = excludedAdvisories;
 
+        if (opts.Suppressions.Count > 0)
+        {
+            var sup = Suppressions.Apply(active, opts.Suppressions, deps.Clock());
+            active = sup.Active;
+            report.SuppressedFindings = sup.Suppressed.Count > 0 ? sup.Suppressed : null;
+            report.ExpiredSuppressions = sup.Expired.Count > 0 ? sup.Expired : null;
+            warnings.AddRange(sup.Expired.Select(e => e.Message));
+        }
+
         // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
         var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose);
         foreach (var enricher in enrichers)
         {
             (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
             report.OperationalErrors.AddRange(await enricher.EnrichAsync(active, ct).ConfigureAwait(false));
+        }
+
+        // After enrichment, so existing findings that newly entered CISA KEV are detected.
+        if (baseline is not null)
+        {
+            report.BaselineSummary = Baseline.Apply(active, baseline, opts.Baseline!);
         }
 
         var filtered = FindingFilter.Apply(active, new FilterOptions
@@ -150,13 +236,18 @@ public static class ScanPipeline
             MinCoverage = opts.MinCoverage,
             FailOnKev = opts.FailOnKev,
             FailOnEpss = opts.FailOnEpss,
+            FailOnNewOnly = opts.FailOnNewOnly,
         });
+        if (report.Licenses?.PolicyViolations is { Count: > 0 } && report.AssessmentStatus != AssessmentStatuses.Failed)
+        {
+            report.PolicyStatus = PolicyStatuses.Fail;
+        }
 
         report.OperationalErrors = report.OperationalErrors
             .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)
             .ThenBy(x => x.e.Message, StringComparer.Ordinal).ThenBy(x => x.i).Select(x => x.e).ToList();
 
-        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences };
+        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences, Warnings = warnings };
     }
 
     /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>

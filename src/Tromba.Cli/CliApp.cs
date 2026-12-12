@@ -10,6 +10,11 @@ public static class CliApp
 {
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default)
     {
+        if (args.Count > 0 && args[0] == "init")
+        {
+            return await InitCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, (deps ?? new ScanDependencies()).Clock()).ConfigureAwait(false);
+        }
+
         ParsedArgs parsed;
         try
         {
@@ -67,6 +72,11 @@ public static class CliApp
             return ExitCodes.OperationalError;
         }
 
+        foreach (var w in outcome.Warnings)
+        {
+            await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(w)}").ConfigureAwait(false);
+        }
+
         if (outcome.FatalError is not null)
         {
             await stderr.WriteLineAsync($"error: {outcome.FatalError}").ConfigureAwait(false);
@@ -90,6 +100,8 @@ public static class CliApp
                 ShowCoverage = opts.ShowCoverage,
                 MaxWidth = opts.MaxWidth,
                 FailOn = opts.FailOn,
+                GroupBy = opts.GroupBy,
+                Sort = opts.Sort,
             })),
         };
 

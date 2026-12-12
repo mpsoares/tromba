@@ -7,6 +7,7 @@ internal static class HelpText
 
         USAGE
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
+          tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
           tromba [target] [options]          (interactive TUI: not in this build; falls back to CLI with output flags or --no-tui)
           tromba -h | --help
           tromba -v | --version
@@ -37,6 +38,7 @@ internal static class HelpText
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
           --sort cvss|severity|package|count|epss   (epss: KEV first, then EPSS descending)
+          --group-by finding|package|project   Table grouping (default finding).
 
         FILTERS (display)
           --severity <list>  --min-severity <low|medium|high|critical>  --fixable-only | --unfixable-only
@@ -51,6 +53,19 @@ internal static class HelpText
           --fail-on low|medium|high|critical|none (default high)   --fail-on-unknown   --fail-on-fixable-only
           --ignore-dev-in-policy   --fail-on-unassessed   --min-coverage <0-100>   --filter-affects-policy
           --fail-on-kev   --fail-on-epss <0.0-1.0>
+          --baseline <report.json>     Diff against a previous JSON report (new / existing / resolved / newly KEV).
+          --fail-on-new-only           Policy gates consider only findings new since --baseline (requires --baseline).
+
+        LICENSES (zero network: npm lockfile metadata + local NuGet .nuspec)
+          --licenses                   Add a license inventory classified into permissive / weak-copyleft /
+                                       strong-copyleft / unknown tiers.
+          --fail-on-license <tiers>    Comma-separated tiers that fail the policy (implies --licenses).
+
+        CONFIGURATION
+          --config <file>              Explicit config. Otherwise tromba.yaml, then .tromba.yaml, is searched from the
+                                       target upward (stops at the repository root). CLI flags override config values.
+                                       Config adds time-bounded suppressions, license tier overrides and allow rules.
+                                       Schema: schemas/config.v1.schema.json.
 
         EXIT CODES
           0  assessment complete and policy passed

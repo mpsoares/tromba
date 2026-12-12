@@ -15,6 +15,9 @@ public sealed class TableOptions
     /// <summary>0 = unlimited; otherwise ≥ 60.</summary>
     public int MaxWidth { get; init; } = 140;
     public string FailOn { get; init; } = "high";
+    /// <summary>finding | package | project.</summary>
+    public string GroupBy { get; init; } = "finding";
+    public string Sort { get; init; } = "cvss";
 }
 
 /// <summary>Human-readable terminal report (group-by finding). All untrusted text passes through <see cref="TerminalText.Sanitize"/>.</summary>
@@ -61,6 +64,23 @@ public static class TableRenderer
         Line($"  {Sev(Severities.Critical)} {s.Critical}  {Sev(Severities.High)} {s.High}  {Sev(Severities.Medium)} {s.Medium}  {Sev(Severities.Low)} {s.Low}  {Sev(Severities.Unknown)} {s.Unknown}"
              + $"  | direct {met.DirectFindings}  transitive {met.TransitiveFindings}  fixable {met.FixableFindings}  quick-wins {met.QuickWinFindings}  dev-only {met.DevOnlyFindings}  test-only {met.TestOnlyFindings}"
              + (enriched || met.KnownExploitedFindings > 0 ? $"  CISA KEV {met.KnownExploitedFindings}" : ""));
+        if (r.BaselineSummary is { } bs)
+        {
+            Line($"Baseline: new {bs.NewCount}  existing {bs.ExistingCount}  resolved {bs.ResolvedCount}{(bs.NewlyKevCount > 0 ? $"  newly KEV {bs.NewlyKevCount}" : "")}  (vs {TerminalText.Sanitize(bs.BaselinePath)})");
+        }
+
+        if (r.SuppressedFindings is { Count: > 0 } || r.ExpiredSuppressions is { Count: > 0 })
+        {
+            Line($"Suppressions: {r.SuppressedFindings?.Count ?? 0} finding(s) suppressed, {r.ExpiredSuppressions?.Count ?? 0} expired rule(s)");
+        }
+
+        if (r.Licenses is { } lic)
+        {
+            var t = lic.ByTier;
+            Line($"Licenses: {lic.TotalPackages} unique packages | permissive {t.Permissive}  weak-copyleft {t.WeakCopyleft}  strong-copyleft {t.StrongCopyleft}  unknown {t.Unknown}"
+                 + (lic.PolicyViolations is { Count: > 0 } lv ? "  " + Color($"violations {lv.Count}", "1;31") : ""));
+        }
+
         Line();
 
         var findings = r.Findings;
@@ -74,8 +94,13 @@ public static class TableRenderer
                 ? "No findings: assessment failed; see operational errors."
                 : $"No known vulnerabilities found in {r.Coverage.Assessed} assessed inventor{(r.Coverage.Assessed == 1 ? "y" : "ies")} against {srcs} at {m.ScanTimestamp}.");
         }
+        else if (o.GroupBy is "package" or "project" && o.View != "summary")
+        {
+            RenderGroups(r, o, enriched, Line, Sev);
+        }
         else
         {
+            var baselined = r.BaselineSummary is not null;
             var rows = shown.Select(f => new[]
             {
                 f.Severity.Normalized,
@@ -87,10 +112,10 @@ public static class TableRenderer
                 f.DependencyContext.Relationship + (f.DependencyContext.IsDev == true ? ",dev" : "") + (f.TestOnly ? ",test" : ""),
                 f.Locations.Count.ToString(CultureInfo.InvariantCulture),
                 Intel(f.ThreatIntel),
-            }).Select(row => enriched ? row : row[..^1]).ToList();
-            string[] header = enriched
-                ? ["SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL"]
-                : ["SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS"];
+                f.BaselineStatus is null ? "-" : f.BaselineStatus + (f.NewlyKev ? ",newly-kev" : ""),
+            }).Select(row => row.Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined)).ToArray()).ToList();
+            string[] header = new[] { "SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL", "BASELINE" }
+                .Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined)).ToArray();
             var widths = header.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
             widths[2] = Math.Min(widths[2], 48);
             widths[5] = Math.Min(widths[5], 32);
@@ -139,6 +164,56 @@ public static class TableRenderer
             if (shown.Count < findings.Count)
             {
                 Line($"... {findings.Count - shown.Count} more finding(s) not shown (use --limit 0).");
+            }
+        }
+
+        if (r.Licenses?.PolicyViolations is { Count: > 0 } viol)
+        {
+            Line();
+            Line(Color($"License policy violations ({viol.Count}):", "1;31"));
+            foreach (var v in viol)
+            {
+                Line($"  [{v.Tier.ToUpperInvariant()}] {TerminalText.Sanitize($"{v.Ecosystem}:{v.Package}@{v.ResolvedVersion}")} - {TerminalText.Sanitize(v.License)}");
+            }
+        }
+
+        if (r.Licenses?.Packages is { Count: > 0 } inv && o.View == "detailed")
+        {
+            Line();
+            Line($"License inventory ({inv.Count}):");
+            foreach (var p in inv)
+            {
+                Line($"  {p.Tier,-15} {TerminalText.Sanitize($"{p.Ecosystem}:{p.Name}@{p.ResolvedVersion}")} - {TerminalText.Sanitize(p.License)}{(p.Allowed ? " (allowed" + (p.AllowReason is null ? "" : ": " + TerminalText.Sanitize(p.AllowReason)) + ")" : "")}");
+            }
+        }
+
+        if (r.SuppressedFindings is { Count: > 0 } sup)
+        {
+            Line();
+            Line($"Suppressed findings ({sup.Count}):");
+            foreach (var x in sup)
+            {
+                Line($"  {TerminalText.Sanitize(x.Finding.Advisory.Id)} {TerminalText.Sanitize($"{x.Finding.Package.Ecosystem}:{x.Finding.Package.Name}@{x.Finding.Package.ResolvedVersion}")} - {TerminalText.Sanitize(x.Reason)} (rule {TerminalText.Sanitize(x.RuleId)}, expires {x.Expires}{(x.Author is null ? "" : ", by " + TerminalText.Sanitize(x.Author))})");
+            }
+        }
+
+        if (r.ExpiredSuppressions is { Count: > 0 } exp)
+        {
+            Line();
+            Line(Color($"Expired suppressions ({exp.Count}):", "33"));
+            foreach (var x in exp)
+            {
+                Line($"  {TerminalText.Sanitize(x.Message)} - {TerminalText.Sanitize(x.Reason)}");
+            }
+        }
+
+        if (r.BaselineSummary?.ResolvedFindings is { Count: > 0 } res && o.View == "detailed")
+        {
+            Line();
+            Line($"Resolved since baseline ({res.Count}):");
+            foreach (var x in res)
+            {
+                Line($"  {TerminalText.Sanitize(x.AdvisoryId)} {TerminalText.Sanitize($"{x.Ecosystem}:{x.Package}@{x.ResolvedVersion}")} [{x.Severity}]");
             }
         }
 
@@ -207,5 +282,65 @@ public static class TableRenderer
         if (ti.KnownExploited) parts.Add("KEV");
         if (ti.EpssScore is { } e) parts.Add("E:" + Math.Round(e * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%");
         return parts.Count == 0 ? "-" : string.Join(' ', parts);
+    }
+
+    private static void RenderGroups(AssessmentReport r, TableOptions o, bool enriched, Action<string> line, Func<string, string> sev)
+    {
+        var findings = r.Findings;
+        if (o.GroupBy == "package")
+        {
+            var groups = Grouping.ByPackage(findings, o.Sort);
+            var shown = o.Limit > 0 ? groups.Take(o.Limit).ToList() : groups;
+            line($"Affected packages ({groups.Count} packages, {findings.Count} findings):");
+            PackageTable(shown, o, enriched, line, sev, "  ");
+            if (shown.Count < groups.Count)
+            {
+                line($"... {groups.Count - shown.Count} more package(s) not shown (use --limit 0).");
+            }
+
+            return;
+        }
+
+        var projects = Grouping.ByProject(findings, o.Sort);
+        var shownProjects = o.Limit > 0 ? projects.Take(o.Limit).ToList() : projects;
+        line($"Affected projects ({projects.Count} projects, {findings.Count} findings):");
+        foreach (var pg in shownProjects)
+        {
+            line($"  {TerminalText.Sanitize(pg.ProjectPath)}  ({pg.FindingCount} findings across {pg.PackageCount} packages | {Grouping.Chips(pg.Counts)})");
+            PackageTable(Grouping.ByPackage(pg.Findings, o.Sort), o, enriched, line, sev, "    ");
+        }
+
+        if (shownProjects.Count < projects.Count)
+        {
+            line($"... {projects.Count - shownProjects.Count} more project(s) not shown (use --limit 0).");
+        }
+    }
+
+    private static void PackageTable(List<PackageGroup> groups, TableOptions o, bool enriched, Action<string> line, Func<string, string> sev, string indent)
+    {
+        string[] header = ["MAX SEV", "SCORE", "PACKAGE", "VERSION", "CONTEXT", "ADVISORIES", "TARGET FIX", "PROJECTS", "INTEL"];
+        var rows = groups.Select(g => new[]
+        {
+            g.MaxSeverity.ToUpperInvariant(),
+            g.MaxRawScore?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-",
+            TerminalText.Sanitize($"{g.Ecosystem}:{g.Name}") + (g.LocalAlias is null ? "" : $" (alias:{TerminalText.Sanitize(g.LocalAlias)})"),
+            TerminalText.Sanitize(g.ResolvedVersion),
+            g.Relationship + (g.IsDev == true ? ",dev" : "") + (g.IsOptional == true ? ",optional" : ""),
+            $"{g.AdvisoryCount} ({Grouping.Chips(g.Counts)})",
+            g.TargetFix is null ? "none listed" : ">= " + TerminalText.Sanitize(g.TargetFix) + (g.FixableCount < g.AdvisoryCount ? $" ({g.FixableCount}/{g.AdvisoryCount})" : ""),
+            g.Projects.Count == 1 ? TerminalText.Truncate(TerminalText.Sanitize(g.Projects[0]), 36) : g.Projects.Count.ToString(CultureInfo.InvariantCulture),
+            (g.HasKev ? "KEV" : "") + (g.MaxEpss is { } e ? (g.HasKev ? " " : "") + "E:" + Math.Round(e * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%" : "") is { Length: > 0 } intel ? intel : "-",
+        }.Take(enriched ? 9 : 8).ToArray()).ToList();
+        var hdr = header.Take(enriched ? 9 : 8).ToArray();
+        var widths = hdr.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
+        widths[2] = Math.Min(widths[2], 48);
+        string Row(string[] cols) => indent + string.Join("  ", cols.Select((c, i) => TerminalText.Truncate(c, widths[i]).PadRight(widths[i]))).TrimEnd();
+        line(Row(hdr));
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var text = Row(rows[i]);
+            var cell = rows[i][0];
+            line(o.UseColor ? indent + sev(groups[i].MaxSeverity) + text[(indent.Length + cell.Length)..] : text);
+        }
     }
 }

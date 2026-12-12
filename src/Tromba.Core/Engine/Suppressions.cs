@@ -1,0 +1,102 @@
+using System.Globalization;
+using Tromba.Config;
+using Tromba.Model;
+
+namespace Tromba.Engine;
+
+public sealed record SuppressionOutcome(List<Finding> Active, List<SuppressedFinding> Suppressed, List<ExpiredSuppression> Expired);
+
+/// <summary>Time-bounded suppressions: active through the UTC end of <c>expires</c>; expired rules warn and suppress nothing.</summary>
+public static class Suppressions
+{
+    public static SuppressionOutcome Apply(IReadOnlyList<Finding> findings, IReadOnlyList<SuppressionRule> rules, DateTimeOffset now)
+    {
+        var today = now.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var active = new List<SuppressionRule>();
+        var expired = new List<ExpiredSuppression>();
+        foreach (var r in rules)
+        {
+            var exp = r.Expires.Trim();
+            if (exp.Length > 0 && string.CompareOrdinal(today, exp) > 0)
+            {
+                var id = r.Id.Trim();
+                var pkg = string.IsNullOrWhiteSpace(r.Package) ? null : r.Package.Trim();
+                expired.Add(new ExpiredSuppression
+                {
+                    Id = id,
+                    Package = pkg,
+                    Reason = r.Reason.Trim(),
+                    Author = string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim(),
+                    Expires = exp,
+                    Message = pkg is null
+                        ? $"suppression for {id} expired on {exp} and is no longer suppressing findings"
+                        : $"suppression for {id} (package {pkg}) expired on {exp} and is no longer suppressing findings",
+                });
+                continue;
+            }
+
+            active.Add(r);
+        }
+
+        expired = expired.OrderBy(e => e.Expires, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal).ThenBy(e => e.Package ?? "", StringComparer.Ordinal).ToList();
+        if (active.Count == 0)
+        {
+            return new SuppressionOutcome([.. findings], [], expired);
+        }
+
+        var kept = new List<Finding>();
+        var suppressed = new List<SuppressedFinding>();
+        foreach (var f in findings)
+        {
+            var rule = active.FirstOrDefault(r => Matches(r, f));
+            if (rule is null)
+            {
+                kept.Add(f);
+                continue;
+            }
+
+            suppressed.Add(new SuppressedFinding
+            {
+                Finding = f,
+                RuleId = rule.Id.Trim(),
+                Package = string.IsNullOrWhiteSpace(rule.Package) ? null : rule.Package.Trim(),
+                Reason = rule.Reason.Trim(),
+                Author = string.IsNullOrWhiteSpace(rule.Author) ? null : rule.Author.Trim(),
+                Expires = rule.Expires.Trim(),
+            });
+        }
+
+        return new SuppressionOutcome(kept, suppressed, expired);
+    }
+
+    /// <summary>id matches advisory id or any alias (case-insensitive); optional package is "name" or "ecosystem:name".</summary>
+    internal static bool Matches(SuppressionRule r, Finding f)
+    {
+        var id = r.Id.Trim();
+        if (id.Length == 0)
+        {
+            return false;
+        }
+
+        if (!string.Equals(f.Advisory.Id, id, StringComparison.OrdinalIgnoreCase)
+            && !f.Advisory.Aliases.Any(a => string.Equals(a.Trim(), id, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        var pkg = r.Package?.Trim() ?? "";
+        if (pkg.Length == 0)
+        {
+            return true;
+        }
+
+        var colon = pkg.IndexOf(':', StringComparison.Ordinal);
+        if (colon > 0)
+        {
+            return string.Equals(f.Package.Ecosystem, pkg[..colon].Trim(), StringComparison.OrdinalIgnoreCase)
+                   && string.Equals(f.Package.Name, pkg[(colon + 1)..].Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(f.Package.Name, pkg, StringComparison.OrdinalIgnoreCase);
+    }
+}
