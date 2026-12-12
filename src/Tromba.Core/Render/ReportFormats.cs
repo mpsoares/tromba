@@ -14,6 +14,8 @@ public sealed record RenderSettings
     public string FailOn { get; init; } = "high";
     public string GroupBy { get; init; } = "finding";
     public string Sort { get; init; } = "cvss";
+    /// <summary>Reads manifests under the scan target for line-accurate SARIF locations and owner-aware fix commands.</summary>
+    public IManifestLocator? Manifests { get; init; }
 }
 
 /// <summary>Single dispatch point from a <c>--format</c> value to report bytes (UTF-8, no BOM).</summary>
@@ -57,10 +59,10 @@ public static class ReportFormats
     {
         Json => JsonReport.Serialize(report),
         Markdown => Utf8(MarkdownRenderer.Render(report, new MarkdownOptions { GroupBy = s.GroupBy, View = s.View, Sort = s.Sort, Limit = s.Limit })),
-        ActionMarkdown => Utf8(MarkdownRenderer.RenderAction(report)),
-        PrComment => Utf8(MarkdownRenderer.RenderPrComment(report)),
-        Html => Utf8(HtmlRenderer.Render(report)),
-        Sarif => Utf8(SarifRenderer.Render(report)),
+        ActionMarkdown => Utf8(MarkdownRenderer.RenderAction(report, s.Manifests)),
+        PrComment => Utf8(MarkdownRenderer.RenderPrComment(report, s.Manifests)),
+        Html => Utf8(HtmlRenderer.Render(report, s.Manifests)),
+        Sarif => Utf8(SarifRenderer.Render(report, s.Manifests)),
         Csv => Utf8(CsvRenderer.Render(report)),
         CycloneDx => Utf8(CycloneDxRenderer.Render(report, occurrences ?? [])),
         _ => Utf8(TableRenderer.Render(report, new TableOptions

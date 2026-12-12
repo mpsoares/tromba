@@ -31,6 +31,39 @@ internal static class JsonOut
 /// <summary>SARIF 2.1.0 for GitHub Code Scanning, Azure DevOps Advanced Security and IDE viewers.</summary>
 public static class SarifRenderer
 {
+    /// <summary>
+    /// Result location: the line a developer edits when manifests are readable (csproj PackageReference, or the
+    /// Directory.Packages.props PackageVersion under Central Package Management, or the package.json dependency), then the
+    /// committed lock-file entry for transitives, then the project file; without a locator, the inventory as before.
+    /// </summary>
+    internal static (string Uri, int Line) Where(Finding f, FindingLocation l, IManifestLocator? m)
+    {
+        var fallback = l.InventoryPath.Length > 0 ? l.InventoryPath : l.ProjectPath;
+        if (m is null)
+        {
+            return (fallback, 0);
+        }
+
+        var eco = f.Package.Ecosystem;
+        var name = l.LocalAlias is { Length: > 0 } alias && eco == Ecosystems.Npm ? alias : f.Package.Name;
+        if (m.Declaration(l.ProjectPath, eco, name) is { } decl)
+        {
+            if (eco == Ecosystems.NuGet && !m.DeclaresVersion(l.ProjectPath, name) && m.CentralVersion(l.ProjectPath, name) is { } central)
+            {
+                return (central.Path, central.Line);
+            }
+
+            return (decl.Path, decl.Line);
+        }
+
+        if (l.InventoryPath.Length > 0 && m.LockEntry(l.InventoryPath, eco, f.Package.Name) is { } lockHit)
+        {
+            return (lockHit.Path, lockHit.Line);
+        }
+
+        return (l.ProjectPath.Length > 0 ? l.ProjectPath : fallback, 0);
+    }
+
     public static string Level(string severity) => severity switch
     {
         Severities.Critical or Severities.High => "error",
@@ -47,7 +80,7 @@ public static class SarifRenderer
         _ => "0.0",
     };
 
-    public static string Render(AssessmentReport r) => JsonOut.Write(w =>
+    public static string Render(AssessmentReport r, IManifestLocator? manifests = null) => JsonOut.Write(w =>
     {
         var rules = new SortedDictionary<string, Finding>(StringComparer.Ordinal);
         foreach (var f in r.Findings)
@@ -121,13 +154,27 @@ public static class SarifRenderer
             w.WriteString("text", msg);
             w.WriteEndObject();
             w.WriteStartArray("locations");
-            foreach (var uri in f.Locations.Select(l => l.InventoryPath.Length > 0 ? l.InventoryPath : l.ProjectPath).Distinct(StringComparer.Ordinal))
+            var hits = f.Locations.Select(l => Where(f, l, manifests)).Distinct().ToList();
+            if (hits.Any(h => h.Line > 0))
+            {
+                // A line-accurate location makes file-level fallbacks (e.g. a project that only inherits the package) noise.
+                hits = hits.Where(h => h.Line > 0).ToList();
+            }
+
+            foreach (var (uri, line) in hits)
             {
                 w.WriteStartObject();
                 w.WriteStartObject("physicalLocation");
                 w.WriteStartObject("artifactLocation");
                 w.WriteString("uri", uri);
                 w.WriteEndObject();
+                if (line > 0)
+                {
+                    w.WriteStartObject("region");
+                    w.WriteNumber("startLine", line);
+                    w.WriteEndObject();
+                }
+
                 w.WriteEndObject();
                 w.WriteEndObject();
             }

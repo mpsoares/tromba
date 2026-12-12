@@ -925,7 +925,7 @@ public sealed partial class TuiApp
                 return;
             }
 
-            var settings = new RenderSettings { GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140 };
+            var settings = new RenderSettings { GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140, Manifests = FileManifestLocator.ForTarget(Outcome!.Report.Metadata.TargetPath) };
             AtomicFile.Write(full, ReportFormats.Render(ViewReport(), fmt, settings, Outcome!.Occurrences));
             ExportError = null;
             Screen = _exportReturn;

@@ -63,7 +63,10 @@ public sealed class ActionPlan
     public IEnumerable<ActionItem> All => Items;
 
     /// <summary>Package groups ordered by remediation urgency (KEV, severity, CVSS, EPSS, advisory count).</summary>
-    public static ActionPlan Build(AssessmentReport report)
+    public static ActionPlan Build(AssessmentReport report) => Build(report, null);
+
+    /// <summary>As <see cref="Build(AssessmentReport)"/>; with a locator, fix commands target the files that declare the package.</summary>
+    public static ActionPlan Build(AssessmentReport report, IManifestLocator? manifests)
     {
         var plan = new ActionPlan { VerifyCommand = VerifyCommandFor(report) };
         if (report.Findings.Count == 0)
@@ -86,7 +89,7 @@ public sealed class ActionPlan
         var test = new HashSet<string>(StringComparer.Ordinal);
         foreach (var g in groups)
         {
-            var item = BuildItem(g, plan.Items.Count + 1);
+            var item = BuildItem(g, plan.Items.Count + 1, manifests);
             prod.UnionWith(item.ProdProjects.Select(p => p.ProjectPath));
             test.UnionWith(item.TestProjects.Select(p => p.ProjectPath));
             plan.Items.Add(item);
@@ -100,7 +103,7 @@ public sealed class ActionPlan
     public static string PriorityTier(bool hasKev, string severity) =>
         hasKev || severity == Severities.Critical ? "P0" : severity switch { Severities.High => "P1", Severities.Medium => "P2", _ => "P3" };
 
-    private static ActionItem BuildItem(PackageGroup g, int rank)
+    private static ActionItem BuildItem(PackageGroup g, int rank, IManifestLocator? manifests)
     {
         var upType = g.TargetFix is null ? "none" : SemVer.ClassifyUpgrade(g.ResolvedVersion, g.TargetFix) ?? "upgrade";
         var direct = g.Relationship == DependencyRelationships.Direct;
@@ -141,7 +144,10 @@ public sealed class ActionPlan
                 TerminalText.Sanitize(f.Advisory.Summary)))
             .ToList();
 
-        var (cmds, guidance) = Commands(g, upType, prodProjects.Concat(testProjects).ToList());
+        var all = prodProjects.Concat(testProjects).ToList();
+        var (cmds, guidance) = manifests is not null && g.Ecosystem == Ecosystems.NuGet && g.TargetFix is not null
+            ? NuGetCommands(g, upType, all, manifests)
+            : Commands(g, upType, all);
         return new ActionItem
         {
             Rank = rank,
@@ -169,6 +175,82 @@ public sealed class ActionPlan
         if (adv.Id.StartsWith("GHSA-", StringComparison.Ordinal)) return "https://github.com/advisories/" + id;
         if (adv.Id.Length > 0) return "https://osv.dev/vulnerability/" + id;
         return refs.FirstOrDefault()?.Url.Trim();
+    }
+
+    /// <summary>
+    /// NuGet fix commands aimed at the declaring files. Direct: only projects whose csproj declares the reference are
+    /// edited (projects inheriting it through a ProjectReference are left alone); under Central Package Management with a
+    /// version-less reference the Directory.Packages.props <c>PackageVersion</c> is the single edit. Transitive: pin in the
+    /// root projects (the ones that reach the package through a package, not through another project), centrally when CPM
+    /// applies (transitive pinning), otherwise with an explicit reference.
+    /// </summary>
+    private static (IReadOnlyList<string>, string) NuGetCommands(PackageGroup g, string upType, List<ActionProject> projects, IManifestLocator m)
+    {
+        var name = TerminalText.Sanitize(g.Name);
+        var target = TerminalText.Sanitize(g.TargetFix!);
+        static string Q(string s) => TerminalText.Sanitize(s).Replace("\"", "", StringComparison.Ordinal);
+        var cmds = new List<string>();
+        var centralFiles = new SortedSet<string>(StringComparer.Ordinal);
+        var addTo = new List<string>();
+
+        if (g.Relationship == DependencyRelationships.Direct)
+        {
+            var owners = projects.Where(p => m.Declaration(p.ProjectPath, Ecosystems.NuGet, g.Name) is not null).Select(p => p.ProjectPath).ToList();
+            var inherited = projects.Select(p => p.ProjectPath).Except(owners, StringComparer.Ordinal).ToList();
+            if (owners.Count == 0)
+            {
+                return Commands(g, upType, projects);
+            }
+
+            foreach (var o in owners)
+            {
+                if (!m.DeclaresVersion(o, g.Name) && m.CentralVersion(o, g.Name) is { } cv)
+                {
+                    centralFiles.Add(cv.Path);
+                }
+                else
+                {
+                    addTo.Add(o);
+                }
+            }
+
+            foreach (var f in centralFiles)
+            {
+                cmds.Add($"# {Q(f)} (Central Package Management): set the central version");
+                cmds.Add($"<PackageVersion Include=\"{name}\" Version=\"{target}\" />");
+            }
+
+            cmds.AddRange(addTo.Take(5).Select(p => $"dotnet add \"{Q(p)}\" package {name} --version {target}"));
+            if (addTo.Count > 5) cmds.Add($"# ...and {addTo.Count - 5} more project(s): {string.Join(", ", addTo.Skip(5).Select(Q))}");
+
+            var guidance = $"Direct NuGet {upType} upgrade ({g.ResolvedVersion} -> {target}).";
+            if (upType == "major") guidance += " Review release notes for breaking API changes before merging.";
+            if (inherited.Count > 0) guidance += $" Inherited through a project reference (no edit needed): {string.Join(", ", inherited)}.";
+            return (cmds, guidance);
+        }
+
+        // Transitive: root projects reach the package through a package (path[1] is "Pkg@ver"), not through another project.
+        var roots = projects.Where(p => g.Findings.SelectMany(f => f.Locations)
+                .Any(l => l.ProjectPath == p.ProjectPath && (l.DependencyPath is not { Count: > 1 } dp || dp[1].Contains('@', StringComparison.Ordinal))))
+            .Select(p => p.ProjectPath).ToList();
+        if (roots.Count == 0) roots = projects.Select(p => p.ProjectPath).ToList();
+        if (roots.Count > 0) cmds.Add($"dotnet nuget why \"{Q(roots[0])}\" {name}   # shows which package pulls it in");
+        foreach (var r in roots)
+        {
+            if (m.CentralPackagesFile(r) is { } props) centralFiles.Add(props);
+            else addTo.Add(r);
+        }
+
+        foreach (var f in centralFiles)
+        {
+            cmds.Add($"# {Q(f)} (Central Package Management): pin the transitive version");
+            cmds.Add($"<PackageVersion Include=\"{name}\" Version=\"{target}\" />");
+            cmds.Add("<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>   <!-- in a PropertyGroup, if not already set -->");
+        }
+
+        cmds.AddRange(addTo.Take(5).Select(p => $"dotnet add \"{Q(p)}\" package {name} --version {target}   # explicit pin"));
+        if (addTo.Count > 5) cmds.Add($"# ...and {addTo.Count - 5} more project(s): {string.Join(", ", addTo.Skip(5).Select(Q))}");
+        return (cmds, $"Transitive NuGet dependency. Prefer upgrading the parent package that pulls in {name}; otherwise pin {name} >= {target} as shown and re-run dotnet restore.");
     }
 
     private static (IReadOnlyList<string>, string) Commands(PackageGroup g, string upType, List<ActionProject> projects)

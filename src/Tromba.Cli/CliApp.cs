@@ -139,6 +139,7 @@ public static class CliApp
             FailOn = opts.FailOn,
             GroupBy = opts.GroupBy,
             Sort = opts.Sort,
+            Manifests = FileManifestLocator.ForTarget(report.Metadata.TargetPath),
         };
 
         var exit = ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
