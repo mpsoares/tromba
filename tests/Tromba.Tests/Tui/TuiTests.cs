@@ -318,7 +318,7 @@ public sealed class TuiTests
         Focus(app, "fail-on");
         app.HandleKey(K(ConsoleKey.RightArrow)); // high -> critical
         app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
-        Assert.Contains("(y/N)", string.Join("\n", app.Render(160, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+        Assert.Contains("Enter/y: save", string.Join("\n", app.Render(160, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
         app.HandleKey(C('y'));
         Assert.Null(app.ConfigError);
         Assert.StartsWith("Saved configuration to", app.ConfigNotice, StringComparison.Ordinal);
@@ -341,6 +341,46 @@ public sealed class TuiTests
         app.HandleKey(C('n'));
         Assert.False(File.Exists(Path.Combine(repo, ".tromba.yaml")));
         Assert.Equal("Save cancelled", app.ConfigNotice);
+    }
+
+    [Theory]
+    [InlineData(ConsoleKey.S, '\u0013', ConsoleModifiers.Control)]   // decoded chord (Windows console, .NET Unix key mapper)
+    [InlineData(ConsoleKey.S, '\u0013', (ConsoleModifiers)0)]        // control char with the modifier lost
+    [InlineData((ConsoleKey)0, '\u0013', (ConsoleModifiers)0)]       // raw control char, undecoded key (ConPTY / IME layers)
+    [InlineData(ConsoleKey.F2, '\0', (ConsoleModifiers)0)]           // alternate save key for hosts that swallow Ctrl+S
+    public void Save_chord_variants_open_the_save_prompt_and_enter_confirms(ConsoleKey key, char ch, ConsoleModifiers mods)
+    {
+        var repo = CleanRepo();
+        var app = App(repo, "--source", Src);
+        app.HandleKey(K(key, ch, mods));
+        Assert.True(app.ConfirmSave);
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.Null(app.ConfigError);
+        Assert.True(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.StartsWith("Saved configuration to", app.ConfigNotice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ctrl_letter_matching_does_not_confuse_tab_enter_backspace()
+    {
+        Assert.False(TuiApp.IsCtrl(K(ConsoleKey.Tab, '\t'), ConsoleKey.I));
+        Assert.False(TuiApp.IsCtrl(K(ConsoleKey.Enter, '\r'), ConsoleKey.M));
+        Assert.False(TuiApp.IsCtrl(K(ConsoleKey.Backspace, '\b'), ConsoleKey.H));
+        Assert.False(TuiApp.IsSave(C('s')));
+        Assert.True(TuiApp.IsCtrl(K((ConsoleKey)0, '\u0003'), ConsoleKey.C));
+    }
+
+    [Fact]
+    public async Task Ctrl_s_on_results_opens_export_and_saves_the_report()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        var path = Path.Combine(TestSupport.NewTempDir(), "out.json");
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+        Assert.Equal(TuiScreen.Export, app.Screen);
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, path);
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+        Assert.True(File.Exists(path), app.Toast);
     }
 
     [Fact]
