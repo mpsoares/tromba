@@ -22,6 +22,11 @@ public static class CliApp
             return await AdoCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
         }
 
+        if (args.Count > 0 && args[0] == "fix")
+        {
+            return await FixCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
+        }
+
         if (args.Count > 0 && args[0] == "init")
         {
             return await InitCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, (deps ?? new ScanDependencies()).Clock()).ConfigureAwait(false);

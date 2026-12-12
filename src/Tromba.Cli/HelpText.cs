@@ -7,6 +7,9 @@ internal static class HelpText
 
         USAGE
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
+          tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|minor|major]
+                                             plan manifest upgrades for fixable findings (dry run unless --apply /
+                                             --verify; see 'tromba fix --help')
           tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
           tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
           tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,

@@ -31,5 +31,7 @@ Spec: `functional_requirements.md` (project files). Reference implementation: Vi
 - [x] **Reachability analysis** (`--reachability`): NuGet IL call graph over built assemblies (System.Reflection.Metadata, RTA), npm import graph + lockfile closure, OSV/GHSA vulnerable-symbol data + `--reachability-symbols`, `--hide-unreachable`, `--ignore-unreachable-in-policy`, `--sort reachability`, config `reachability:`, JSON/table/csv/sarif/TUI, reachability tags in action-md / markdown / pr-comment / html.
   - [ ] npm: follow imports into `node_modules` package code for transitive symbol-level verdicts.
 - [x] **Package health / supply-chain signals**: `--health` (malicious via OSV `MAL-` → always critical, deprecated / unlisted via nuget.org registration + npm packument, abandoned for direct deps, offline typosquat), `--fail-on-health`, `--abandoned-after`, config `health:`, all renderers + SARIF `tromba/health/*` + CycloneDX `tromba:health`.
+- [x] **`tromba fix`** (apply-fix): dry-run diff by default, `--apply`, `--verify` (restore + build / lockfile update + re-scan, transactional rollback), `--max-upgrade`, `--no-transitive`, `--json`; csproj / Directory.Build.props / Directory.Packages.props (CPM + transitive pinning) / package.json (npm overrides, pnpm.overrides, yarn resolutions) editors that preserve formatting.
+  - [ ] Optional `--branch` (git switch + commit) and packages.config edits.
 - [ ] **Known gaps in slice 1**
   - NativeAOT/trimming not enabled (analyzers clean; needs published-build verification once YAML/TUI deps land).

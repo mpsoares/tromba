@@ -44,6 +44,8 @@ public sealed class ScanDependencies
     public Func<ScanOptions, Action<string>, Health.IRegistryMetadataSource>? RegistryFactory { get; init; }
     /// <summary>Override the opt-in restore runner (tests inject a fake; the default suite never starts dotnet restore).</summary>
     public Func<ScanOptions, Action<string>, Restore.IRestoreRunner>? RestoreRunnerFactory { get; init; }
+    /// <summary>Override the subprocess runner `fix --verify` uses for restore/build/install (tests inject a fake).</summary>
+    public Func<Fix.IToolRunner>? ToolRunnerFactory { get; init; }
 }
 
 public static class ScanPipeline
