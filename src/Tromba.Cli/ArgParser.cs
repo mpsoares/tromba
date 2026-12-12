@@ -12,6 +12,8 @@ public enum CliCommand
 {
     Scan,
     Interactive,
+    /// <summary><c>tromba tui [target]</c>: always the interactive UI (configuration screen first).</summary>
+    Tui,
     Help,
     Version,
 }
@@ -23,16 +25,13 @@ public sealed class ParsedArgs
     /// <summary>Flags that force non-interactive CLI output when used with the default launch.</summary>
     public bool ExplicitCliOutput { get; set; }
     public bool NoTui { get; set; }
+    /// <summary>--tui: force the interactive UI and auto-run the scan, even with CLI output flags.</summary>
+    public bool ForceTui { get; set; }
 }
 
 /// <summary>Strict, dependency-free argument parser: unknown flags, bad values and contradictions are usage errors (exit 2).</summary>
 public static class ArgParser
 {
-    private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
-    {
-        "--allow-restore", "--tui",
-    };
-
     private static readonly HashSet<string> BoolFlags = new(StringComparer.Ordinal)
     {
         "--fail-on-unknown", "--fail-on-fixable-only", "--ignore-dev-in-policy", "--fail-on-unassessed", "--filter-affects-policy",
@@ -66,6 +65,10 @@ public static class ArgParser
                 return parsed;
             case "scan":
                 parsed.Command = CliCommand.Scan;
+                rest.RemoveAt(0);
+                break;
+            case "tui":
+                parsed.Command = CliCommand.Tui;
                 rest.RemoveAt(0);
                 break;
         }
@@ -105,11 +108,6 @@ public static class ArgParser
             {
                 flag = arg[..eq];
                 inlineValue = arg[(eq + 1)..];
-            }
-
-            if (PlannedFlags.Contains(flag))
-            {
-                throw new UsageException($"{flag} is not implemented in this build yet (offline scan slice)");
             }
 
             o.ExplicitFlags.Add(flag == "--exclude-dev" ? "--prod-only" : flag);
@@ -367,6 +365,11 @@ public static class ArgParser
         }
 
         o.Target = target ?? ".";
+        if (parsed.ForceTui && parsed.NoTui)
+        {
+            throw new UsageException("--tui and --no-tui cannot be used together");
+        }
+
         if (o.FixableOnly && o.UnfixableOnly)
         {
             throw new UsageException("--fixable-only and --unfixable-only are mutually exclusive");
@@ -438,11 +441,13 @@ public static class ArgParser
             case "--no-color": o.NoColor = true; break;
             case "--verbose": o.Verbose = true; break;
             case "--no-tui": parsed.NoTui = true; break;
+            case "--tui": parsed.ForceTui = true; break;
             case "--kev-only": o.KevOnly = true; break;
             case "--fail-on-kev": o.FailOnKev = true; break;
             case "--fail-on-new-only": o.FailOnNewOnly = true; break;
             case "--licenses": o.Licenses = true; break;
             case "--no-cache": o.NoCache = true; o.CacheDir = null; break;
+            case "--allow-restore": o.AllowRestore = true; break;
         }
     }
 

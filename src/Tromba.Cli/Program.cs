@@ -26,7 +26,8 @@ var stderr = new StreamWriter(Console.OpenStandardError(), FileUtil.Utf8NoBom) {
 int code;
 try
 {
-    code = await CliApp.RunAsync(args, stdout, stderr, stdoutIsTerminal: !Console.IsOutputRedirected, ct: cts.Token);
+    var interactive = !Console.IsOutputRedirected && !Console.IsInputRedirected;
+    code = await CliApp.RunAsync(args, stdout, stderr, stdoutIsTerminal: !Console.IsOutputRedirected, ct: cts.Token, terminal: interactive ? new Tromba.Cli.Tui.ConsoleTerminal() : null);
 }
 finally
 {

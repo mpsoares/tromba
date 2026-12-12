@@ -79,9 +79,9 @@ public static class ConfigMerger
             o.Baseline = Rel(cfg.Baseline.Trim());
         }
 
-        if (cfg.AllowRestore == true)
+        if (!Set("--allow-restore") && cfg.AllowRestore is { } allowRestore)
         {
-            warnings.Add("config allow_restore is not implemented in this build and was ignored");
+            o.AllowRestore = allowRestore;
         }
 
         // Cache precedence: --cache-dir/--no-cache > TROMBA_NO_CACHE/TROMBA_CACHE_DIR (applied before merging) > config.

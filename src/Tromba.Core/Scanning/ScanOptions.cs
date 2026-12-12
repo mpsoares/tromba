@@ -69,6 +69,8 @@ public sealed class ScanOptions
     public TimeSpan CacheTtl { get; set; } = Cache.DiskCache.DefaultTtl;
 
     public bool CacheEnabled => !NoCache && !string.IsNullOrWhiteSpace(CacheDir);
+    /// <summary>--allow-restore / config allow_restore: run 'dotnet restore' for a .csproj lacking assets and lock file.</summary>
+    public bool AllowRestore { get; set; }
     public bool NoColor { get; set; }
     public bool Verbose { get; set; }
 
@@ -115,7 +117,7 @@ public sealed class ScanOptions
         ExcludePaths = [.. ExcludePaths],
         ExcludePackages = ExcludePackages.Select(p => p.Raw).ToList(),
         ExcludeAdvisories = ExcludeAdvisories.Count > 0 ? [.. ExcludeAdvisories] : null,
-        AllowRestore = false,
+        AllowRestore = AllowRestore,
         CacheDir = CacheEnabled ? CacheDir : null,
         CacheTtl = CacheEnabled ? Config.GoDuration.FormatGo(CacheTtl) : null,
         TimeoutSeconds = TimeoutSeconds,

@@ -1,0 +1,907 @@
+using Tromba.Config;
+using Tromba.Engine;
+using Tromba.IO;
+using Tromba.Model;
+using Tromba.Render;
+using Tromba.Scanning;
+
+namespace Tromba.Cli.Tui;
+
+public enum TuiScreen
+{
+    Config,
+    Scanning,
+    Results,
+    Detail,
+    Suppress,
+    Export,
+}
+
+public enum ResultsTab
+{
+    Findings,
+    Coverage,
+    Licenses,
+}
+
+/// <summary>
+/// The interactive UI as a pure state machine: keys and scan completions go in, frames come out. It never touches the console,
+/// so every interaction is testable offline; <see cref="TuiRunner"/> wires it to a real terminal.
+/// </summary>
+public sealed partial class TuiApp
+{
+    public static readonly string[] SeverityThresholds = ["", Severities.Low, Severities.Medium, Severities.High, Severities.Critical];
+    public static readonly string[] SeverityThresholdLabels = ["ALL", "LOW+", "MED+", "HIGH+", "CRITICAL"];
+    public static readonly string[] GroupModes = ["package", "finding", "project"];
+    public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity"];
+    public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
+    public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
+
+    private readonly Func<ScanOptions, CancellationToken, Task<ScanOutcome>> _scanner;
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly Theme _theme;
+
+    private Task<ScanOutcome>? _scanTask;
+    private CancellationTokenSource? _scanCts;
+    private DateTimeOffset _scanStarted;
+    private DateTimeOffset _lastSpin;
+    private List<Finding> _active = [];
+
+    public TuiApp(ConfigForm form, Func<ScanOptions, CancellationToken, Task<ScanOutcome>> scanner, Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
+    {
+        Form = form;
+        _scanner = scanner;
+        _clock = clock;
+        _theme = new Theme(color);
+        ConfigError = initialError;
+        var w = (initialWarnings ?? []).ToList();
+        if (w.Count > 0)
+        {
+            SetToast(w.Count == 1 ? $"warning: {w[0]}" : $"{w.Count} warnings: {w[0]}", error: false);
+        }
+    }
+
+    public ConfigForm Form { get; }
+    public TuiScreen Screen { get; private set; } = TuiScreen.Config;
+    public bool ShowHelp { get; private set; }
+    public bool ConfirmSave { get; private set; }
+    public bool Quit { get; private set; }
+    public bool Dirty { get; set; } = true;
+    public bool HasScanned { get; private set; }
+    public bool CancelRequested { get; private set; }
+    public string? ConfigError { get; private set; }
+    public string? ConfigNotice { get; private set; }
+    public string? Toast { get; private set; }
+    public bool ToastError { get; private set; }
+    public ScanOutcome? Outcome { get; private set; }
+    public ScanOptions? LastOptions { get; private set; }
+    /// <summary>The scan in flight (tests await it, then call <see cref="Poll"/>).</summary>
+    public Task? PendingScan => _scanTask;
+    public int SpinnerFrame { get; private set; }
+
+    // Results explorer state (client-side triage over all active findings; no re-query).
+    public ResultsTab Tab { get; private set; }
+    public int SeverityIndex { get; private set; }
+    public bool FixableOnly { get; private set; }
+    public bool UnfixableOnly { get; private set; }
+    public bool QuickWinsOnly { get; private set; }
+    public bool ProdOnly { get; private set; }
+    public bool ExcludeTestProjects { get; private set; }
+    public bool DirectOnly { get; private set; }
+    public bool KevOnly { get; private set; }
+    public bool ExcludeOptional { get; private set; }
+    public string GroupBy { get; private set; } = "package";
+    public string Sort { get; private set; } = "cvss";
+    public string Search { get; private set; } = "";
+    public bool Searching { get; private set; }
+    public bool CoverageGapsOnly { get; private set; }
+    public int LicenseTierIndex { get; private set; }
+    public int Cursor { get; private set; }
+    public int Scroll { get; private set; }
+    public List<Finding> Filtered { get; private set; } = [];
+    public Metrics FilteredMetrics { get; private set; } = new();
+    public List<PackageGroup> PackageGroups { get; private set; } = [];
+    public List<ProjectGroup> ProjectGroups { get; private set; } = [];
+
+    // Detail / suppression / export state.
+    public object? DetailItem { get; private set; }
+    public int DetailScroll { get; private set; }
+    public string[] SuppressValues { get; } = new string[5];
+    public int SuppressFocus { get; private set; }
+    public string? SuppressError { get; private set; }
+    public int ExportFormatIndex { get; private set; }
+    public string ExportPath { get; private set; } = "tromba-report.md";
+    public string? ExportError { get; private set; }
+    private bool _exportPathEdited;
+    private TuiScreen _exportReturn = TuiScreen.Results;
+    private int _viewportRows = 10;
+
+    public static readonly string[] SuppressLabels = ["Advisory ID", "Package", "Reason", "Author (optional)", "Expires (YYYY-MM-DD)"];
+
+    /// <summary>Exit code after the UI closes: 0 before any scan, otherwise the last scan's 0/1/2.</summary>
+    public int ExitCode => HasScanned && Outcome is not null ? ExitCodes.Compute(Outcome.Report.AssessmentStatus, Outcome.Report.PolicyStatus) : ExitCodes.Ok;
+
+    public List<Finding> ActiveFindings => _active;
+
+    // ------------------------------------------------------------------ scanning
+
+    public void StartScan()
+    {
+        if (_scanTask is not null)
+        {
+            return;
+        }
+
+        ScanOptions o;
+        try
+        {
+            o = Form.BuildOptions();
+        }
+        catch (UsageException ex)
+        {
+            ConfigError = ex.Message;
+            Screen = TuiScreen.Config;
+            Dirty = true;
+            return;
+        }
+
+        ConfigError = null;
+        ConfigNotice = null;
+        LastOptions = o;
+        CancelRequested = false;
+        _scanCts = new CancellationTokenSource();
+        _scanStarted = _clock();
+        _lastSpin = _scanStarted;
+        Screen = TuiScreen.Scanning;
+        ShowHelp = false;
+        Dirty = true;
+        try
+        {
+            _scanTask = _scanner(o, _scanCts.Token);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _scanTask = Task.FromException<ScanOutcome>(ex);
+        }
+    }
+
+    public void CancelScan()
+    {
+        if (_scanCts is not null && !_scanCts.IsCancellationRequested)
+        {
+            CancelRequested = true;
+            _scanCts.Cancel();
+            Dirty = true;
+        }
+    }
+
+    public TimeSpan ScanElapsed => _scanTask is null ? TimeSpan.Zero : _clock() - _scanStarted;
+
+    /// <summary>Advance the spinner and absorb a finished scan. Call on every loop iteration.</summary>
+    public void Poll()
+    {
+        if (_scanTask is null)
+        {
+            return;
+        }
+
+        var now = _clock();
+        if (now - _lastSpin >= TimeSpan.FromMilliseconds(100))
+        {
+            _lastSpin = now;
+            SpinnerFrame++;
+            Dirty = true;
+        }
+
+        if (!_scanTask.IsCompleted)
+        {
+            return;
+        }
+
+        var task = _scanTask;
+        _scanTask = null;
+        _scanCts?.Dispose();
+        _scanCts = null;
+        Dirty = true;
+        if (task.IsCanceled || (task.IsFaulted && task.Exception!.InnerExceptions.All(e => e is OperationCanceledException)))
+        {
+            Screen = TuiScreen.Config;
+            SetToast("Scan cancelled", error: false);
+            return;
+        }
+
+        if (task.IsFaulted)
+        {
+            Screen = TuiScreen.Config;
+            ConfigError = "scan failed: " + TerminalText.Sanitize(task.Exception!.GetBaseException().Message);
+            return;
+        }
+
+        var outcome = task.Result;
+        Outcome = outcome;
+        HasScanned = true;
+        if (outcome.FatalError is not null)
+        {
+            Screen = TuiScreen.Config;
+            ConfigError = TerminalText.Sanitize(outcome.FatalError);
+            return;
+        }
+
+        _active = [.. outcome.AllActiveFindings];
+        InitTriage(LastOptions!);
+        Recompute();
+        Screen = TuiScreen.Results;
+        Tab = ResultsTab.Findings;
+        Cursor = 0;
+        Scroll = 0;
+        var warnings = outcome.Warnings.Count + outcome.Report.OperationalErrors.Count;
+        if (warnings > 0)
+        {
+            var first = outcome.Warnings.Count > 0 ? outcome.Warnings[0] : $"[{outcome.Report.OperationalErrors[0].Code}] {outcome.Report.OperationalErrors[0].Message}";
+            SetToast($"{warnings} warning(s): {TerminalText.Sanitize(first)}", error: outcome.Report.OperationalErrors.Count > 0);
+        }
+        else
+        {
+            SetToast($"Scan complete in {(int)ScanElapsedAt(now).TotalSeconds}s: {outcome.AllActiveFindings.Count} active finding(s)", error: false);
+        }
+    }
+
+    private TimeSpan ScanElapsedAt(DateTimeOffset now) => now - _scanStarted;
+
+    private void InitTriage(ScanOptions o)
+    {
+        SeverityIndex = Math.Max(0, Array.IndexOf(SeverityThresholds, o.MinSeverity ?? ""));
+        FixableOnly = o.FixableOnly;
+        UnfixableOnly = o.UnfixableOnly;
+        QuickWinsOnly = o.QuickWinsOnly;
+        ProdOnly = o.ProdOnly;
+        ExcludeTestProjects = o.ExcludeTestProjects;
+        DirectOnly = o.DirectOnly;
+        KevOnly = o.KevOnly;
+        ExcludeOptional = o.ExcludeOptional;
+        GroupBy = Array.IndexOf(GroupModes, Form["group-by"]) >= 0 ? Form["group-by"] : "package";
+        Sort = Array.IndexOf(SortModes, o.Sort) >= 0 ? o.Sort : "cvss";
+    }
+
+    /// <summary>Re-apply triage toggles, search and sort to the active findings (instant; no network).</summary>
+    public void Recompute()
+    {
+        var list = FindingFilter.Apply(_active, new FilterOptions
+        {
+            MinSeverity = SeverityThresholds[SeverityIndex] is { Length: > 0 } s ? s : null,
+            FixableOnly = FixableOnly,
+            UnfixableOnly = UnfixableOnly,
+            QuickWinsOnly = QuickWinsOnly,
+            ProdOnly = ProdOnly,
+            ExcludeTestProjects = ExcludeTestProjects,
+            DirectOnly = DirectOnly,
+            KevOnly = KevOnly,
+            ExcludeOptional = ExcludeOptional,
+        });
+        var q = Search.Trim();
+        if (q.Length > 0)
+        {
+            list = list.Where(f => Matches(f, q)).ToList();
+        }
+
+        Filtered = FindingSorter.Sort(list, Sort);
+        FilteredMetrics = MetricsCalculator.Compute(Filtered, _active.Count);
+        PackageGroups = Grouping.ByPackage(Filtered, Sort);
+        ProjectGroups = Grouping.ByProject(Filtered, Sort);
+        ClampCursor();
+        Dirty = true;
+    }
+
+    public static bool Matches(Finding f, string q)
+    {
+        bool Has(string? s) => s is not null && s.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return Has(f.Package.Name) || Has(f.Package.ResolvedVersion) || Has(f.Package.LocalAlias) || Has(f.Advisory.Id) || Has(f.Advisory.Summary)
+               || f.Advisory.Aliases.Any(Has) || f.Locations.Any(l => Has(l.ProjectPath) || Has(l.Context) || Has(l.LocalAlias));
+    }
+
+    public List<CoverageItem> VisibleCoverage() =>
+        Outcome?.Report.Coverage.Items.Where(i => !CoverageGapsOnly || i.Status is CoverageStatuses.Unassessed or CoverageStatuses.Unsupported or CoverageStatuses.Failed).ToList() ?? [];
+
+    public List<LicenseInventoryItem> VisibleLicenses()
+    {
+        var tier = LicenseTierFilters[LicenseTierIndex];
+        var q = Search.Trim();
+        return Outcome?.Report.Licenses?.Packages
+            .Where(p => tier == "all" || p.Tier == tier)
+            .Where(p => q.Length == 0 || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.License.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .ToList() ?? [];
+    }
+
+    public bool HasLicensesTab => Outcome?.Report.Licenses is not null;
+
+    public int RowCount => Tab switch
+    {
+        ResultsTab.Coverage => VisibleCoverage().Count,
+        ResultsTab.Licenses => VisibleLicenses().Count,
+        _ => GroupBy switch { "finding" => Filtered.Count, "project" => ProjectGroups.Count, _ => PackageGroups.Count },
+    };
+
+    private object? SelectedItem()
+    {
+        if (RowCount == 0)
+        {
+            return null;
+        }
+
+        return Tab switch
+        {
+            ResultsTab.Coverage => VisibleCoverage()[Cursor],
+            ResultsTab.Licenses => VisibleLicenses()[Cursor],
+            _ => GroupBy switch { "finding" => Filtered[Cursor], "project" => ProjectGroups[Cursor], _ => PackageGroups[Cursor] },
+        };
+    }
+
+    private void ClampCursor()
+    {
+        var n = RowCount;
+        Cursor = n == 0 ? 0 : Math.Clamp(Cursor, 0, n - 1);
+        if (Cursor < Scroll)
+        {
+            Scroll = Cursor;
+        }
+
+        if (Cursor >= Scroll + _viewportRows)
+        {
+            Scroll = Cursor - _viewportRows + 1;
+        }
+
+        Scroll = Math.Max(0, Math.Min(Scroll, Math.Max(0, n - _viewportRows)));
+    }
+
+    private void SetToast(string message, bool error)
+    {
+        Toast = message;
+        ToastError = error;
+        Dirty = true;
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    private static bool IsCtrl(ConsoleKeyInfo k, ConsoleKey key) => k.Key == key && (k.Modifiers & ConsoleModifiers.Control) != 0;
+
+    /// <summary>Printable input only: drops NUL, control characters and Alt/Ctrl chords (Windows delivers Ctrl+S as '\u0013').</summary>
+    public static bool IsPrintable(ConsoleKeyInfo k) =>
+        k.KeyChar != '\0' && !char.IsControl(k.KeyChar) && (k.Modifiers & (ConsoleModifiers.Alt | ConsoleModifiers.Control)) == 0;
+
+    public void HandleKey(ConsoleKeyInfo k)
+    {
+        Dirty = true;
+        if (IsCtrl(k, ConsoleKey.C) || IsCtrl(k, ConsoleKey.Q))
+        {
+            CancelScan();
+            Quit = true;
+            return;
+        }
+
+        if (ShowHelp)
+        {
+            ShowHelp = false;
+            return;
+        }
+
+        switch (Screen)
+        {
+            case TuiScreen.Config: ConfigKey(k); break;
+            case TuiScreen.Scanning: ScanningKey(k); break;
+            case TuiScreen.Results: ResultsKey(k); break;
+            case TuiScreen.Detail: DetailKey(k); break;
+            case TuiScreen.Suppress: SuppressKey(k); break;
+            case TuiScreen.Export: ExportKey(k); break;
+        }
+    }
+
+    private void ConfigKey(ConsoleKeyInfo k)
+    {
+        if (ConfirmSave)
+        {
+            ConfirmSave = false;
+            if (k.KeyChar is 'y' or 'Y')
+            {
+                try
+                {
+                    var path = Form.Save();
+                    ConfigError = null;
+                    ConfigNotice = $"Saved configuration to {path} (comments preserved)";
+                }
+                catch (Exception ex) when (ex is UsageException or ConfigException or IOException or UnauthorizedAccessException or FormatException)
+                {
+                    ConfigError = "save failed: " + ex.Message;
+                }
+            }
+            else
+            {
+                ConfigNotice = "Save cancelled";
+            }
+
+            return;
+        }
+
+        var f = Form.Current;
+        if (k.Key == ConsoleKey.F5 || IsCtrl(k, ConsoleKey.R))
+        {
+            StartScan();
+            return;
+        }
+
+        if (IsCtrl(k, ConsoleKey.S))
+        {
+            ConfirmSave = true;
+            ConfigNotice = null;
+            return;
+        }
+
+        if (k.Key == ConsoleKey.F1)
+        {
+            ShowHelp = true;
+            return;
+        }
+
+        switch (k.Key)
+        {
+            case ConsoleKey.UpArrow:
+            case ConsoleKey.Tab when (k.Modifiers & ConsoleModifiers.Shift) != 0:
+                Form.Cursor = (Form.Cursor - 1 + ConfigForm.Fields.Count) % ConfigForm.Fields.Count;
+                return;
+            case ConsoleKey.DownArrow:
+            case ConsoleKey.Tab:
+                Form.Cursor = (Form.Cursor + 1) % ConfigForm.Fields.Count;
+                return;
+            case ConsoleKey.PageUp:
+                Form.Cursor = Math.Max(0, Form.Cursor - 10);
+                return;
+            case ConsoleKey.PageDown:
+                Form.Cursor = Math.Min(ConfigForm.Fields.Count - 1, Form.Cursor + 10);
+                return;
+            case ConsoleKey.Escape:
+                if (HasScanned && Outcome?.FatalError is null)
+                {
+                    Screen = TuiScreen.Results;
+                }
+
+                return;
+        }
+
+        switch (f.Kind)
+        {
+            case FieldKind.Button when k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar:
+                StartScan();
+                return;
+            case FieldKind.Bool when k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.LeftArrow or ConsoleKey.RightArrow:
+                Form.Toggle(f);
+                return;
+            case FieldKind.Choice when k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.RightArrow:
+                Form.Cycle(f, +1);
+                return;
+            case FieldKind.Choice when k.Key is ConsoleKey.LeftArrow:
+                Form.Cycle(f, -1);
+                return;
+            case FieldKind.Text:
+                if (k.Key == ConsoleKey.Enter)
+                {
+                    StartScan();
+                }
+                else if (k.Key == ConsoleKey.Backspace)
+                {
+                    var v = Form[f.Id];
+                    if (v.Length > 0)
+                    {
+                        Form[f.Id] = v[..^1];
+                    }
+                }
+                else if (IsCtrl(k, ConsoleKey.U))
+                {
+                    Form[f.Id] = "";
+                }
+                else if (IsPrintable(k))
+                {
+                    Form[f.Id] += k.KeyChar;
+                }
+
+                return;
+        }
+    }
+
+    private void ScanningKey(ConsoleKeyInfo k)
+    {
+        if (k.Key == ConsoleKey.Escape || k.KeyChar is 'q' or 'c')
+        {
+            CancelScan();
+        }
+    }
+
+    private void ResultsKey(ConsoleKeyInfo k)
+    {
+        if (Searching)
+        {
+            switch (k.Key)
+            {
+                case ConsoleKey.Escape:
+                    Search = "";
+                    Searching = false;
+                    Recompute();
+                    return;
+                case ConsoleKey.Enter:
+                    Searching = false;
+                    return;
+                case ConsoleKey.Backspace:
+                    if (Search.Length > 0)
+                    {
+                        Search = Search[..^1];
+                        Recompute();
+                    }
+
+                    return;
+                case ConsoleKey.UpArrow or ConsoleKey.DownArrow or ConsoleKey.PageUp or ConsoleKey.PageDown:
+                    Navigate(k.Key);
+                    return;
+            }
+
+            if (IsPrintable(k))
+            {
+                Search += k.KeyChar;
+                Recompute();
+            }
+
+            return;
+        }
+
+        switch (k.Key)
+        {
+            case ConsoleKey.UpArrow or ConsoleKey.DownArrow or ConsoleKey.PageUp or ConsoleKey.PageDown or ConsoleKey.Home or ConsoleKey.End:
+                Navigate(k.Key);
+                return;
+            case ConsoleKey.Tab:
+                SwitchTab(Tab switch
+                {
+                    ResultsTab.Findings => ResultsTab.Coverage,
+                    ResultsTab.Coverage => HasLicensesTab ? ResultsTab.Licenses : ResultsTab.Findings,
+                    _ => ResultsTab.Findings,
+                });
+                return;
+            case ConsoleKey.Enter:
+                OpenDetail();
+                return;
+            case ConsoleKey.Escape:
+                if (Toast is not null)
+                {
+                    Toast = null;
+                }
+
+                return;
+            case ConsoleKey.F1:
+                ShowHelp = true;
+                return;
+        }
+
+        switch (k.KeyChar)
+        {
+            case 'q': Quit = true; return;
+            case '?': ShowHelp = true; return;
+            case '1': SwitchTab(ResultsTab.Findings); return;
+            case '2': SwitchTab(ResultsTab.Coverage); return;
+            case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
+            case '/': Searching = true; return;
+            case 'v': SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
+            case 'f': FixableOnly = !FixableOnly; if (FixableOnly) UnfixableOnly = false; break;
+            case 'u': UnfixableOnly = !UnfixableOnly; if (UnfixableOnly) FixableOnly = false; break;
+            case 'w': QuickWinsOnly = !QuickWinsOnly; break;
+            case 'p': ProdOnly = !ProdOnly; break;
+            case 't': ExcludeTestProjects = !ExcludeTestProjects; break;
+            case 'd': DirectOnly = !DirectOnly; break;
+            case 'k': KevOnly = !KevOnly; break;
+            case 'o': ExcludeOptional = !ExcludeOptional; break;
+            case 'g': GroupBy = GroupModes[(Array.IndexOf(GroupModes, GroupBy) + 1) % GroupModes.Length]; Cursor = 0; Scroll = 0; break;
+            case 's': Sort = SortModes[(Array.IndexOf(SortModes, Sort) + 1) % SortModes.Length]; break;
+            case 'x': ResetTriage(); break;
+            case 'a' when Tab == ResultsTab.Coverage: CoverageGapsOnly = !CoverageGapsOnly; Cursor = 0; Scroll = 0; ClampCursor(); return;
+            case 'l' when Tab == ResultsTab.Licenses: LicenseTierIndex = (LicenseTierIndex + 1) % LicenseTierFilters.Length; Cursor = 0; Scroll = 0; ClampCursor(); return;
+            case 'c': Screen = TuiScreen.Config; return;
+            case 'r': StartScan(); return;
+            case 'e': OpenExport(TuiScreen.Results); return;
+            default: return;
+        }
+
+        Recompute();
+    }
+
+    private void ResetTriage()
+    {
+        SeverityIndex = 0;
+        FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = false;
+        Search = "";
+        Searching = false;
+        SetToast("Filters and search cleared", error: false);
+    }
+
+    private void SwitchTab(ResultsTab tab)
+    {
+        Tab = tab;
+        Cursor = 0;
+        Scroll = 0;
+        ClampCursor();
+    }
+
+    private void Navigate(ConsoleKey key)
+    {
+        var n = RowCount;
+        if (n == 0)
+        {
+            return;
+        }
+
+        Cursor = key switch
+        {
+            ConsoleKey.UpArrow => Cursor - 1,
+            ConsoleKey.DownArrow => Cursor + 1,
+            ConsoleKey.PageUp => Cursor - _viewportRows,
+            ConsoleKey.PageDown => Cursor + _viewportRows,
+            ConsoleKey.Home => 0,
+            ConsoleKey.End => n - 1,
+            _ => Cursor,
+        };
+        ClampCursor();
+    }
+
+    private void OpenDetail()
+    {
+        if (SelectedItem() is { } item)
+        {
+            DetailItem = item;
+            DetailScroll = 0;
+            Screen = TuiScreen.Detail;
+        }
+    }
+
+    private void DetailKey(ConsoleKeyInfo k)
+    {
+        switch (k.Key)
+        {
+            case ConsoleKey.Escape or ConsoleKey.Backspace or ConsoleKey.LeftArrow:
+                Screen = TuiScreen.Results;
+                return;
+            case ConsoleKey.UpArrow: DetailScroll = Math.Max(0, DetailScroll - 1); return;
+            case ConsoleKey.DownArrow: DetailScroll++; return;
+            case ConsoleKey.PageUp: DetailScroll = Math.Max(0, DetailScroll - _viewportRows); return;
+            case ConsoleKey.PageDown: DetailScroll += _viewportRows; return;
+            case ConsoleKey.Home: DetailScroll = 0; return;
+            case ConsoleKey.F1: ShowHelp = true; return;
+        }
+
+        switch (k.KeyChar)
+        {
+            case 'q': Screen = TuiScreen.Results; return;
+            case '?': ShowHelp = true; return;
+            case 's': OpenSuppress(); return;
+            case 'e': OpenExport(TuiScreen.Detail); return;
+        }
+    }
+
+    /// <summary>The finding a suppression applies to: the selected finding, or the top finding of a package group.</summary>
+    private Finding? SuppressTarget() => DetailItem switch
+    {
+        Finding f => f,
+        PackageGroup g when g.Findings.Count > 0 => g.Findings[0],
+        _ => null,
+    };
+
+    public bool OpenSuppress()
+    {
+        if (SuppressTarget() is not { } f)
+        {
+            SetToast("Suppression applies to a finding or package; open one first", error: true);
+            return false;
+        }
+
+        SuppressValues[0] = f.Advisory.Aliases.FirstOrDefault(a => a.StartsWith("CVE-", StringComparison.OrdinalIgnoreCase)) ?? f.Advisory.Id;
+        SuppressValues[1] = $"{f.Package.Ecosystem.ToLowerInvariant()}:{f.Package.Name}";
+        SuppressValues[2] = "";
+        SuppressValues[3] = "";
+        SuppressValues[4] = _clock().UtcDateTime.AddMonths(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        SuppressFocus = 2;
+        SuppressError = null;
+        Screen = TuiScreen.Suppress;
+        return true;
+    }
+
+    private void SuppressKey(ConsoleKeyInfo k)
+    {
+        const int saveIndex = 5;
+        if (IsCtrl(k, ConsoleKey.S))
+        {
+            PerformSuppress();
+            return;
+        }
+
+        switch (k.Key)
+        {
+            case ConsoleKey.Escape:
+                Screen = TuiScreen.Detail;
+                return;
+            case ConsoleKey.UpArrow:
+            case ConsoleKey.Tab when (k.Modifiers & ConsoleModifiers.Shift) != 0:
+                SuppressFocus = (SuppressFocus + saveIndex) % (saveIndex + 1);
+                return;
+            case ConsoleKey.DownArrow or ConsoleKey.Tab:
+                SuppressFocus = (SuppressFocus + 1) % (saveIndex + 1);
+                return;
+            case ConsoleKey.Enter:
+                if (SuppressFocus == saveIndex)
+                {
+                    PerformSuppress();
+                }
+                else
+                {
+                    SuppressFocus++;
+                }
+
+                return;
+        }
+
+        if (SuppressFocus == saveIndex)
+        {
+            return;
+        }
+
+        if (k.Key == ConsoleKey.Backspace)
+        {
+            var v = SuppressValues[SuppressFocus];
+            if (v.Length > 0)
+            {
+                SuppressValues[SuppressFocus] = v[..^1];
+            }
+        }
+        else if (IsCtrl(k, ConsoleKey.U))
+        {
+            SuppressValues[SuppressFocus] = "";
+        }
+        else if (IsPrintable(k))
+        {
+            SuppressValues[SuppressFocus] += k.KeyChar;
+        }
+    }
+
+    public void PerformSuppress()
+    {
+        var rule = new SuppressionRule
+        {
+            Id = SuppressValues[0].Trim(),
+            Package = SuppressValues[1].Trim() is { Length: > 0 } p ? p : null,
+            Reason = SuppressValues[2].Trim(),
+            Author = SuppressValues[3].Trim() is { Length: > 0 } a ? a : null,
+            Expires = SuppressValues[4].Trim(),
+        };
+        if (rule.Reason.Length == 0)
+        {
+            SuppressError = "reason is required";
+            return;
+        }
+
+        if (!RepoConfig.IsDate(rule.Expires))
+        {
+            SuppressError = "expires must be a valid YYYY-MM-DD date";
+            return;
+        }
+
+        var dest = Form.ResolveSavePath();
+        try
+        {
+            YamlEditor.Load(dest).AppendSuppression(rule).Save(dest);
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            SuppressError = ex.Message;
+            return;
+        }
+
+        Form.LoadedConfigPath = dest;
+        var result = Suppressions.Apply(_active, [rule], _clock());
+        _active = result.Active;
+        var report = Outcome!.Report;
+        report.SuppressedFindings = [.. report.SuppressedFindings ?? [], .. result.Suppressed];
+        Recompute();
+        SuppressError = null;
+        Screen = TuiScreen.Results;
+        SetToast($"Suppressed {rule.Id} ({rule.Package ?? "any package"}) until {rule.Expires}: {result.Suppressed.Count} finding(s) hidden; saved to {dest}", error: false);
+    }
+
+    private void OpenExport(TuiScreen returnTo)
+    {
+        _exportReturn = returnTo;
+        ExportError = null;
+        if (!_exportPathEdited)
+        {
+            ExportPath = "tromba-report" + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
+        }
+
+        Screen = TuiScreen.Export;
+    }
+
+    private void ExportKey(ConsoleKeyInfo k)
+    {
+        switch (k.Key)
+        {
+            case ConsoleKey.Escape:
+                Screen = _exportReturn;
+                return;
+            case ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow:
+            {
+                var dir = k.Key is ConsoleKey.LeftArrow or ConsoleKey.UpArrow ? -1 : 1;
+                ExportFormatIndex = (ExportFormatIndex + dir + ExportFormats.Length) % ExportFormats.Length;
+                if (!_exportPathEdited)
+                {
+                    ExportPath = "tromba-report" + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
+                }
+
+                return;
+            }
+
+            case ConsoleKey.Enter:
+                PerformExport();
+                return;
+            case ConsoleKey.Backspace:
+                if (ExportPath.Length > 0)
+                {
+                    ExportPath = ExportPath[..^1];
+                    _exportPathEdited = true;
+                }
+
+                return;
+        }
+
+        if (IsCtrl(k, ConsoleKey.U))
+        {
+            ExportPath = "";
+            _exportPathEdited = true;
+        }
+        else if (IsPrintable(k))
+        {
+            ExportPath += k.KeyChar;
+            _exportPathEdited = true;
+        }
+    }
+
+    /// <summary>The report as currently triaged: filtered findings and their metrics (export and on-screen KPIs).</summary>
+    public AssessmentReport ViewReport()
+    {
+        var r = Outcome!.Report.ShallowClone();
+        r.Findings = Filtered;
+        r.Metrics = MetricsCalculator.Compute(Filtered, _active.Count);
+        return r;
+    }
+
+    public void PerformExport()
+    {
+        var path = ExportPath.Trim();
+        if (path.Length == 0)
+        {
+            ExportError = "output path is required";
+            return;
+        }
+
+        var fmt = ExportFormats[ExportFormatIndex];
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (Directory.Exists(full))
+            {
+                ExportError = $"\"{path}\" is a directory";
+                return;
+            }
+
+            var settings = new RenderSettings { GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140 };
+            AtomicFile.Write(full, ReportFormats.Render(ViewReport(), fmt, settings, Outcome!.Occurrences));
+            ExportError = null;
+            Screen = _exportReturn;
+            SetToast($"Exported {Filtered.Count} finding(s) as {fmt} to {full}", error: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            ExportError = "export failed: " + ex.Message;
+        }
+    }
+}

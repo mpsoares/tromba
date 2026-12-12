@@ -9,7 +9,11 @@ internal static class HelpText
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
           tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
           tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
-          tromba [target] [options]          (interactive TUI: not in this build; falls back to CLI with output flags or --no-tui)
+          tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,
+                                             with --no-tui, or with explicit output flags (--format, --output, ...)
+          tromba tui [target] [options]      always the interactive UI
+          (`scan` on an interactive terminal also opens the UI and runs immediately; --tui forces that, even with
+          output flags. The UI enables the per-user disk cache unless --no-cache / TROMBA_NO_CACHE.)
           tromba -h | --help
           tromba -v | --version
 
@@ -32,6 +36,9 @@ internal static class HelpText
                                          epss  FIRST EPSS exploit probability (sends CVE ids only)
                                        Auto-enabled by --kev-only, --fail-on-kev (kev) and --min-epss, --fail-on-epss, --sort epss (epss).
           --timeout <seconds>          Per HTTP request (default 30). 429/503/transient errors retry 3x with backoff.
+          --allow-restore              Run 'dotnet restore <project>' (no shell, --timeout bounded) for a .csproj that has
+                                       neither obj/project.assets.json nor packages.lock.json. Off by default; failures
+                                       are isolated per project (DOTNET_RESTORE_FAILED). Never runs npm or node.
 
         CACHE (CLI: opt-in; never caches local: sources, credentials, or partial/failed responses)
           --cache-dir <path>           Enable the disk cache (or TROMBA_CACHE_DIR, or cache_dir in config).
@@ -84,7 +91,7 @@ internal static class HelpText
 
         PRIVACY & NETWORK
           Scans read existing files only, execute no build tools or package managers, and write nothing inside the
-          scanned repository. osv/ghsa transmit only deduplicated (ecosystem, package name, exact version)
+          scanned repository (unless --allow-restore, which lets dotnet restore write obj/). osv/ghsa transmit only deduplicated (ecosystem, package name, exact version)
           coordinates over HTTPS; no paths, project names or source code. kev downloads the public CISA catalog;
           epss sends only matched CVE ids to api.first.org. GITHUB_TOKEN, when set, is sent only to
           the GitHub API origin and never logged. Use --source local:<path> for fully offline scans.

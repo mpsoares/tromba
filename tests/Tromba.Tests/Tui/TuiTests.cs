@@ -1,0 +1,529 @@
+using System.Text.Json;
+using Tromba.Cli.Tui;
+using Tromba.Config;
+using Tromba.Model;
+using Tromba.Scanning;
+
+namespace Tromba.Tests.Tui;
+
+/// <summary>Interactive UI driven through its state machine and a scripted terminal (offline: local: source, no cache).</summary>
+public sealed class TuiTests
+{
+    private static string Src => "local:" + TestSupport.Advisories;
+
+    private static string CleanRepo()
+    {
+        var dir = TestSupport.CopyToTemp(TestSupport.Mixed);
+        Directory.Delete(Path.Combine(dir, "broken"), recursive: true);
+        return dir;
+    }
+
+    private static ConsoleKeyInfo K(ConsoleKey key, char ch = '\0', ConsoleModifiers mods = 0) =>
+        new(ch, key, (mods & ConsoleModifiers.Shift) != 0, (mods & ConsoleModifiers.Alt) != 0, (mods & ConsoleModifiers.Control) != 0);
+
+    private static ConsoleKeyInfo C(char c) => K(char.IsLetter(c) ? Enum.Parse<ConsoleKey>(char.ToUpperInvariant(c).ToString()) : ConsoleKey.Oem1, c);
+
+    private static void Type(TuiApp app, string text)
+    {
+        foreach (var c in text)
+        {
+            app.HandleKey(C(c));
+        }
+    }
+
+    private static TuiApp App(params string[] args) => TuiRunner.CreateApp([.. args, "--no-cache"], TestSupport.Deps, color: false, autoRun: false);
+
+    private static async Task<TuiApp> Scanned(params string[] args)
+    {
+        var app = App(args);
+        app.HandleKey(K(ConsoleKey.F5));
+        Assert.Equal(TuiScreen.Scanning, app.Screen);
+        await app.PendingScan!;
+        app.Poll();
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        return app;
+    }
+
+    private static void Focus(TuiApp app, string fieldId) =>
+        app.Form.Cursor = ConfigForm.Fields.Select((f, i) => (f, i)).Single(x => x.f.Id == fieldId).i;
+
+    [Fact]
+    public void Config_is_prepopulated_from_flags_and_repository_config_with_tui_defaults()
+    {
+        var repo = CleanRepo();
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+            # team config
+            filters:
+              min_severity: medium
+              prod_only: true
+            policy:
+              fail_on: critical
+            timeout: 45
+            """);
+        var app = App(repo, "--source", Src, "--fail-on", "low");
+        var form = app.Form;
+        Assert.Equal(Path.GetFullPath(repo), form[ConfigForm.Target]);
+        Assert.Equal("medium", form["min-severity"]);
+        Assert.True(form.Bool("prod-only"));
+        Assert.Equal("low", form["fail-on"]); // explicit flag beats config
+        Assert.Equal("45", form["timeout"]);
+        Assert.Equal("package", form["group-by"]); // TUI default grouping
+        Assert.Equal(Src, form["source"]);
+        Assert.Equal("", form[ConfigForm.CacheDir]); // --no-cache
+        Assert.Equal(Path.Combine(Path.GetFullPath(repo), "tromba.yaml"), form.LoadedConfigPath);
+        Assert.Empty(form.Modified);
+    }
+
+    [Fact]
+    public void Tui_enables_the_per_user_cache_by_default_unless_it_would_live_inside_the_target()
+    {
+        var repo = CleanRepo();
+        var home = TestSupport.NewTempDir();
+        string? Env(string n) => n switch { "XDG_CACHE_HOME" => Path.Combine(home, "cache"), "HOME" => home, _ => null };
+        var (form, error, _) = ConfigForm.Create([repo, "--source", Src], Env);
+        Assert.Null(error);
+        Assert.Equal(Tromba.Cache.DiskCache.ResolveDefaultDir(repo, Env), form[ConfigForm.CacheDir]);
+
+        var (inside, _, _) = ConfigForm.Create([home, "--source", Src], Env);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal("", inside[ConfigForm.CacheDir]); // per-user dir would sit inside the scanned target
+        }
+    }
+
+    [Fact]
+    public void Text_inputs_ignore_control_nul_and_modifier_chords()
+    {
+        var app = App(CleanRepo(), "--source", Src);
+        Focus(app, "timeout");
+        app.HandleKey(K(ConsoleKey.Backspace));
+        app.HandleKey(K(ConsoleKey.Backspace));
+        Type(app, "12");
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control)); // Windows Ctrl+S
+        Assert.True(app.ConfirmSave);
+        app.HandleKey(C('n'));
+        app.HandleKey(K(ConsoleKey.NoName, '\0'));
+        app.HandleKey(K(ConsoleKey.X, 'x', ConsoleModifiers.Alt));
+        app.HandleKey(K(ConsoleKey.D, '\u0004', ConsoleModifiers.Control));
+        app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+        Assert.Equal("12", app.Form["timeout"]);
+        Assert.True(TuiApp.IsPrintable(C('a')));
+        Assert.False(TuiApp.IsPrintable(K(ConsoleKey.Tab, '\t')));
+    }
+
+    [Theory]
+    [InlineData("timeout", "abc", "Timeout (s)")]
+    [InlineData("min-epss", "2", "Min EPSS")]
+    [InlineData("exclude-package", "pypi:x", "Exclude packages")]
+    [InlineData("cache-ttl", "-1h", "Cache TTL")]
+    public void Invalid_inputs_show_inline_errors_and_never_start_a_scan(string field, string value, string label)
+    {
+        var app = App(CleanRepo(), "--source", Src);
+        Focus(app, field);
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, value);
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.Equal(TuiScreen.Config, app.Screen);
+        Assert.Null(app.PendingScan);
+        Assert.StartsWith(label, app.ConfigError, StringComparison.Ordinal);
+        Assert.Contains("Error: " + label, string.Join("\n", app.Render(140, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Contradictory_toggles_are_rejected()
+    {
+        var app = App(CleanRepo(), "--source", Src);
+        Focus(app, "fixable-only");
+        app.HandleKey(K(ConsoleKey.Spacebar, ' '));
+        Focus(app, "unfixable-only");
+        app.HandleKey(K(ConsoleKey.Spacebar, ' '));
+        app.HandleKey(K(ConsoleKey.F5));
+        Assert.Contains("cannot both be enabled", app.ConfigError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Scan_opens_explorer_and_client_side_triage_is_instant()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        Assert.Equal(8, app.Filtered.Count);
+        Assert.Equal(8, app.PackageGroups.Count);
+        Assert.Equal(1, app.ExitCode);
+
+        app.HandleKey(C('v')); // LOW+
+        app.HandleKey(C('v')); // MED+
+        app.HandleKey(C('v')); // HIGH+
+        Assert.Equal("HIGH+", TuiApp.SeverityThresholdLabels[app.SeverityIndex]);
+        Assert.Equal(4, app.Filtered.Count);
+        app.HandleKey(C('p')); // prod only drops dev-only @babel/traverse
+        Assert.Equal(3, app.Filtered.Count);
+        app.HandleKey(C('d')); // direct only
+        Assert.Equal(["Newtonsoft.Json", "lodash"], app.Filtered.Select(f => f.Package.Name).Order(StringComparer.Ordinal));
+        app.HandleKey(C('x'));
+        Assert.Equal(8, app.Filtered.Count);
+
+        app.HandleKey(C('f'));
+        Assert.All(app.Filtered, f => Assert.True(f.IsFixable));
+        app.HandleKey(C('u')); // switches fixable off
+        Assert.False(app.FixableOnly);
+        Assert.All(app.Filtered, f => Assert.False(f.IsFixable));
+        app.HandleKey(C('x'));
+        app.HandleKey(C('w'));
+        Assert.All(app.Filtered, f => Assert.Contains(f.UpgradeType, new[] { "patch", "minor" }));
+        app.HandleKey(C('x'));
+        app.HandleKey(C('t'));
+        Assert.DoesNotContain(app.Filtered, f => f.Package.Name == "FluentAssertions");
+        app.HandleKey(C('x'));
+
+        app.HandleKey(C('g'));
+        Assert.Equal("finding", app.GroupBy);
+        app.HandleKey(C('g'));
+        Assert.Equal("project", app.GroupBy);
+        Assert.Equal(app.ProjectGroups.Count, app.RowCount);
+        app.HandleKey(C('s'));
+        Assert.Equal("epss", app.Sort);
+        app.HandleKey(C('s'));
+        app.HandleKey(C('s'));
+        Assert.Equal("package", app.Sort);
+    }
+
+    [Fact]
+    public async Task Live_search_matches_packages_ids_aliases_and_paths()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('/'));
+        Type(app, "lodash");
+        Assert.Single(app.Filtered);
+        app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+        Assert.Equal(8, app.Filtered.Count);
+
+        app.HandleKey(C('/'));
+        Type(app, "cve-2024-21907");
+        Assert.Equal("Newtonsoft.Json", Assert.Single(app.Filtered).Package.Name);
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.False(app.Searching);
+        Assert.Contains("search \"cve-2024-21907\"", string.Join("\n", app.Render(140, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+        app.HandleKey(C('x'));
+
+        app.HandleKey(C('/'));
+        Type(app, "tests/Api.Tests");
+        Assert.All(app.Filtered, f => Assert.Contains(f.Locations, l => l.ProjectPath.StartsWith("tests/", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Coverage_and_license_tabs_filter_instantly()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none", "--licenses");
+        app.HandleKey(C('2'));
+        Assert.Equal(ResultsTab.Coverage, app.Tab);
+        Assert.Equal(10, app.RowCount);
+        app.HandleKey(C('a'));
+        Assert.Equal(5, app.RowCount);
+        Assert.All(app.VisibleCoverage(), i => Assert.NotEqual(CoverageStatuses.Assessed, i.Status));
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.Contains(app.DetailLines(app.DetailItem, 120), l => l.StartsWith("Reason:", StringComparison.Ordinal));
+        app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+
+        app.HandleKey(C('3'));
+        Assert.Equal(ResultsTab.Licenses, app.Tab);
+        var all = app.RowCount;
+        Assert.True(all > 0);
+        app.HandleKey(C('l')); // strong-copyleft
+        Assert.All(app.VisibleLicenses(), l => Assert.Equal("strong-copyleft", l.Tier));
+        for (var i = 0; i < 4; i++)
+        {
+            app.HandleKey(C('l'));
+        }
+
+        Assert.Equal(all, app.RowCount);
+    }
+
+    [Fact]
+    public async Task Detail_shows_scores_chains_locations_and_remediation()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('g')); // finding view
+        var idx = app.Filtered.FindIndex(f => f.Package.Name == "Newtonsoft.Json");
+        for (var i = 0; i < idx; i++)
+        {
+            app.HandleKey(K(ConsoleKey.DownArrow));
+        }
+
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.Equal(TuiScreen.Detail, app.Screen);
+        var text = string.Join("\n", app.DetailLines(app.DetailItem, 160).Select(Ansi.Strip));
+        Assert.Contains("Advisory: GHSA-5crp-9r3c-p9vr", text, StringComparison.Ordinal);
+        Assert.Contains("CVE-2024-21907", text, StringComparison.Ordinal);
+        Assert.Contains("Severity: HIGH 7.5", text, StringComparison.Ordinal);
+        Assert.Contains("Vector: CVSS:3", text, StringComparison.Ordinal);
+        Assert.Contains("Recommended fix: >= 13.0.1 (major)", text, StringComparison.Ordinal);
+        Assert.Contains("[prod] src/Api/Api.csproj", text, StringComparison.Ordinal);
+        Assert.Contains("[test] tests/Api.Tests/Api.Tests.csproj", text, StringComparison.Ordinal);
+        Assert.Contains("Remediation candidates:", text, StringComparison.Ordinal);
+        Assert.Contains("References:", text, StringComparison.Ordinal);
+
+        app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+        Assert.Equal(TuiScreen.Results, app.Screen);
+    }
+
+    [Fact]
+    public async Task Suppression_form_persists_with_comments_and_hides_the_finding()
+    {
+        var repo = CleanRepo();
+        var cfgPath = Path.Combine(repo, ".tromba.yaml");
+        File.WriteAllText(cfgPath, "# keep me\npolicy:\n  fail_on: high # inline\n");
+        var app = await Scanned(repo, "--source", Src, "--enrich", "none");
+        app.HandleKey(C('g')); // finding view
+        var idx = app.Filtered.FindIndex(f => f.Package.Name == "lodash");
+        for (var i = 0; i < idx; i++)
+        {
+            app.HandleKey(K(ConsoleKey.DownArrow));
+        }
+
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        app.HandleKey(C('s'));
+        Assert.Equal(TuiScreen.Suppress, app.Screen);
+        Assert.Equal(["CVE-2021-23337", "npm:lodash", "", "", "2026-02-02"], app.SuppressValues);
+
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+        Assert.Equal("reason is required", app.SuppressError);
+        Type(app, "not reachable");
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        Assert.DoesNotContain(app.Filtered, f => f.Package.Name == "lodash");
+        Assert.Equal(7, app.Filtered.Count);
+        Assert.Contains("Suppressed CVE-2021-23337", app.Toast, StringComparison.Ordinal);
+        var yaml = File.ReadAllText(cfgPath);
+        Assert.StartsWith("# keep me\npolicy:\n  fail_on: high # inline\n", yaml, StringComparison.Ordinal);
+        var rule = Assert.Single(RepoConfig.Parse(yaml).Suppressions);
+        Assert.Equal(("CVE-2021-23337", "npm:lodash", "not reachable", "2026-02-02"), (rule.Id, rule.Package, rule.Reason, rule.Expires));
+
+        // A rescan honours the persisted suppression.
+        app.HandleKey(C('r'));
+        await app.PendingScan!;
+        app.Poll();
+        Assert.Equal(7, app.Filtered.Count);
+        Assert.Single(app.Outcome!.Report.SuppressedFindings!);
+    }
+
+    [Fact]
+    public void Save_config_asks_first_and_preserves_comments()
+    {
+        var repo = CleanRepo();
+        var cfgPath = Path.Combine(repo, "tromba.yaml");
+        File.WriteAllText(cfgPath, "# header comment\nfilters:\n  prod_only: false # why\n");
+        var app = App(repo, "--source", Src);
+        Focus(app, "prod-only");
+        app.HandleKey(K(ConsoleKey.Spacebar, ' '));
+        Focus(app, "fail-on");
+        app.HandleKey(K(ConsoleKey.RightArrow)); // high -> critical
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+        Assert.Contains("(y/N)", string.Join("\n", app.Render(160, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+        app.HandleKey(C('y'));
+        Assert.Null(app.ConfigError);
+        Assert.StartsWith("Saved configuration to", app.ConfigNotice, StringComparison.Ordinal);
+
+        var yaml = File.ReadAllText(cfgPath);
+        Assert.StartsWith("# header comment\n", yaml, StringComparison.Ordinal);
+        Assert.Contains("prod_only: true # why", yaml, StringComparison.Ordinal);
+        var cfg = RepoConfig.Parse(yaml);
+        Assert.Equal("critical", cfg.Policy.FailOn);
+        Assert.Equal([Src], cfg.Sources);
+        Assert.Null(cfg.CacheDir); // machine-specific cache paths are never written to the repository
+    }
+
+    [Fact]
+    public void Save_config_declined_writes_nothing()
+    {
+        var repo = CleanRepo();
+        var app = App(repo, "--source", Src);
+        app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
+        app.HandleKey(C('n'));
+        Assert.False(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.Equal("Save cancelled", app.ConfigNotice);
+    }
+
+    [Fact]
+    public async Task Export_writes_the_filtered_view_atomically_in_any_format()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('v'));
+        app.HandleKey(C('v'));
+        app.HandleKey(C('v')); // HIGH+ => 4 findings
+        app.HandleKey(C('e'));
+        Assert.Equal(TuiScreen.Export, app.Screen);
+        Assert.Equal("tromba-report.md", app.ExportPath);
+        while (TuiApp.ExportFormats[app.ExportFormatIndex] != "sarif")
+        {
+            app.HandleKey(K(ConsoleKey.RightArrow));
+        }
+
+        Assert.Equal("tromba-report.sarif", app.ExportPath); // default name follows the format
+        var dest = Path.Combine(TestSupport.NewTempDir(), "out.sarif");
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, dest);
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        Assert.Contains("Exported 4 finding(s) as sarif", app.Toast, StringComparison.Ordinal);
+        var sarif = JsonDocument.Parse(File.ReadAllText(dest)).RootElement;
+        Assert.Equal(4, sarif.GetProperty("runs")[0].GetProperty("results").GetArrayLength());
+
+        foreach (var fmt in TuiApp.ExportFormats)
+        {
+            var p = Path.Combine(TestSupport.NewTempDir(), "r" + Tromba.Render.ReportFormats.FileExtension(fmt));
+            app.HandleKey(C('e'));
+            while (TuiApp.ExportFormats[app.ExportFormatIndex] != fmt)
+            {
+                app.HandleKey(K(ConsoleKey.RightArrow));
+            }
+
+            app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+            Type(app, p);
+            app.HandleKey(K(ConsoleKey.Enter, '\r'));
+            Assert.True(File.Exists(p), fmt);
+        }
+    }
+
+    [Fact]
+    public async Task Cancelling_a_scan_returns_to_configuration_and_exit_code_stays_zero()
+    {
+        var started = new TaskCompletionSource();
+        var form = ConfigForm.Create([CleanRepo(), "--source", Src, "--no-cache"], _ => null).Form;
+        var app = new TuiApp(form, async (_, ct) =>
+        {
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        }, () => TestSupport.FixedNow, color: false);
+
+        app.HandleKey(K(ConsoleKey.F5));
+        await started.Task;
+        Assert.Equal(TuiScreen.Scanning, app.Screen);
+        app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+        Assert.True(app.CancelRequested);
+        Assert.Contains("Cancelling", string.Join("\n", app.Render(120, 30).Select(Ansi.Strip)), StringComparison.Ordinal);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => app.PendingScan!);
+        app.Poll();
+        Assert.Equal(TuiScreen.Config, app.Screen);
+        Assert.Equal("Scan cancelled", app.Toast);
+        Assert.False(app.HasScanned);
+        Assert.Equal(0, app.ExitCode);
+    }
+
+    [Fact]
+    public async Task Fatal_scan_errors_return_to_configuration_with_exit_code_two()
+    {
+        var app = App(CleanRepo(), "--source", Src, "--baseline", Path.Combine(TestSupport.NewTempDir(), "missing.json"));
+        app.HandleKey(K(ConsoleKey.F5));
+        await app.PendingScan!;
+        app.Poll();
+        Assert.Equal(TuiScreen.Config, app.Screen);
+        Assert.Contains("baseline", app.ConfigError, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, app.ExitCode);
+    }
+
+    [Fact]
+    public async Task Every_frame_fits_the_terminal_and_untrusted_text_cannot_inject_escapes()
+    {
+        var adv = TestSupport.CopyToTemp(TestSupport.Advisories);
+        var path = Path.Combine(adv, "npm", "lodash.json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("Command injection in lodash", "evil \\u001b[2J\\u001b]0;pwned\\u0007 summary", StringComparison.Ordinal));
+        var app = await Scanned(CleanRepo(), "--source", "local:" + adv, "--enrich", "none");
+        app.HandleKey(C('g'));
+        foreach (var (w, h) in new[] { (60, 12), (100, 24), (200, 60) })
+        {
+            foreach (var screen in new Action[] { () => { }, () => app.HandleKey(K(ConsoleKey.Enter, '\r')), () => app.HandleKey(C('?')) })
+            {
+                screen();
+                var frame = app.Render(w, h);
+                Assert.Equal(h, frame.Count);
+                Assert.All(frame, l => Assert.Equal(w, Ansi.VisibleLength(l)));
+                Assert.All(frame, l => Assert.DoesNotContain("\u001b]", l, StringComparison.Ordinal));
+                Assert.All(frame, l => Assert.DoesNotContain("\u001b[2J", l, StringComparison.Ordinal));
+            }
+
+            app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+            app.HandleKey(K(ConsoleKey.Escape, '\u001b'));
+        }
+    }
+
+    [Fact]
+    public async Task Runner_drives_a_full_session_and_always_restores_the_terminal()
+    {
+        var term = new FakeTerminal()
+            .Key(ConsoleKey.F5)
+            .WaitFor("1 Findings")
+            .Char('v').Char('v').Char('v').Char('v')
+            .WaitFor("severity CRITICAL")
+            .Char('?')
+            .WaitFor("Controls")
+            .Key(ConsoleKey.Escape, '\u001b')
+            .Char('q');
+        var app = App(CleanRepo(), "--source", Src, "--enrich", "none");
+        var code = await TuiRunner.RunAsync(app, term, TestContext.Current.CancellationToken, TimeSpan.FromMilliseconds(1));
+        Assert.Equal(1, code);
+        Assert.Equal((1, 1), (term.EnterCount, term.ExitCount));
+        Assert.Contains(term.Frames, f => string.Join("\n", f.Select(Ansi.Strip)).Contains("Scanning", StringComparison.Ordinal));
+
+        var crashing = new FakeTerminal { ThrowOnDraw = _ => new InvalidOperationException("boom") };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TuiRunner.RunAsync(App(CleanRepo(), "--source", Src), crashing, TestContext.Current.CancellationToken));
+        Assert.Equal(1, crashing.ExitCount);
+    }
+
+    [Fact]
+    public async Task Quitting_before_any_scan_exits_zero()
+    {
+        var term = new FakeTerminal().WaitFor("Configuration").Key(ConsoleKey.C, '\u0003', ConsoleModifiers.Control);
+        Assert.Equal(0, await TuiRunner.RunAsync(App(CleanRepo(), "--source", Src), term, TestContext.Current.CancellationToken, TimeSpan.FromMilliseconds(1)));
+        Assert.Equal(1, term.ExitCount);
+    }
+
+    private static async Task<(int Code, string Stdout, string Stderr)> Cli(FakeTerminal? term, params string[] args)
+    {
+        var stdout = new StringWriter { NewLine = "\n" };
+        var stderr = new StringWriter { NewLine = "\n" };
+        var code = await Tromba.Cli.CliApp.RunAsync(args, stdout, stderr, stdoutIsTerminal: term is not null, TestSupport.Deps, TestContext.Current.CancellationToken, term);
+        return (code, stdout.ToString(), stderr.ToString());
+    }
+
+    [Fact]
+    public async Task Launch_modes_follow_terminal_and_explicit_flags()
+    {
+        var repo = CleanRepo();
+
+        // `scan` on an interactive terminal opens the explorer and runs immediately.
+        var term = new FakeTerminal().WaitFor("1 Findings").Char('q');
+        var r = await Cli(term, "scan", repo, "--source", Src, "--enrich", "none", "--no-cache");
+        Assert.Equal((1, ""), (r.Code, r.Stdout));
+        Assert.Equal(1, term.ExitCount);
+
+        // Default launch shows the configuration screen first.
+        var cfg = new FakeTerminal().WaitFor("[ Run scan ]").Key(ConsoleKey.C, '\u0003', ConsoleModifiers.Control);
+        Assert.Equal(0, (await Cli(cfg, repo, "--source", Src, "--no-cache")).Code);
+        Assert.DoesNotContain(cfg.Frames, f => string.Join("\n", f.Select(Ansi.Strip)).Contains("Scanning", StringComparison.Ordinal));
+
+        // --no-tui and explicit output flags keep plain CLI output even on a terminal.
+        var noTui = new FakeTerminal();
+        r = await Cli(noTui, "scan", repo, "--source", Src, "--enrich", "none", "--no-tui", "--format", "json", "--fail-on", "none");
+        Assert.Equal(0, r.Code);
+        Assert.StartsWith("{", r.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, noTui.EnterCount);
+        r = await Cli(new FakeTerminal(), "scan", repo, "--source", Src, "--enrich", "none", "--format", "csv");
+        Assert.StartsWith("severity,", r.Stdout, StringComparison.Ordinal);
+
+        // --tui wins over output flags; without a terminal it is an error.
+        var forced = new FakeTerminal().WaitFor("1 Findings").Char('q');
+        Assert.Equal(1, (await Cli(forced, "scan", repo, "--source", Src, "--enrich", "none", "--no-cache", "--format", "json", "--tui")).Code);
+        r = await Cli(null, "scan", repo, "--source", Src, "--tui");
+        Assert.Equal(2, r.Code);
+        Assert.Contains("interactive terminal", r.Stderr, StringComparison.Ordinal);
+        r = await Cli(null, "tui", repo);
+        Assert.Equal(2, r.Code);
+
+        // Piped default launch still runs the CLI scan.
+        r = await Cli(null, repo, "--source", Src, "--enrich", "none", "--fail-on", "none");
+        Assert.Equal(0, r.Code);
+        Assert.Contains("GHSA-ghhp-997w-qr28", r.Stdout, StringComparison.Ordinal);
+    }
+}

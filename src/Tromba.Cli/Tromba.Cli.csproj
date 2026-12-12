@@ -13,6 +13,8 @@
     <PackageTags>security;vulnerability;sca;nuget;npm;osv;sbom</PackageTags>
     <!-- Single-file publish is documented in README.md (Distribution). -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- LibraryImport stubs for the Windows console-mode calls (VT processing) -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Tromba.Core\Tromba.Core.csproj" />
