@@ -25,6 +25,8 @@ public sealed class ScanOptions
     public List<string> Enrichments { get; set; } = [];
     public string Format { get; set; } = "table";
     public string? Output { get; set; }
+    /// <summary>--emit: extra reports rendered from the same scan (CLI only; not part of the report's effective options).</summary>
+    public List<ReportEmit> Emits { get; set; } = [];
     /// <summary>--output-dir for split work-item reports (requires SplitBy).</summary>
     public string? OutputDir { get; set; }
     /// <summary>service | package.</summary>
@@ -125,3 +127,6 @@ public sealed class ScanOptions
         Verbose = Verbose,
     };
 }
+
+/// <summary>One <c>--emit &lt;format&gt;=&lt;file&gt;</c> request: an extra report rendered from the same scan.</summary>
+public sealed record ReportEmit(string Format, string Path);

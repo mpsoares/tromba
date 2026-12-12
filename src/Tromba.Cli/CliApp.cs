@@ -17,6 +17,11 @@ public static class CliApp
             return await CacheCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, d.GetEnvironmentVariable, d.Clock).ConfigureAwait(false);
         }
 
+        if (args.Count > 0 && args[0] == "ado")
+        {
+            return await AdoCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
+        }
+
         if (args.Count > 0 && args[0] == "init")
         {
             return await InitCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, (deps ?? new ScanDependencies()).Clock()).ConfigureAwait(false);
@@ -79,14 +84,19 @@ public static class CliApp
             }
         }
 
-        // Fail fast on an unwritable --output before scanning; an existing file is never touched on failure.
-        if (opts.Output is not null)
+        // Fail fast on an unwritable --output / --emit before scanning; an existing file is never touched on failure.
+        foreach (var (flag, path) in opts.Emits.Select(e => ("--emit", (string?)e.Path)).Prepend(("--output", opts.Output)))
         {
-            var full = Path.GetFullPath(opts.Output);
+            if (path is null)
+            {
+                continue;
+            }
+
+            var full = Path.GetFullPath(path);
             var dir = Path.GetDirectoryName(full);
             if (Directory.Exists(full) || dir is null || !Directory.Exists(dir))
             {
-                await stderr.WriteLineAsync($"error: --output \"{opts.Output}\" is not a writable file path (parent directory must exist)").ConfigureAwait(false);
+                await stderr.WriteLineAsync($"error: {flag} \"{path}\" is not a writable file path (parent directory must exist)").ConfigureAwait(false);
                 return ExitCodes.OperationalError;
             }
         }
@@ -154,6 +164,23 @@ public static class CliApp
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 await stderr.WriteLineAsync($"error: failed to write split reports to \"{opts.OutputDir}\": {ex.Message}").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+            }
+        }
+
+        // --emit: every extra report comes from this one scan, so JSON, SARIF and a PR comment never disagree.
+        // Written before the primary report; colour is never used in files.
+        var fileSettings = settings with { UseColor = false };
+        foreach (var e in opts.Emits)
+        {
+            try
+            {
+                AtomicFile.Write(e.Path, ReportFormats.Render(report, e.Format, fileSettings, outcome.Occurrences));
+                Verbose($"wrote {e.Format} report atomically to {e.Path}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await stderr.WriteLineAsync($"error: failed to write {e.Format} report to \"{e.Path}\": {ex.Message}").ConfigureAwait(false);
                 return ExitCodes.OperationalError;
             }
         }

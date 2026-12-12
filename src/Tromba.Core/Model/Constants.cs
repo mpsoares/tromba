@@ -92,8 +92,24 @@ public static class ToolInfo
 {
     public const string Name = "tromba";
 
-    /// <summary>Semantic version of the tool.</summary>
-    public const string Version = "0.1.0";
+    /// <summary>
+    /// Semantic version of the tool: the assembly's informational version (MSBuild <c>Version</c>, set from the release tag)
+    /// without the <c>+commit</c> build metadata, so reports stay byte-identical across rebuilds of the same version.
+    /// </summary>
+    public static readonly string Version = ReadVersion();
+
+    private static string ReadVersion()
+    {
+        var v = typeof(ToolInfo).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        if (string.IsNullOrWhiteSpace(v))
+        {
+            return "0.0.0";
+        }
+
+        var plus = v.IndexOf('+', StringComparison.Ordinal);
+        return plus >= 0 ? v[..plus] : v;
+    }
 
     /// <summary>
     /// JSON report schema version. Tromba's report.v1 is field-compatible with Vigil's report schema 1.4.0

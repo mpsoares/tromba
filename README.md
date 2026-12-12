@@ -22,12 +22,24 @@ tromba scan . --baseline base.json --fail-on-new-only --fail-on-license strong-c
 
 Exit codes: `0` complete + pass, `1` complete + policy fail, `2` partial/failed assessment, usage/target error, zero assessable projects, or output write failure (`2` always wins over `1`). Reports go to stdout only; warnings/errors to stderr.
 
+## CI: Azure DevOps
+
+```
+tromba scan . --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md
+tromba ado pr-comment --body comment.md --report tromba.json --status
+```
+
+`--emit <format>=<file>` writes extra reports from the same scan. `tromba ado pr-comment` upserts one PR thread (edited in place, closed when the gate passes) and an optional `tromba/scan` PR status. The steps template [`ci/azure-pipelines/tromba-scan.yml`](ci/azure-pipelines/tromba-scan.yml) wires install, restore, cache, scan, SARIF (CodeAnalysisLogs or Advanced Security), PR feedback and the gate. See [docs/azure-devops.md](docs/azure-devops.md).
+
 ## Distribution
 
 | Channel | Command |
 | --- | --- |
 | .NET global tool | `dotnet pack src/Tromba.Cli -c Release -o artifacts` then `dotnet tool install -g Tromba --add-source artifacts` |
 | Self-contained single file | `dotnet publish src/Tromba.Cli -c Release -r <win-x64\|win-arm64\|linux-x64\|linux-arm64> --self-contained true -p:PublishSingleFile=true` |
+| Container | `docker build -t tromba .` then `docker run --rm -v "%cd%:/src:ro" tromba scan /src` (chiseled, non-root, linux/amd64+arm64) |
+
+Tagged releases (`vX.Y.Z`) build all of the above with provenance and SBOM attestations; NuGet.org and ghcr.io pushes are opt-in. See [docs/releasing.md](docs/releasing.md).
 
 Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analyzer-clean; enable only after verifying published builds once YAML/TUI dependencies exist).
 

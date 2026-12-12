@@ -1,0 +1,205 @@
+name: release
+
+# Tag push vX.Y.Z[-pre] -> build, test, self-scan, package, attest, draft GitHub release.
+# Publishing is opt-in per channel and never happens on workflow_dispatch:
+#   NuGet.org  : repository variable NUGET_PUBLISH=true + environment "nuget-org" + secret NUGET_USER (trusted publishing, no API key)
+#   ghcr.io    : repository variable CONTAINER_PUBLISH=true (GITHUB_TOKEN, packages: write)
+# workflow_dispatch = dry run: builds and uploads artifacts only (no attestations, release or pushes).
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write        # Sigstore signing for attestations
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Version from tag
+        id: version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then v="${REF_NAME#v}"; else v="0.0.0-ci.${RUN_NUMBER}"; fi
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then echo "::error::not a SemVer tag: $REF_NAME"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dotnet build -c Release -p:Version="$VERSION"
+          dotnet test -c Release --no-build
+
+      - name: Pack dotnet tool
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: dotnet pack src/Tromba.Cli -c Release --no-build -p:Version="$VERSION" -o dist/nuget
+
+      - name: Single-file binaries
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist/bin
+          for rid in linux-x64 linux-arm64 win-x64 win-arm64; do
+            dotnet publish src/Tromba.Cli -c Release -r "$rid" --self-contained true -p:PublishSingleFile=true \
+              -p:Version="$VERSION" -p:DebugType=none -o "out/$rid"
+            case "$rid" in
+              win-*) (cd "out/$rid" && zip -q -X "../../dist/bin/tromba-$VERSION-$rid.zip" tromba.exe) ;;
+              *)     tar -C "out/$rid" --owner=0 --group=0 --numeric-owner -czf "dist/bin/tromba-$VERSION-$rid.tar.gz" tromba ;;
+            esac
+          done
+          "out/linux-x64/tromba" --version | grep -qx "tromba $VERSION"
+
+      - name: Self-scan gate and SBOM (Tromba scans its own inventory)
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist/sbom
+          # Fails the release on high/critical advisories or a partial assessment of Tromba's own dependencies.
+          out/linux-x64/tromba scan src --no-tui --source osv --enrich kev --fail-on high --fail-on-kev \
+            --format json --output dist/sbom/tromba-$VERSION.self-scan.json \
+            --emit "cyclonedx-json=dist/sbom/tromba-$VERSION.cdx.json"
+          (cd dist && find nuget bin sbom -type f | sort | xargs sha256sum > SHA256SUMS)
+
+      - name: Attest build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            dist/nuget/*.nupkg
+            dist/bin/*
+
+      - name: Attest SBOM
+        if: github.ref_type == 'tag'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4
+        with:
+          subject-path: dist/nuget/*.nupkg
+          sbom-path: dist/sbom/tromba-${{ steps.version.outputs.version }}.cdx.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist
+      - name: Draft GitHub release (published manually after review)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          pre=""; case "$VERSION" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $pre --generate-notes --title "Tromba $VERSION" \
+            dist/nuget/* dist/bin/* dist/sbom/* dist/SHA256SUMS
+
+  nuget:
+    needs: build
+    if: github.ref_type == 'tag' && vars.NUGET_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: nuget-org   # add required reviewers to make every push a manual approval
+    permissions:
+      id-token: write        # NuGet.org trusted publishing (OIDC -> 1 h API key)
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+      - name: NuGet login (OIDC)
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Push
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "dist/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  container:
+    needs: build
+    if: github.ref_type == 'tag' && vars.CONTAINER_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ needs.build.outputs.version }}
+          provenance: mode=max   # SLSA provenance stored with the image index
+          sbom: true             # BuildKit SPDX SBOM (OS packages + binary) stored with the image index
+      - name: Attest image provenance (GitHub attestation, verifiable with gh attestation verify)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

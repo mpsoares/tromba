@@ -42,7 +42,7 @@ public static class ArgParser
 
     private static readonly HashSet<string> CliOutputFlags = new(StringComparer.Ordinal)
     {
-        "--format", "--output", "--output-dir", "--split-by", "--view", "--limit", "--show-coverage", "--group-by", "--max-width",
+        "--format", "--output", "--emit", "--output-dir", "--split-by", "--view", "--limit", "--show-coverage", "--group-by", "--max-width",
     };
 
     public static ParsedArgs Parse(IReadOnlyList<string> args)
@@ -188,6 +188,21 @@ public static class ArgParser
                     Single(flag);
                     o.Output = NonEmpty(flag, Value());
                     break;
+                case "--emit":
+                {
+                    // --emit <format>=<file>: an extra report rendered from the same scan (repeatable).
+                    var v = Value();
+                    var sep = v.IndexOf('=', StringComparison.Ordinal);
+                    if (sep <= 0 || sep == v.Length - 1 || string.IsNullOrWhiteSpace(v[(sep + 1)..]))
+                    {
+                        throw new UsageException($"invalid --emit \"{v}\" (expected <format>=<file>, e.g. sarif=tromba.sarif)");
+                    }
+
+                    var ef = ReportFormats.Normalize(v[..sep].Trim()) ?? throw new UsageException($"invalid --emit format \"{v[..sep]}\" (expected one of: {string.Join(", ", ReportFormats.Accepted)})");
+                    o.Emits.Add(new ReportEmit(ef, v[(sep + 1)..]));
+                    break;
+                }
+
                 case "--output-dir":
                     Single(flag);
                     o.OutputDir = NonEmpty(flag, Value());
@@ -388,6 +403,23 @@ public static class ArgParser
         if (o.Output is not null && o.OutputDir is not null)
         {
             throw new UsageException("--output and --output-dir cannot be used together");
+        }
+
+        if (o.Emits.Count > 0)
+        {
+            if (o.SplitBy is not null)
+            {
+                throw new UsageException("--emit cannot be combined with --split-by");
+            }
+
+            var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            foreach (var p in o.Emits.Select(e => e.Path).Append(o.Output).OfType<string>())
+            {
+                if (!paths.Add(Path.GetFullPath(p)))
+                {
+                    throw new UsageException($"report path \"{p}\" is used more than once (--output / --emit)");
+                }
+            }
         }
 
         if (o.SplitBy is not null)
