@@ -61,6 +61,9 @@ public static class ReportText
 
     public static string Upper(string? s) => (s ?? "").ToUpperInvariant();
 
+    /// <summary>"1 advisory" / "2 advisories": count plus singular or plural noun.</summary>
+    public static string Plural(int n, string singular, string plural) => n.ToString(CultureInfo.InvariantCulture) + " " + (n == 1 ? singular : plural);
+
     public static string ContextBadge(string relationship, bool? isDev, bool? isOptional)
     {
         var parts = new List<string> { relationship };

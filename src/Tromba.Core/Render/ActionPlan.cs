@@ -1,3 +1,4 @@
+using Tromba.Engine;
 using Tromba.Model;
 using Tromba.Versioning;
 
@@ -7,37 +8,61 @@ public sealed record ActionAdvisory(string Id, string? Cve, string? Url, string 
 
 public sealed record ActionProject(string ProjectPath, IReadOnlyList<string> Contexts, bool IsTestProject);
 
-/// <summary>One developer-assignable package upgrade task.</summary>
+/// <summary>How a package is remediated. Orthogonal to the size of the version change (<see cref="ActionItem.UpgradeType"/>).</summary>
+public static class FixKinds
+{
+    /// <summary>Direct dependency with a published fix: bump the reference.</summary>
+    public const string Upgrade = "upgrade";
+    /// <summary>Transitive dependency with a published fix: upgrade the parent or pin/override the package.</summary>
+    public const string Pin = "pin";
+    /// <summary>No published fixed version.</summary>
+    public const string NoFix = "no-fix";
+}
+
+/// <summary>One developer-assignable package remediation task.</summary>
 public sealed class ActionItem
 {
+    /// <summary>1-based position in the risk-ordered queue (the whole plan, not per category).</summary>
+    public required int Rank { get; init; }
     /// <summary>P0 (KEV or critical) | P1 (high) | P2 (medium) | P3.</summary>
     public required string Priority { get; init; }
-    /// <summary>quick-win | major-upgrade | transitive-or-unfixable.</summary>
-    public required string Bucket { get; init; }
+    /// <summary><see cref="FixKinds"/>: upgrade | pin | no-fix.</summary>
+    public required string FixKind { get; init; }
     public required PackageGroup Group { get; init; }
     /// <summary>patch | minor | major | upgrade | none.</summary>
     public required string UpgradeType { get; init; }
+    /// <summary>Published fix reachable with a patch/minor change (same rule as <c>--quick-wins-only</c>).</summary>
+    public bool IsQuickWin => Remediation.IsQuickWin(FixKind != FixKinds.NoFix, UpgradeType);
     public bool IsDev => Group.IsDev == true;
     public required IReadOnlyList<ActionAdvisory> TopAdvisories { get; init; }
     public required IReadOnlyList<ActionProject> ProdProjects { get; init; }
     public required IReadOnlyList<ActionProject> TestProjects { get; init; }
     public required IReadOnlyList<string> FixCommands { get; init; }
     public required string Guidance { get; init; }
+
+    /// <summary>Short human tag, e.g. "patch upgrade", "minor pin", "major upgrade", "no fix".</summary>
+    public string FixLabel => FixKind == FixKinds.NoFix ? "no fix" : $"{UpgradeType} {FixKind}";
 }
 
+/// <summary>
+/// Remediation queue: every affected package once, ordered by risk (KEV, severity, CVSS, EPSS, advisory count). The order is
+/// the work order; quick-win / major / transitive / no-fix are tags and counts, never separate sections.
+/// </summary>
 public sealed class ActionPlan
 {
-    public List<ActionItem> QuickWins { get; } = [];
-    public List<ActionItem> MajorUpgrades { get; } = [];
-    public List<ActionItem> TransitiveOrUnfixable { get; } = [];
-    public int TotalPackages { get; set; }
+    public List<ActionItem> Items { get; } = [];
+    public int TotalPackages => Items.Count;
+    public int QuickWins => Items.Count(i => i.IsQuickWin);
+    public int MajorUpgrades => Items.Count(i => i.FixKind != FixKinds.NoFix && !i.IsQuickWin);
+    public int NoFix => Items.Count(i => i.FixKind == FixKinds.NoFix);
+    public int Pins => Items.Count(i => i.FixKind == FixKinds.Pin);
     public int ProdProjectCount { get; set; }
     public int TestProjectCount { get; set; }
     public required string VerifyCommand { get; init; }
 
-    public IEnumerable<ActionItem> All => QuickWins.Concat(MajorUpgrades).Concat(TransitiveOrUnfixable);
+    public IEnumerable<ActionItem> All => Items;
 
-    /// <summary>Package groups ordered by remediation urgency (KEV, severity, CVSS, EPSS, advisory count), then bucketed.</summary>
+    /// <summary>Package groups ordered by remediation urgency (KEV, severity, CVSS, EPSS, advisory count).</summary>
     public static ActionPlan Build(AssessmentReport report)
     {
         var plan = new ActionPlan { VerifyCommand = VerifyCommandFor(report) };
@@ -61,18 +86,12 @@ public sealed class ActionPlan
         var test = new HashSet<string>(StringComparer.Ordinal);
         foreach (var g in groups)
         {
-            var item = BuildItem(g);
+            var item = BuildItem(g, plan.Items.Count + 1);
             prod.UnionWith(item.ProdProjects.Select(p => p.ProjectPath));
             test.UnionWith(item.TestProjects.Select(p => p.ProjectPath));
-            (item.Bucket switch
-            {
-                "quick-win" => plan.QuickWins,
-                "major-upgrade" => plan.MajorUpgrades,
-                _ => plan.TransitiveOrUnfixable,
-            }).Add(item);
+            plan.Items.Add(item);
         }
 
-        plan.TotalPackages = groups.Count;
         plan.ProdProjectCount = prod.Count;
         plan.TestProjectCount = test.Count;
         return plan;
@@ -81,11 +100,11 @@ public sealed class ActionPlan
     public static string PriorityTier(bool hasKev, string severity) =>
         hasKev || severity == Severities.Critical ? "P0" : severity switch { Severities.High => "P1", Severities.Medium => "P2", _ => "P3" };
 
-    private static ActionItem BuildItem(PackageGroup g)
+    private static ActionItem BuildItem(PackageGroup g, int rank)
     {
         var upType = g.TargetFix is null ? "none" : SemVer.ClassifyUpgrade(g.ResolvedVersion, g.TargetFix) ?? "upgrade";
         var direct = g.Relationship == DependencyRelationships.Direct;
-        var bucket = !direct || g.TargetFix is null ? "transitive-or-unfixable" : upType is "patch" or "minor" ? "quick-win" : "major-upgrade";
+        var kind = g.TargetFix is null ? FixKinds.NoFix : direct ? FixKinds.Upgrade : FixKinds.Pin;
 
         var ctxs = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var isTest = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -125,8 +144,9 @@ public sealed class ActionPlan
         var (cmds, guidance) = Commands(g, upType, prodProjects.Concat(testProjects).ToList());
         return new ActionItem
         {
+            Rank = rank,
             Priority = PriorityTier(g.HasKev, g.MaxSeverity),
-            Bucket = bucket,
+            FixKind = kind,
             Group = g,
             UpgradeType = upType,
             TopAdvisories = top,

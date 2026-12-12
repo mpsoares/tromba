@@ -213,18 +213,99 @@ public sealed class RendererTests
     }
 
     [Fact]
-    public async Task Action_md_buckets_and_priorities_follow_kev_and_severity()
+    public async Task Action_md_is_one_risk_ordered_queue_with_global_ranks()
     {
         var r = await Run(Intel(), "scan", CleanRepo(), "--source", Src, "--enrich", "kev", "--format", "action-md");
         var md = r.Stdout;
-        Assert.Contains("## 1. Quick Wins", md, StringComparison.Ordinal);
-        Assert.Contains("## 2. Planned Upgrades", md, StringComparison.Ordinal);
-        Assert.Contains("## 3. Transitive Dependencies & Unfixable Advisories", md, StringComparison.Ordinal);
-        Assert.Contains("[P0 · HIGH 7.2 · CISA KEV] `lodash`", md, StringComparison.Ordinal); // KEV lifts a high to P0
-        Assert.Contains("[P1 · HIGH 7.5] `Newtonsoft.Json`", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Quick Wins —", md, StringComparison.Ordinal); // no fix-type sections any more
+        Assert.Contains("## Remediation Queue (highest risk first)", md, StringComparison.Ordinal);
+        Assert.Contains("[P0 · CRITICAL 9.8] `System.Text.Encodings.Web` `4.5.0` → `>= 4.5.1` (PATCH PIN)", md, StringComparison.Ordinal); // transitive fixable: a tagged pin, not "unfixable"
+        // KEV lifts a high to P0 and above a non-KEV critical.
+        var lodashRank = int.Parse(System.Text.RegularExpressions.Regex.Match(md, @"### #(\d+) \[P0 · HIGH 7\.2 · CISA KEV\] `lodash`").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var stewRank = int.Parse(System.Text.RegularExpressions.Regex.Match(md, @"### #(\d+) \[P0 · CRITICAL 9\.8\] `System\.Text\.Encodings\.Web`").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(lodashRank < stewRank);
+        Assert.Contains("[P1 · HIGH 7.5] `Newtonsoft.Json` `12.0.1` → `>= 13.0.1` (MAJOR UPGRADE)", md, StringComparison.Ordinal);
         Assert.Contains("[P2 · MEDIUM 5.3] `Microsoft.Data.SqlClient`", md, StringComparison.Ordinal);
+        Assert.Contains("no published fix", md, StringComparison.Ordinal);
+        Assert.Contains("**1 advisory**", md, StringComparison.Ordinal);
         Assert.Contains("dotnet add \"src/Api/Api.csproj\" package Newtonsoft.Json --version 13.0.1", md, StringComparison.Ordinal);
         Assert.Contains("Definition of Done", md, StringComparison.Ordinal);
+
+        // Ranks are global and strictly increasing down the document; priorities never go back up.
+        var heads = System.Text.RegularExpressions.Regex.Matches(md, @"^### #(\d+) \[(P\d)", System.Text.RegularExpressions.RegexOptions.Multiline);
+        Assert.Equal(Enumerable.Range(1, heads.Count), heads.Select(h => int.Parse(h.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)));
+        var pri = heads.Select(h => h.Groups[2].Value).ToList();
+        Assert.Equal(pri.Order(StringComparer.Ordinal), pri);
+    }
+
+    [Fact]
+    public async Task Quick_win_counts_agree_across_table_action_md_and_json()
+    {
+        var repo = CleanRepo();
+        var json = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--fail-on", "none");
+        using var doc = System.Text.Json.JsonDocument.Parse(json.Stdout);
+        var quickWinFindings = doc.RootElement.GetProperty("metrics").GetProperty("quickWinFindings").GetInt32();
+        var md = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "action-md", "--fail-on", "none")).Stdout;
+        var table = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "table", "--fail-on", "none", "--no-color")).Stdout;
+
+        // The clean fixture has one finding per package, so package and finding counts must coincide.
+        Assert.Equal(5, quickWinFindings);
+        Assert.Contains("`5` quick wins (patch/minor), `1` major upgrade, `2` without a published fix; `3` of the fixable ones are transitive", md, StringComparison.Ordinal);
+        Assert.Contains("quick-wins 5", table, StringComparison.Ordinal);
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(md, @"\| (patch|minor) (upgrade|pin) \|").Count);
+    }
+
+    [Fact]
+    public async Task Pr_comment_leads_with_verdict_and_caps_the_queue()
+    {
+        var r = await Run(Intel(), "scan", CleanRepo(), "--source", Src, "--enrich", "kev", "--format", "pr-comment");
+        Assert.Equal(1, r.ExitCode);
+        var md = r.Stdout;
+        Assert.StartsWith("### tromba: policy **FAIL** (fail-on `high`)", md, StringComparison.Ordinal);
+        Assert.Matches(@"\*\*8 findings\*\* in 8 packages: 2 critical · 2 high · 2 medium · 1 low · 1 unknown · \*\*\d+ CISA KEV\*\*", md);
+        Assert.Contains("#### Top actions", md, StringComparison.Ordinal);
+        Assert.Contains("<details><summary>Remaining 3 actions</summary>", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Baseline:", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("...and", md, StringComparison.Ordinal);
+        var top = md[..md.IndexOf("<details>", StringComparison.Ordinal)];
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(top, @"^\| \d+ \|", System.Text.RegularExpressions.RegexOptions.Multiline).Count);
+        Assert.True(md.Split('\n').Length <= 60, "PR comment must stay within its line budget");
+    }
+
+    [Fact]
+    public async Task Pr_comment_shows_baseline_new_and_resolved()
+    {
+        var repo = CleanRepo();
+        var first = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--fail-on", "none");
+        var baseline = System.Text.Json.Nodes.JsonNode.Parse(first.Stdout)!.AsObject();
+        var findings = baseline["findings"]!.AsArray();
+        findings.Remove(findings.Single(f => f!["advisory"]!["id"]!.GetValue<string>() == "GHSA-35jh-r3h4-6jhm"));
+        var gone = System.Text.Json.Nodes.JsonNode.Parse(findings[0]!.ToJsonString())!;
+        gone["advisory"]!["id"] = "GHSA-gone-0000-0000";
+        findings.Add(gone);
+        var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
+        File.WriteAllText(basePath, baseline.ToJsonString());
+
+        var md = (await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "pr-comment", "--baseline", basePath, "--fail-on", "none")).Stdout;
+        Assert.StartsWith("### tromba: policy **PASS** (fail-on `none`)", md, StringComparison.Ordinal);
+        Assert.Contains("Baseline: **1 new** · 7 existing · 1 resolved", md, StringComparison.Ordinal);
+        Assert.Contains("#### New in this change (1)", md, StringComparison.Ordinal);
+        Assert.Contains("| HIGH 7.2 | `lodash@4.17.20` (npm) | `GHSA-35jh-r3h4-6jhm` | `>= 4.17.21` |", md, StringComparison.Ordinal);
+        Assert.Contains("#### Resolved (1)", md, StringComparison.Ordinal);
+        Assert.Contains("~~`GHSA-gone-0000-0000`", md, StringComparison.Ordinal);
+        Assert.Contains("| 4 | **P1** HIGH 7.2 · NEW | `lodash`", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pr_comment_with_no_findings_and_split_rejection()
+    {
+        var md = (await Run(null, "scan", CleanRepo(), "--source", Src, "--enrich", "none", "--format", "pr-comment", "--min-severity", "critical", "--exclude-advisory", "GHSA-ghhp-997w-qr28,CVE-2023-45133", "--fail-on", "none")).Stdout;
+        Assert.Contains("**No vulnerable package versions** in the assessed scope.", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Top actions", md, StringComparison.Ordinal);
+
+        var split = await Run(null, "scan", CleanRepo(), "--source", Src, "--format", "pr-comment", "--split-by", "service", "--output-dir", TestSupport.NewTempDir());
+        Assert.Equal(2, split.ExitCode);
+        Assert.Contains("--split-by does not support --format pr-comment", split.Stderr, StringComparison.Ordinal);
     }
 
     [Theory]

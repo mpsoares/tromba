@@ -198,8 +198,8 @@ public static class SplitReports
                 Priority = ActionPlan.PriorityTier(hasKev, maxSev),
                 FindingsCount = findings.Count,
                 PackagesCount = plan.TotalPackages,
-                QuickWins = plan.QuickWins.Count,
-                MajorUpgrades = plan.MajorUpgrades.Count,
+                QuickWins = plan.QuickWins,
+                MajorUpgrades = plan.MajorUpgrades,
                 HasKev = hasKev,
                 SeverityCounts = sub.Metrics.BySeverity,
             });

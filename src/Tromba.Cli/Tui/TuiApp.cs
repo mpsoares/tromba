@@ -35,7 +35,7 @@ public sealed partial class TuiApp
     public static readonly string[] GroupModes = ["package", "finding", "project"];
     public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity"];
     public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
-    public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
+    public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
 
     private readonly Func<ScanOptions, CancellationToken, Task<ScanOutcome>> _scanner;
     private readonly Func<DateTimeOffset> _clock;
