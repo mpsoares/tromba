@@ -14,11 +14,12 @@ Spec: `functional_requirements.md` (project files). Reference implementation: Vi
   - [x] Exclusions (`--exclude-package`, `--exclude-advisory`), display filters, sort modes (cvss/severity/package/count), metrics, policy gates (`--fail-on`, unknown, fixable-only, ignore-dev, unassessed, min-coverage, filter-affects-policy).
   - [x] `json` (report.v1, Vigil 1.4.0 field-compatible, schema-validated in tests) and `table` (finding view, compact/detailed/summary, coverage gaps, sanitized, width-bounded).
   - [x] Distribution: `dotnet tool` package (`PackAsTool`) and self-contained single-file publish verified.
-- [ ] **Slice 2 – Network providers & cache**: OSV HTTP (querybatch ≤500, pagination, hydration ≤8, retries/Retry-After, 32 MiB cap), GHSA, KEV/EPSS enrichment, disk cache + GC, `cache info|clean`.
-- [ ] **Slice 3 – Config & triage completeness**: `.tromba.yaml`/`tromba.yaml` discovery + strict validation + `config.v1.schema.json`, suppressions with expiry, baselines (`--baseline`, `--fail-on-new-only`, newlyKev), `init`, comment-preserving YAML edits, licenses (`--licenses`, SPDX tiers, `--fail-on-license`), `--group-by package|project`.
-- [ ] **Slice 4 – Renderers**: markdown, action-md, html, sarif, csv, cyclonedx-json, split reports (`--split-by`, `--output-dir`).
-- [ ] **Slice 5 – TUI** (config screen, async scan, explorer, detail, suppression form, export) and `--allow-restore`.
+- [x] **Slice 2 – Network advisory providers**: OSV HTTP (querybatch ≤500, `next_page_token` with loop detection, hydration ≤8, withdrawn filtering), GHSA (`affects[]` batches ≤4 concurrent, `Link rel=next`, `GITHUB_TOKEN`, `vulnerable_version_range` verification, `first_patched_version` → fix range, CVSS v3/v4), shared HTTP layer (per-request `--timeout`, 3 retries on 429/503/transient with Retry-After seconds/date, 32 MiB cap, URL/credential redaction, same-origin pagination guard). `--source` default is now `osv`.
+- [ ] **Slice 3 – KEV/EPSS enrichment & policy surface**: `--enrich`, `--kev-only`, `--min-epss`, `--fail-on-kev`, `--fail-on-epss`, `--sort epss`.
+- [ ] **Slice 4 – Config & triage completeness**: `.tromba.yaml`/`tromba.yaml` discovery + strict validation + `config.v1.schema.json`, suppressions with expiry, baselines (`--baseline`, `--fail-on-new-only`, newlyKev), `init`, comment-preserving YAML edits, licenses (`--licenses`, SPDX tiers, `--fail-on-license`), `--group-by package|project`.
+- [ ] **Slice 5 – Disk cache**: provider-namespaced cache, TTL, GC, `cache info|clean`, `--cache-dir`, `--no-cache`, `--cache-ttl`.
+- [ ] **Slice 6 – Renderers**: markdown, action-md, html, sarif, csv, cyclonedx-json, split reports (`--split-by`, `--output-dir`).
+- [ ] **Slice 7 – TUI** (config screen, async scan, explorer, detail, suppression form, export) and `--allow-restore`.
 - [ ] **Known gaps in slice 1**
   - CVSS v4.0 scoring: v4-only vectors currently contribute no candidate (falls back to v3/numeric/labels). Implement macrovector lookup + official test vectors.
-  - Default `--source osv` not available; a `local:` source is required.
   - NativeAOT/trimming not enabled (analyzers clean; needs published-build verification once YAML/TUI deps land).

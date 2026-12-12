@@ -126,21 +126,16 @@ public class CliTests
     [InlineData("scan", "--format", "xml")]
     [InlineData("scan", "--fixable-only", "--unfixable-only")]
     [InlineData("scan", "--max-width", "20")]
-    [InlineData("scan", "--source", "osv")]
+    [InlineData("scan", "--source", "pypi")]
+    [InlineData("scan", "--source", "local:")]
     [InlineData("scan", "--enrich", "kev")]
     [InlineData("scan", "--format", "sarif")]
     [InlineData("scan", "--exclude-package", "pypi:x")]
     [InlineData("scan", "--min-coverage", "101")]
     [InlineData("scan", "a", "b")]
-    [InlineData("scan")]
     public async Task Usage_errors_exit_two_with_empty_stdout(params string[] args)
     {
         var withSource = args.Length > 1 && args.Contains("--source") ? args : [.. args, "--source", Src];
-        if (args.SequenceEqual(["scan"]))
-        {
-            withSource = args; // missing source is itself the error
-        }
-
         var r = await TestSupport.RunCli(withSource);
         Assert.Equal(2, r.ExitCode);
         Assert.Equal("", r.Stdout);

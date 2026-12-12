@@ -16,7 +16,8 @@ internal static class TestSupport
 
     public static string SchemaPath => Path.Combine(AppContext.BaseDirectory, "schemas", "report.v1.schema.json");
 
-    public static ScanDependencies Deps => new() { Clock = () => FixedNow };
+    /// <summary>Default deps: fixed clock and a transport that fails every request, so no test can reach the network.</summary>
+    public static ScanDependencies Deps => new() { Clock = () => FixedNow, HttpHandler = new MockHttpHandler((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new InvalidOperationException("network access attempted in test"))), Delay = (_, _) => Task.CompletedTask };
 
     public sealed record CliResult(int ExitCode, string Stdout, string Stderr);
 

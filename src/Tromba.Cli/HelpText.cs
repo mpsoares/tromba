@@ -6,7 +6,7 @@ internal static class HelpText
         tromba - NuGet and npm dependency vulnerability assessment
 
         USAGE
-          tromba scan [target] --source local:<path> [options]
+          tromba scan [target] [--source osv|ghsa|local:<path>] [options]
           tromba [target] [options]          (interactive TUI: not in this build; falls back to CLI with output flags or --no-tui)
           tromba -h | --help
           tromba -v | --version
@@ -21,8 +21,11 @@ internal static class HelpText
           Unsupported (reported, never silently skipped): packages.config, yarn.lock, pnpm-lock.yaml, npm lockfile v1.
 
         ADVISORY SOURCES
-          --source local:<path>        OSV JSON file or directory (repeatable / comma-separated). Zero network calls.
-                                       (osv and ghsa network providers: not in this build)
+          --source <list>              Repeatable / comma-separated; multiple sources are merged. Default: osv.
+                                         osv           https://api.osv.dev/v1 (querybatch, pagination, hydration)
+                                         ghsa          https://api.github.com/advisories (GITHUB_TOKEN optional)
+                                         local:<path>  OSV JSON file or directory. Zero network calls.
+          --timeout <seconds>          Per HTTP request (default 30). 429/503/transient errors retry 3x with backoff.
 
         OUTPUT
           --format table|json          Default: table. JSON follows schemas/report.v1.schema.json.
@@ -49,9 +52,10 @@ internal static class HelpText
           2  partial/failed assessment, invalid arguments, no assessable projects, or output write failure (wins over 1)
 
         PRIVACY & NETWORK
-          This build performs no network calls. Scans read existing files only, execute no build tools or package
-          managers, and write nothing inside the scanned repository. Future network providers will transmit only
-          deduplicated (ecosystem, package name, exact version) coordinates.
+          Scans read existing files only, execute no build tools or package managers, and write nothing inside the
+          scanned repository. osv/ghsa transmit only deduplicated (ecosystem, package name, exact version)
+          coordinates over HTTPS; no paths, project names or source code. GITHUB_TOKEN, when set, is sent only to
+          the GitHub API origin and never logged. Use --source local:<path> for fully offline scans.
 
         """;
 }

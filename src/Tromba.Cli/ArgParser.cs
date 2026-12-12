@@ -161,7 +161,12 @@ public static class ArgParser
                         var lower = s.ToLowerInvariant();
                         if (lower is "osv" or "ghsa")
                         {
-                            throw new UsageException($"--source {lower} requires network providers, which are not implemented in this build yet; use --source local:<path>");
+                            if (!o.Sources.Contains(lower, StringComparer.Ordinal))
+                            {
+                                o.Sources.Add(lower);
+                            }
+
+                            continue;
                         }
 
                         if (!lower.StartsWith("local:", StringComparison.Ordinal) || s.Length <= "local:".Length)
@@ -305,7 +310,7 @@ public static class ArgParser
 
         if (o.Sources.Count == 0)
         {
-            throw new UsageException("no advisory source: this build supports only offline sources; pass --source local:<path-to-osv-json>");
+            o.Sources.Add("osv");
         }
 
         return parsed;
