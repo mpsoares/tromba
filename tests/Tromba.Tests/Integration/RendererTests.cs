@@ -163,6 +163,22 @@ public sealed class RendererTests
         Assert.Equal(expected, CycloneDxRenderer.Purl(eco, name, version));
 
     [Fact]
+    public async Task CycloneDx_serial_number_is_schema_valid_deterministic_and_content_bound()
+    {
+        // actions/attest (SBOM attestation) requires bomFormat + specVersion + serialNumber.
+        var repo = CleanRepo();
+        var a = await Offline(repo, "cyclonedx");
+        var b = await Offline(repo, "cyclonedx");
+        var serial = JsonDocument.Parse(a.Stdout).RootElement.GetProperty("serialNumber").GetString()!;
+        Assert.Matches("^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", serial); // CycloneDX 1.5 pattern
+        Assert.Equal(a.Stdout, b.Stdout);
+        Assert.NotEqual(CycloneDxRenderer.ContentSerial("x"), CycloneDxRenderer.ContentSerial("y"));
+
+        var other = await Offline(repo, "cyclonedx", "--ecosystem", "npm");
+        Assert.NotEqual(serial, JsonDocument.Parse(other.Stdout).RootElement.GetProperty("serialNumber").GetString());
+    }
+
+    [Fact]
     public async Task CycloneDx_lists_sorted_unique_components_with_resolvable_edges()
     {
         var r = await Offline(CleanRepo(), "cyclonedx");
