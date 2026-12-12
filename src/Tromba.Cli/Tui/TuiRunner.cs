@@ -12,6 +12,16 @@ public static class TuiRunner
         try
         {
             var (w, h) = (0, 0);
+            void Redraw()
+            {
+                if (app.Dirty || terminal.Width != w || terminal.Height != h)
+                {
+                    (w, h) = (terminal.Width, terminal.Height);
+                    terminal.Draw(app.Render(w, h));
+                    app.Dirty = false;
+                }
+            }
+
             while (!app.Quit)
             {
                 if (ct.IsCancellationRequested)
@@ -20,13 +30,11 @@ public static class TuiRunner
                     break;
                 }
 
+                // Draw pending key-driven state before polling the scan, so every state (e.g. "Scanning") reaches the
+                // terminal at least once even when a fast scan completes in the same iteration; then draw the poll result.
+                Redraw();
                 app.Poll();
-                if (app.Dirty || terminal.Width != w || terminal.Height != h)
-                {
-                    (w, h) = (terminal.Width, terminal.Height);
-                    terminal.Draw(app.Render(w, h));
-                    app.Dirty = false;
-                }
+                Redraw();
 
                 var handled = false;
                 while (!app.Quit && terminal.KeyAvailable)
