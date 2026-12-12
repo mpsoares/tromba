@@ -16,8 +16,34 @@ internal static class TestSupport
 
     public static string SchemaPath => Path.Combine(AppContext.BaseDirectory, "schemas", "report.v1.schema.json");
 
-    /// <summary>Default deps: fixed clock and a transport that fails every request, so no test can reach the network.</summary>
-    public static ScanDependencies Deps => new() { Clock = () => FixedNow, HttpHandler = new MockHttpHandler((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new InvalidOperationException("network access attempted in test"))), Delay = (_, _) => Task.CompletedTask };
+    /// <summary>
+    /// Default deps: fixed clock, a transport that fails every request and a restore runner that refuses to run, so no test can
+    /// reach the network or start a real <c>dotnet restore</c>.
+    /// </summary>
+    public static ScanDependencies Deps => new()
+    {
+        Clock = () => FixedNow,
+        HttpHandler = new MockHttpHandler((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new InvalidOperationException("network access attempted in test"))),
+        Delay = (_, _) => Task.CompletedTask,
+        RestoreRunnerFactory = (_, _) => new FakeRestoreRunner(_ => throw new InvalidOperationException("real dotnet restore attempted in test")),
+    };
+
+    /// <summary>Scripted restore runner: the callback decides what a restore of each project does.</summary>
+    public sealed class FakeRestoreRunner(Action<string> onRestore) : Tromba.Restore.IRestoreRunner
+    {
+        public List<string> Calls { get; } = [];
+
+        public Task<Tromba.Restore.RestoreTelemetry> RestoreAsync(string csprojPath, CancellationToken ct)
+        {
+            lock (Calls)
+            {
+                Calls.Add(csprojPath);
+            }
+
+            onRestore(csprojPath);
+            return Task.FromResult(new Tromba.Restore.RestoreTelemetry("fake", ["restore", csprojPath], Path.GetDirectoryName(csprojPath)!, TimeSpan.Zero, 0));
+        }
+    }
 
     public sealed record CliResult(int ExitCode, string Stdout, string Stderr);
 

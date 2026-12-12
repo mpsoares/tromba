@@ -12,6 +12,11 @@ public sealed class DiscoveryOptions
     public string Ecosystem { get; init; } = "all";
     public IReadOnlyList<string> ExcludePaths { get; init; } = [];
     public Action<string>? VerboseLog { get; init; }
+    /// <summary>
+    /// Opt-in restore (<c>--allow-restore</c>), invoked only for a supported .csproj lacking both project.assets.json and
+    /// packages.lock.json. Receives the absolute .csproj path; returns null on success or an error message (isolated failure).
+    /// </summary>
+    public Func<string, string?>? Restore { get; init; }
 }
 
 public sealed class DiscoveryResult
@@ -128,7 +133,7 @@ public static class Discoverer
 
         foreach (var csproj in found.Csproj)
         {
-            ProcessCsproj(csproj, root, res, packagesConfigDirs, Excluded);
+            ProcessCsproj(csproj, root, res, packagesConfigDirs, Excluded, opts);
         }
 
         // Shallowest first so root workspace lockfiles register member directories before members are visited.
@@ -194,7 +199,7 @@ public static class Discoverer
         }
     }
 
-    private static void ProcessCsproj(string csproj, string root, DiscoveryResult res, HashSet<string> packagesConfigDirs, Func<string, string, bool> excluded)
+    private static void ProcessCsproj(string csproj, string root, DiscoveryResult res, HashSet<string> packagesConfigDirs, Func<string, string, bool> excluded, DiscoveryOptions opts)
     {
         var relProj = FileUtil.DisplayPath(root, csproj);
         if (excluded(relProj, Ecosystems.NuGet))
@@ -227,6 +232,19 @@ public static class Discoverer
             return;
         }
 
+        if (!assetsExists && lockPath is null && opts.Restore is not null)
+        {
+            opts.VerboseLog?.Invoke($"project.assets.json missing for {relProj}; invoking opt-in dotnet restore");
+            if (opts.Restore(Path.GetFullPath(csproj)) is { } restoreError)
+            {
+                res.Coverage.Add(new CoverageItem { ProjectPath = relProj, Ecosystem = Ecosystems.NuGet, Status = CoverageStatuses.Failed, Reason = $"dotnet restore failed: {restoreError}" });
+                res.OperationalErrors.Add(new OperationalError { Code = "DOTNET_RESTORE_FAILED", Scope = relProj, Message = restoreError });
+                return;
+            }
+
+            assetsExists = File.Exists(assetsPath);
+        }
+
         string inventoryPath;
         string errorCode;
         Func<string, string, string, InventoryParseResult> parse;
@@ -250,7 +268,7 @@ public static class Discoverer
                 Ecosystem = Ecosystems.NuGet,
                 Status = CoverageStatuses.Unassessed,
                 Reason = "missing project.assets.json and packages.lock.json",
-                Instructions = $"Run 'dotnet restore \"{relProj}\"' to generate obj/project.assets.json, or enable packages.lock.json via <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>.",
+                Instructions = $"Run 'dotnet restore \"{relProj}\"' (or re-run tromba with --allow-restore) to generate obj/project.assets.json, or enable packages.lock.json via <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>.",
             });
             return;
         }

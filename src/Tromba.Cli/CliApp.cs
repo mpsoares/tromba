@@ -8,7 +8,8 @@ namespace Tromba.Cli;
 /// <summary>Process-independent entry point: reports go to <c>stdout</c> only; progress, warnings and errors to <c>stderr</c>.</summary>
 public static class CliApp
 {
-    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default)
+    /// <param name="terminal">An interactive terminal (stdin and stdout attached to a console), or null when piped / CI.</param>
+    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default, Tui.ITerminal? terminal = null)
     {
         if (args.Count > 0 && args[0] == "cache")
         {
@@ -41,9 +42,32 @@ public static class CliApp
             case CliCommand.Version:
                 await stdout.WriteLineAsync($"{ToolInfo.Name} {ToolInfo.Version}").ConfigureAwait(false);
                 return ExitCodes.Ok;
-            case CliCommand.Interactive when stdoutIsTerminal && !parsed.ExplicitCliOutput && !parsed.NoTui:
-                await stderr.WriteLineAsync($"error: the interactive TUI is not implemented in this build yet; use '{ToolInfo.Name} scan' or pass --no-tui").ConfigureAwait(false);
+        }
+
+        // TUI: forced by --tui or `tui`; by default for `tromba [target]` and `tromba scan` on an interactive terminal unless
+        // --no-tui or explicit CLI output flags ask for plain output. `scan` and --tui run the scan immediately.
+        var forced = parsed.ForceTui || parsed.Command == CliCommand.Tui;
+        var byDefault = parsed.Command is CliCommand.Interactive or CliCommand.Scan && !parsed.ExplicitCliOutput && !parsed.NoTui;
+        if (forced || (byDefault && terminal is not null))
+        {
+            if (terminal is null)
+            {
+                await stderr.WriteLineAsync("error: the interactive UI needs an interactive terminal (stdin and stdout must not be redirected); use 'scan --no-tui' for CI").ConfigureAwait(false);
                 return ExitCodes.OperationalError;
+            }
+
+            var tuiArgs = parsed.Command == CliCommand.Tui ? args.Skip(1).ToList() : args.ToList();
+            var color = !parsed.Options.NoColor && (deps ?? new ScanDependencies()).GetEnvironmentVariable("NO_COLOR") is null;
+            var app = Tui.TuiRunner.CreateApp(tuiArgs, deps ?? new ScanDependencies(), color, autoRun: parsed.ForceTui || parsed.Command == CliCommand.Scan);
+            try
+            {
+                return await Tui.TuiRunner.RunAsync(app, terminal, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                await stderr.WriteLineAsync($"error: interactive UI failed: {ex.Message}").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+            }
         }
 
         var opts = parsed.Options;

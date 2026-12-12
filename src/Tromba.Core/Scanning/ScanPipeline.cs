@@ -38,6 +38,8 @@ public sealed class ScanDependencies
     public string? EpssBaseUrl { get; init; }
     public string? OsvBaseUrl { get; init; }
     public string? GhsaBaseUrl { get; init; }
+    /// <summary>Override the opt-in restore runner (tests inject a fake; the default suite never starts dotnet restore).</summary>
+    public Func<ScanOptions, Action<string>, Restore.IRestoreRunner>? RestoreRunnerFactory { get; init; }
 }
 
 public static class ScanPipeline
@@ -164,11 +166,29 @@ public static class ScanPipeline
             },
         };
 
-        verbose($"starting scan of target \"{opts.Target}\" (ecosystem={opts.Ecosystem})");
+        verbose($"starting scan of target \"{opts.Target}\" (ecosystem={opts.Ecosystem}, allow-restore={(opts.AllowRestore ? "true" : "false")})");
+        Func<string, string?>? restore = null;
+        if (opts.AllowRestore)
+        {
+            var runner = deps.RestoreRunnerFactory?.Invoke(opts, verbose) ?? new Restore.DotnetRestoreRunner(TimeSpan.FromSeconds(opts.TimeoutSeconds), verbose);
+            restore = csproj =>
+            {
+                try
+                {
+                    runner.RestoreAsync(csproj, ct).GetAwaiter().GetResult();
+                    return null;
+                }
+                catch (Restore.RestoreException ex)
+                {
+                    return ex.Message;
+                }
+            };
+        }
+
         DiscoveryResult disc;
         try
         {
-            disc = Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = opts.Target, Ecosystem = opts.Ecosystem, ExcludePaths = opts.ExcludePaths, VerboseLog = verbose });
+            disc = Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = opts.Target, Ecosystem = opts.Ecosystem, ExcludePaths = opts.ExcludePaths, VerboseLog = verbose, Restore = restore });
         }
         catch (TargetException ex)
         {

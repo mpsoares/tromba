@@ -1,0 +1,281 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Tromba.Cli.Tui;
+
+/// <summary>Minimal full-screen terminal surface: the TUI never touches <see cref="Console"/> directly, so tests drive it with a fake.</summary>
+public interface ITerminal
+{
+    int Width { get; }
+    int Height { get; }
+    bool KeyAvailable { get; }
+    ConsoleKeyInfo ReadKey();
+    /// <summary>Alternate screen, hidden cursor, raw Ctrl+C.</summary>
+    void Enter();
+    /// <summary>Restore everything <see cref="Enter"/> changed. Idempotent; safe from finally blocks and exit handlers.</summary>
+    void Exit();
+    /// <summary>Replace the whole screen with <paramref name="lines"/> (already fitted to <see cref="Width"/>).</summary>
+    void Draw(IReadOnlyList<string> lines);
+}
+
+/// <summary>ANSI/VT terminal over <see cref="Console"/> (Windows Terminal, conhost with VT enabled, Linux/macOS terminals).</summary>
+public sealed partial class ConsoleTerminal : ITerminal
+{
+    private const string AltScreenOn = "\u001b[?1049h";
+    private const string AltScreenOff = "\u001b[?1049l";
+    private const string CursorHide = "\u001b[?25l";
+    private const string CursorShow = "\u001b[?25h";
+    private const string Reset = "\u001b[0m";
+
+    private readonly object _gate = new();
+    private bool _entered;
+    private bool _prevTreatCtrlC;
+    private uint _prevOutMode;
+    private bool _restoreOutMode;
+
+    public int Width => Math.Max(20, SafeSize(() => Console.WindowWidth, 120));
+    public int Height => Math.Max(8, SafeSize(() => Console.WindowHeight, 34));
+    public bool KeyAvailable => Console.KeyAvailable;
+
+    public ConsoleKeyInfo ReadKey() => Console.ReadKey(intercept: true);
+
+    public void Enter()
+    {
+        lock (_gate)
+        {
+            if (_entered)
+            {
+                return;
+            }
+
+            _entered = true;
+            if (OperatingSystem.IsWindows())
+            {
+                EnableWindowsVt();
+            }
+
+            _prevTreatCtrlC = Console.TreatControlCAsInput;
+            Console.TreatControlCAsInput = true;
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            Console.Out.Write(AltScreenOn + CursorHide + "\u001b[2J\u001b[H");
+            Console.Out.Flush();
+        }
+    }
+
+    public void Exit()
+    {
+        lock (_gate)
+        {
+            if (!_entered)
+            {
+                return;
+            }
+
+            _entered = false;
+            try
+            {
+                Console.Out.Write(Reset + CursorShow + AltScreenOff);
+                Console.Out.Flush();
+                Console.TreatControlCAsInput = _prevTreatCtrlC;
+            }
+            catch (IOException)
+            {
+                // Terminal already gone: nothing left to restore.
+            }
+
+            if (OperatingSystem.IsWindows() && _restoreOutMode)
+            {
+                RestoreWindowsVt();
+            }
+
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        }
+    }
+
+    public void Draw(IReadOnlyList<string> lines)
+    {
+        var sb = new StringBuilder(lines.Count * 96);
+        sb.Append("\u001b[H");
+        for (var i = 0; i < lines.Count; i++)
+        {
+            sb.Append(lines[i]).Append(Reset).Append("\u001b[K");
+            if (i < lines.Count - 1)
+            {
+                sb.Append("\r\n");
+            }
+        }
+
+        sb.Append("\u001b[J");
+        Console.Out.Write(sb.ToString());
+        Console.Out.Flush();
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e) => Exit();
+
+    private static int SafeSize(Func<int> get, int fallback)
+    {
+        try
+        {
+            var v = get();
+            return v > 0 ? v : fallback;
+        }
+        catch (IOException)
+        {
+            return fallback;
+        }
+    }
+
+    private const int StdOutputHandle = -11;
+    private const uint EnableVirtualTerminalProcessing = 0x0004;
+
+    private void EnableWindowsVt()
+    {
+        var h = GetStdHandle(StdOutputHandle);
+        if (GetConsoleMode(h, out var mode) != 0)
+        {
+            _prevOutMode = mode;
+            if ((mode & EnableVirtualTerminalProcessing) == 0 && SetConsoleMode(h, mode | EnableVirtualTerminalProcessing) != 0)
+            {
+                _restoreOutMode = true;
+            }
+        }
+    }
+
+    private void RestoreWindowsVt()
+    {
+        _ = SetConsoleMode(GetStdHandle(StdOutputHandle), _prevOutMode);
+        _restoreOutMode = false;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial nint GetStdHandle(int nStdHandle);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial int GetConsoleMode(nint hConsoleHandle, out uint lpMode);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial int SetConsoleMode(nint hConsoleHandle, uint dwMode);
+}
+
+/// <summary>ANSI styling helpers. Every styled string is built from sanitized text, so untrusted data never carries escapes.</summary>
+public sealed class Theme(bool color)
+{
+    public bool Color { get; } = color;
+
+    private string S(string code, string text) => Color ? $"\u001b[{code}m{text}\u001b[0m" : text;
+
+    public string Bold(string t) => S("1", t);
+    public string Dim(string t) => S("2", t);
+    public string Reverse(string t) => Color ? S("7", t) : "> " + t;
+    public string Title(string t) => S("1;97;44", t);
+    public string Error(string t) => S("1;91", t);
+    public string Ok(string t) => S("1;92", t);
+    public string Warn(string t) => S("1;93", t);
+    public string Accent(string t) => S("96", t);
+    public string Kev(string t) => S("1;97;41", t);
+
+    public string Severity(string severity, string t) => severity switch
+    {
+        Model.Severities.Critical => S("1;97;41", t),
+        Model.Severities.High => S("1;91", t),
+        Model.Severities.Medium => S("93", t),
+        Model.Severities.Low => S("94", t),
+        _ => S("2", t),
+    };
+}
+
+/// <summary>Width-aware handling of strings that contain SGR escape sequences.</summary>
+public static class Ansi
+{
+    public static int VisibleLength(string s)
+    {
+        var n = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\u001b')
+            {
+                i = SkipEscape(s, i);
+                continue;
+            }
+
+            n++;
+        }
+
+        return n;
+    }
+
+    /// <summary>Strip escape sequences (tests and plain-text assertions).</summary>
+    public static string Strip(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\u001b')
+            {
+                i = SkipEscape(s, i);
+                continue;
+            }
+
+            sb.Append(s[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Truncate to <paramref name="width"/> visible columns (adding an ellipsis) and pad with spaces; styling is kept and closed.</summary>
+    public static string Fit(string s, int width)
+    {
+        if (width <= 0)
+        {
+            return "";
+        }
+
+        var visible = VisibleLength(s);
+        if (visible <= width)
+        {
+            return s + new string(' ', width - visible);
+        }
+
+        var sb = new StringBuilder(s.Length);
+        var n = 0;
+        var styled = false;
+        for (var i = 0; i < s.Length && n < width - 1; i++)
+        {
+            if (s[i] == '\u001b')
+            {
+                var end = SkipEscape(s, i);
+                sb.Append(s, i, end - i + 1);
+                styled = true;
+                i = end;
+                continue;
+            }
+
+            sb.Append(s[i]);
+            n++;
+        }
+
+        sb.Append('…');
+        if (styled)
+        {
+            sb.Append("\u001b[0m");
+        }
+
+        return sb.ToString();
+    }
+
+    private static int SkipEscape(string s, int i)
+    {
+        if (i + 1 < s.Length && s[i + 1] == '[')
+        {
+            var j = i + 2;
+            while (j < s.Length && !(s[j] >= '@' && s[j] <= '~'))
+            {
+                j++;
+            }
+
+            return Math.Min(j, s.Length - 1);
+        }
+
+        return i;
+    }
+}
