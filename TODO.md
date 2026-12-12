@@ -33,5 +33,7 @@ Spec: `functional_requirements.md` (project files). Reference implementation: Vi
 - [x] **Package health / supply-chain signals**: `--health` (malicious via OSV `MAL-` → always critical, deprecated / unlisted via nuget.org registration + npm packument, abandoned for direct deps, offline typosquat), `--fail-on-health`, `--abandoned-after`, config `health:`, all renderers + SARIF `tromba/health/*` + CycloneDX `tromba:health`.
 - [x] **`tromba fix`** (apply-fix): dry-run diff by default, `--apply`, `--verify` (restore + build / lockfile update + re-scan, transactional rollback), `--max-upgrade`, `--no-transitive`, `--json`; csproj / Directory.Build.props / Directory.Packages.props (CPM + transitive pinning) / package.json (npm overrides, pnpm.overrides, yarn resolutions) editors that preserve formatting.
   - [ ] Optional `--branch` (git switch + commit) and packages.config edits.
+- [x] **Org-wide scan** (`tromba org`): folder-of-checkouts or list-file input, bounded parallel scans, per-repo report.json/html, previous report as baseline (new/resolved), `history.json` trend, `index.html` dashboard (KPI deltas, trend SVG, risk-ordered repos with sparklines, shared vulnerable packages), `org-summary.json`.
+  - [ ] Repository discovery from GitHub org / Azure DevOps project APIs (clone step), team grouping.
 - [ ] **Known gaps in slice 1**
   - NativeAOT/trimming not enabled (analyzers clean; needs published-build verification once YAML/TUI deps land).
