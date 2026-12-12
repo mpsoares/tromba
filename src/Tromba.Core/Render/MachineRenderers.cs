@@ -467,6 +467,19 @@ public static class CsvRenderer
 /// <summary>Deterministic CycloneDX 1.5 JSON SBOM of every resolved component (direct and transitive) with dependency edges.</summary>
 public static class CycloneDxRenderer
 {
+    /// <summary>
+    /// Name-based UUID URN from the SHA-256 of <paramref name="content"/>: deterministic and unique per BOM content. Version bits are
+    /// set to 5 because the CycloneDX 1.5 schema only accepts versions 1-5 in <c>serialNumber</c> (hash is SHA-256, not SHA-1).
+    /// </summary>
+    internal static string ContentSerial(string content)
+    {
+        var h = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(content));
+        h[6] = (byte)((h[6] & 0x0F) | 0x50); // version 5
+        h[8] = (byte)((h[8] & 0x3F) | 0x80); // RFC 4122 variant
+        var x = Convert.ToHexStringLower(h, 0, 16);
+        return $"urn:uuid:{x[..8]}-{x[8..12]}-{x[12..16]}-{x[16..20]}-{x[20..32]}";
+    }
+
     /// <summary>purl per the package-url spec: npm scopes as <c>%40scope</c> namespace; name/version percent-encoded.</summary>
     public static string Purl(string ecosystem, string name, string version)
     {
@@ -550,12 +563,19 @@ public static class CycloneDxRenderer
         }
 
         var root = ReportText.ScopeTitle(r.Metadata.TargetPath) is { Length: > 0 } t ? t : "project";
-        return JsonOut.Write(w =>
+
+        // serialNumber is optional in CycloneDX but required by SBOM consumers such as actions/attest. It is derived from the
+        // BOM's own content (UUID-formatted SHA-256 of the serial-less document), so identical inputs keep byte-identical output.
+        var unsigned = Write(null);
+        return Write(ContentSerial(unsigned));
+
+        string Write(string? serial) => JsonOut.Write(w =>
         {
             w.WriteStartObject();
             w.WriteString("$schema", "http://cyclonedx.org/schema/bom-1.5.schema.json");
             w.WriteString("bomFormat", "CycloneDX");
             w.WriteString("specVersion", "1.5");
+            if (serial is not null) w.WriteString("serialNumber", serial);
             w.WriteNumber("version", 1);
             w.WriteStartObject("metadata");
             w.WriteString("timestamp", r.Metadata.ScanTimestamp);

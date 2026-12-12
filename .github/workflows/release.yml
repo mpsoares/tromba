@@ -92,9 +92,18 @@ jobs:
             --emit "cyclonedx-json=dist/sbom/tromba-$VERSION.cdx.json"
           (cd dist && find nuget bin sbom -type f | sort | xargs sha256sum > SHA256SUMS)
 
+      - name: Validate SBOM (attestation consumers require bomFormat, specVersion and serialNumber)
+        shell: bash
+        env:
+          SBOM: dist/sbom/tromba-${{ steps.version.outputs.version }}.cdx.json
+        run: |
+          jq -e '.bomFormat == "CycloneDX" and (.specVersion | type == "string")
+            and (.serialNumber | test("^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))' "$SBOM" > /dev/null \
+            || { echo "::error::$SBOM is not an attestable CycloneDX document"; exit 1; }
+
       - name: Attest build provenance
         if: github.ref_type == 'tag'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
             dist/nuget/*.nupkg
@@ -102,7 +111,7 @@ jobs:
 
       - name: Attest SBOM
         if: github.ref_type == 'tag'
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: dist/nuget/*.nupkg
           sbom-path: dist/sbom/tromba-${{ steps.version.outputs.version }}.cdx.json
@@ -198,7 +207,7 @@ jobs:
           provenance: mode=max   # SLSA provenance stored with the image index
           sbom: true             # BuildKit SPDX SBOM (OS packages + binary) stored with the image index
       - name: Attest image provenance (GitHub attestation, verifiable with gh attestation verify)
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
