@@ -25,6 +25,10 @@ public sealed class ScanOptions
     public List<string> Enrichments { get; set; } = [];
     public string Format { get; set; } = "table";
     public string? Output { get; set; }
+    /// <summary>--output-dir for split work-item reports (requires SplitBy).</summary>
+    public string? OutputDir { get; set; }
+    /// <summary>service | package.</summary>
+    public string? SplitBy { get; set; }
     public string FailOn { get; set; } = "high";
     public bool FailOnUnknown { get; set; }
     public bool FailOnFixableOnly { get; set; }
@@ -75,6 +79,8 @@ public sealed class ScanOptions
         Enrichments = Enrichments.Count > 0 ? [.. Enrichments] : null,
         Format = Format,
         Output = Output,
+        OutputDir = OutputDir,
+        SplitBy = SplitBy,
         FailOn = FailOn,
         FailOnUnknown = FailOnUnknown,
         FailOnFixableOnly = FailOnFixableOnly,

@@ -67,6 +67,16 @@ public static class CliApp
             }
         }
 
+        // Fail fast before scanning when --output-dir names an existing file (missing directories are created, like mkdir -p).
+        if (opts.OutputDir is not null)
+        {
+            if (File.Exists(Path.GetFullPath(opts.OutputDir)))
+            {
+                await stderr.WriteLineAsync($"error: --output-dir \"{opts.OutputDir}\" is an existing file, not a directory").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+            }
+        }
+
         ScanOutcome outcome;
         try
         {
@@ -95,21 +105,36 @@ public static class CliApp
             await stderr.WriteLineAsync($"warning: [{e.Code}] {TerminalText.Sanitize(e.Scope)}: {TerminalText.Sanitize(e.Message)}").ConfigureAwait(false);
         }
 
-        byte[] payload = opts.Format switch
+        var settings = new RenderSettings
         {
-            "json" => JsonReport.Serialize(report),
-            _ => FileUtil.Utf8NoBom.GetBytes(TableRenderer.Render(report, new TableOptions
-            {
-                UseColor = !opts.NoColor && opts.Output is null && stdoutIsTerminal && Environment.GetEnvironmentVariable("NO_COLOR") is null,
-                View = opts.View,
-                Limit = opts.Limit,
-                ShowCoverage = opts.ShowCoverage,
-                MaxWidth = opts.MaxWidth,
-                FailOn = opts.FailOn,
-                GroupBy = opts.GroupBy,
-                Sort = opts.Sort,
-            })),
+            UseColor = !opts.NoColor && opts.Output is null && stdoutIsTerminal && Environment.GetEnvironmentVariable("NO_COLOR") is null,
+            View = opts.View,
+            Limit = opts.Limit,
+            ShowCoverage = opts.ShowCoverage,
+            MaxWidth = opts.MaxWidth,
+            FailOn = opts.FailOn,
+            GroupBy = opts.GroupBy,
+            Sort = opts.Sort,
         };
+
+        var exit = ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
+        if (opts.SplitBy is not null && opts.OutputDir is not null)
+        {
+            try
+            {
+                var summary = SplitReports.Write(report, opts.SplitBy, opts.Format, opts.OutputDir, settings);
+                await stdout.WriteLineAsync($"Generated {summary.Entries.Count} {opts.Format} work-item report(s) in {summary.OutputDir} (index: {summary.IndexPath})").ConfigureAwait(false);
+                await stdout.FlushAsync(ct).ConfigureAwait(false);
+                return exit;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await stderr.WriteLineAsync($"error: failed to write split reports to \"{opts.OutputDir}\": {ex.Message}").ConfigureAwait(false);
+                return ExitCodes.OperationalError;
+            }
+        }
+
+        var payload = ReportFormats.Render(report, opts.Format, settings, outcome.Occurrences);
 
         try
         {
@@ -130,6 +155,6 @@ public static class CliApp
             return ExitCodes.OperationalError;
         }
 
-        return ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
+        return exit;
     }
 }

@@ -2,7 +2,7 @@
 
 NuGet + npm dependency vulnerability assessment for .NET 10 (Windows/Linux). CLI for CI gates, TUI for triage (planned). Functional parity target: Vigil (Go).
 
-> Status: **slice 5 – disk cache**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment, repository config (`tromba.yaml` / `.tromba.yaml`), time-bounded suppressions, baselines (`--baseline`, `--fail-on-new-only`), license inventory and gates (`--licenses`, `--fail-on-license`), `--group-by package|project`, `tromba init`, opt-in disk cache (`--cache-dir`, `tromba cache info|clean`), `table`/`json` output. Other renderers and the TUI are tracked in [TODO.md](TODO.md).
+> Status: **slice 6 – renderers**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment, repository config (`tromba.yaml` / `.tromba.yaml`), time-bounded suppressions, baselines (`--baseline`, `--fail-on-new-only`), license inventory and gates (`--licenses`, `--fail-on-license`), `--group-by package|project`, `tromba init`, opt-in disk cache (`--cache-dir`, `tromba cache info|clean`), `table`, `json`, `markdown`, `action-md`, `html`, `sarif`, `csv`, `cyclonedx-json` output and split work-item reports (`--split-by service|package --output-dir`). The TUI and `--allow-restore` are tracked in [TODO.md](TODO.md).
 
 ## Quick start
 
@@ -55,12 +55,18 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 - **Layout and safety.** `<dir>/<hh>/<sha256(namespace NUL key)>.json` holding `{"version":1,"expiresAt",...,"payload"}`; same-directory temp + atomic replace (Windows retry, never delete-then-move); reads share `ReadWrite|Delete`; anything missing, expired, version-mismatched or corrupt is a miss. `cache clean` and GC touch only tromba-owned names in the root and 2-hex shard folders.
 - **GC.** After a cached scan, at most once per 24 h (sentinel mtime): drop expired/corrupt entries and temp files older than 15 min, then evict oldest entries to 80% when over 100 MiB or 10,000 files.
 
+## Design decisions (slice 6)
+
+- **Formats.** `markdown` (alias `md`, PR comment / wiki), `action-md` (remediation plan: Quick Wins / Planned Major Upgrades / Transitive-or-Unfixable buckets, P0 = KEV or critical, P1 high, P2 medium, P3 rest, per-project checklists, `dotnet add` / `npm install` fix commands, Definition of Done), `html` (self-contained, inline CSS, no script), `sarif` (2.1.0; rules sorted with `ruleIndex`, `security-severity` from CVSS, inventories as artifacts with SHA-256, stable `partialFingerprints`), `csv` (RFC 4180, CRLF), `cyclonedx-json` (alias `cyclonedx`; CycloneDX 1.5 of every resolved component with dependency edges, scope, and licenses from lockfile/.nuspec metadata). All are deterministic, UTF-8 without BOM.
+- **Hardening beyond Vigil (guesses).** Markdown escapes every inline-significant character in untrusted text (Vigil escaped only `|`); links are emitted only for absolute `http(s)` URLs, so a `javascript:` reference in an advisory never becomes a link; CSV prefixes cells starting with `= + - @` tab/CR with `'` (numbers and npm `@scope/name` excepted); CycloneDX emits SPDX ids as `license.id`, other names as `license.name` and compound expressions as `expression`.
+- **Split reports.** `--split-by service` groups findings by owning service: the first path segment, or two when it is a monorepo container (`services apps packages nugetpackages src libs modules microservices`) with at least 3 segments; findings are cloned per service with only that service's locations and a recomputed test-only flag. `--split-by package` keys on `ecosystem/name@version`. Each item gets a scoped report (target = key, metrics recomputed) plus `index.md` (`index.html` for html) ordered by priority, KEV, critical, high, key. Default format is `action-md`. Slugs are filesystem-safe (≤ 90 chars), unique case-insensitively, and never `index` (guess: Vigil could overwrite the index or collide on case-insensitive filesystems). Missing directories are created; an existing file at `--output-dir` fails before scanning. `cyclonedx-json` with `--split-by` is a usage error (guess: an SBOM describes the whole target; Vigil silently wrote a table).
+
 ## Layout
 
 ```
 src/Tromba.Core      Cache (disk cache, cached provider/enricher), Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
                      Config (YAML subset, config model/merge, editor, init template), Engine (severity, CVSS, findings, filters,
-                     policy, suppressions, baseline, licenses), Render (json, table, grouping), Scanning (pipeline)
+                     policy, suppressions, baseline, licenses), Render (json, table, markdown, action-md, html, sarif, csv, cyclonedx, split reports), Scanning (pipeline)
 src/Tromba.Cli       tromba executable: argument parsing, init command, stream contract, exit codes
 tests/Tromba.Tests   xunit.v3 on Microsoft.Testing.Platform; offline fixtures under Fixtures/
 schemas/             report.v1.schema.json, config.v1.schema.json

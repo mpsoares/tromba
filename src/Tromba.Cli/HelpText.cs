@@ -39,8 +39,12 @@ internal static class HelpText
           --cache-ttl <duration>       Entry lifetime, e.g. 6h (default), 30m, 1h30m.
 
         OUTPUT
-          --format table|json          Default: table. JSON follows schemas/report.v1.schema.json.
+          --format <fmt>               table (default) | json | markdown (md) | action-md | html | sarif | csv |
+                                       cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
           --output <file>              Write atomically to <file> instead of stdout.
+          --split-by service|package   One work-item report per service or package version, plus an index
+          --output-dir <dir>           (index.md, or index.html for html); both flags required together.
+                                       Default format with --split-by: action-md. Not with --output or cyclonedx-json.
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
           --sort cvss|severity|package|count|epss   (epss: KEV first, then EPSS descending)

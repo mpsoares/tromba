@@ -1,0 +1,246 @@
+using System.Globalization;
+using System.Text;
+using Tromba.Model;
+using static Tromba.Render.ReportText;
+
+namespace Tromba.Render;
+
+/// <summary>
+/// Self-contained remediation report for email clients and issue trackers: inline CSS only, no &lt;script&gt;, no external
+/// assets, every untrusted value HTML-escaped, links restricted to http(s).
+/// </summary>
+public static class HtmlRenderer
+{
+    private const string Mono = "font-family:Consolas,Monaco,monospace;";
+
+    private static StringBuilder A(this StringBuilder b, string s) => b.Append(s);
+
+    public static string Render(AssessmentReport r)
+    {
+        var plan = ActionPlan.Build(r);
+        var b = new StringBuilder();
+        var m = r.Metadata;
+        var title = $"{ToolInfo.Name} Security Remediation Plan" + (ScopeTitle(m.TargetPath) is { Length: > 0 } t ? " — " + t : "");
+        b.A("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+            .A($"<title>{Html(title)}</title>\n</head>\n")
+            .A("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
+            .A("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
+
+        b.A("<div style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
+            .A($"<h1 style=\"margin:0 0 6px 0;font-size:20px;font-weight:700;\">{Html(title)}</h1>")
+            .A($"<div style=\"font-size:13px;color:#cbd5e1;\">Scope: <code style=\"background:#1e293b;padding:2px 6px;border-radius:4px;color:#f1f5f9;\">{Html(m.TargetPath)}</code> &nbsp;|&nbsp; Scanned: {Html(m.ScanTimestamp)} &nbsp;|&nbsp; Source: {Html(m.AdvisorySource)} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + m.ToolVersion)}</div>");
+        if (m.EnrichmentSources is { Count: > 0 } es)
+        {
+            b.A($"<div style=\"font-size:12px;color:#94a3b8;margin-top:4px;\">Threat Intel Enrichment: {Html(string.Join(", ", es))}</div>");
+        }
+
+        b.A($"<div style=\"font-size:12px;color:#94a3b8;margin-top:4px;\">Assessment: <strong>{Html(r.AssessmentStatus)}</strong> &nbsp;|&nbsp; Policy: <strong>{Html(r.PolicyStatus)}</strong> (fail-on {Html(m.EffectiveOptions.FailOn)})</div>");
+        b.A("</div><div style=\"padding:20px 24px;\">");
+
+        var c = r.Coverage;
+        var eligible = Eligible(c);
+        if (eligible > 0 && c.Assessed < eligible)
+        {
+            var hint = c.Unassessed > 0 && !m.EffectiveOptions.AllowRestore
+                ? " Run <code>dotnet restore</code> (or <code>--allow-restore</code>) / <code>npm install --package-lock-only</code> to improve coverage."
+                : c.Failed > 0 ? " Check Operational Errors below for failed restore/parse details." : "";
+            b.A($"<div style=\"background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;\"><strong>Partial Coverage Warning:</strong> {c.Assessed} of {eligible} eligible projects assessed ({F1(c.CoveragePercent)}%) &mdash; {Html(CoverageGaps(c))}.{hint}</div>");
+        }
+
+        if (r.BaselineSummary is { } bs)
+        {
+            b.A($"<div style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:10px 14px;margin-bottom:16px;border-radius:4px;color:#1e40af;font-size:13px;\"><strong>Baseline Diff ({Html(bs.BaselinePath)}):</strong> <strong>{bs.NewCount}</strong> New &nbsp;|&nbsp; <strong>{bs.ExistingCount}</strong> Existing &nbsp;|&nbsp; <strong>{bs.ResolvedCount}</strong> Resolved{(bs.NewlyKevCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.NewlyKevCount}</strong> Newly KEV" : "")}</div>");
+        }
+
+        var s = r.Metrics.BySeverity;
+        b.A("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"8\" style=\"border-collapse:separate;margin:0 -8px 18px -8px;\"><tr>");
+        Kpi(b, "Critical", s.Critical.ToString(CultureInfo.InvariantCulture), "#dc2626", "#fef2f2");
+        Kpi(b, "High", s.High.ToString(CultureInfo.InvariantCulture), "#ea580c", "#fff7ed");
+        Kpi(b, "CISA KEV", r.Metrics.KnownExploitedFindings.ToString(CultureInfo.InvariantCulture), "#991b1b", "#fef2f2");
+        Kpi(b, "Quick Wins", $"{plan.QuickWins.Count} pkgs", "#15803d", "#f0fdf4");
+        Kpi(b, "Major Upgrades", $"{plan.MajorUpgrades.Count} pkgs", "#1d4ed8", "#eff6ff");
+        Kpi(b, "Coverage", F1(c.CoveragePercent) + "%", "#334155", "#f8fafc");
+        b.A("</tr></table>");
+
+        if (r.Findings.Count == 0)
+        {
+            b.A($"<div style=\"background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No actionable vulnerabilities found</strong> within scanned scope ({c.Assessed} assessed inventories) as of {Html(m.ScanTimestamp)}.</div>");
+        }
+        else
+        {
+            Bucket(b, "1. Quick Wins — Direct Patch & Minor Upgrades", "Low breaking-change risk; safe to prioritize immediately.", "#15803d", plan.QuickWins);
+            Bucket(b, "2. Planned Upgrades — Direct Major Version Jumps", "Major version bump required; review release notes for breaking API changes.", "#1d4ed8", plan.MajorUpgrades);
+            Bucket(b, "3. Transitive Dependencies & Unfixable Advisories", "Upgrade parent dependencies, add an explicit pin/override, or evaluate reachability.", "#6b21a8", plan.TransitiveOrUnfixable);
+        }
+
+        b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
+            .A("<h3 style=\"margin:0 0 8px 0;font-size:15px;color:#0f172a;\">Definition of Done</h3><ul style=\"margin:0 0 10px 0;padding-left:20px;\">")
+            .A("<li>Update affected package references and regenerate lockfiles/assets (<code>dotnet restore</code> / <code>npm install</code>).</li>")
+            .A("<li>Verify build and automated tests pass.</li>")
+            .A($"<li>Re-run <code>{ToolInfo.Name}</code> to confirm exit code <code>0</code>:</li></ul>")
+            .A($"<pre style=\"margin:0;padding:10px 12px;background:#0f172a;color:#e2e8f0;border-radius:4px;{Mono}font-size:12px;overflow-x:auto;\">{Html(plan.VerifyCommand)}</pre></div>");
+
+        if (r.Licenses is { } lic)
+        {
+            var lt = lic.ByTier;
+            b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")
+                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">License Inventory ({lic.TotalPackages} packages)</h3>")
+                .A($"<div style=\"font-size:12px;color:#334155;\">Permissive: <strong>{lt.Permissive}</strong> &nbsp;|&nbsp; Weak-Copyleft: <strong>{lt.WeakCopyleft}</strong> &nbsp;|&nbsp; Strong-Copyleft: <strong>{lt.StrongCopyleft}</strong> &nbsp;|&nbsp; Unknown: <strong>{lt.Unknown}</strong></div>");
+            if (lic.PolicyViolations is { Count: > 0 } viol)
+            {
+                b.A($"<div style=\"margin-top:8px;color:#991b1b;font-size:12px;\"><strong>License Policy Violations ({viol.Count}):</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;\">");
+                foreach (var v in viol)
+                {
+                    b.A($"<li><strong>[{Html(Upper(v.Tier))}]</strong> <code>{Html(v.Package)}@{Html(v.ResolvedVersion)}</code> ({Html(v.Ecosystem)}) &mdash; <code>{Html(v.License)}</code></li>");
+                }
+
+                b.A("</ul></div>");
+            }
+
+            b.A("</div>");
+        }
+
+        if (r.SuppressedFindings is { Count: > 0 } sup)
+        {
+            b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")
+                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#334155;\">Suppressed Findings ({sup.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;color:#475569;\">");
+            foreach (var x in sup)
+            {
+                b.A($"<li><code>{Html(x.Finding.Advisory.Id)}</code> on <code>{Html(x.Finding.Package.Name)}@{Html(x.Finding.Package.ResolvedVersion)}</code> — {Html(x.Reason)} (expires <code>{Html(x.Expires)}</code>{(x.Author is null ? "" : ", author: " + Html(x.Author))})</li>");
+            }
+
+            b.A("</ul></div>");
+        }
+
+        if (r.ExpiredSuppressions is { Count: > 0 } exp)
+        {
+            b.A("<div style=\"background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:12px 16px;margin-top:16px;color:#92400e;\">")
+                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;\">Expired Suppressions Warning ({exp.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            foreach (var x in exp)
+            {
+                b.A($"<li><strong>EXPIRED {Html(x.Expires)}</strong> (<code>{Html(x.Id)}</code>): {Html(x.Message)}</li>");
+            }
+
+            b.A("</ul></div>");
+        }
+
+        if (r.OperationalErrors.Count > 0)
+        {
+            b.A("<div style=\"background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:12px 16px;margin-top:16px;color:#991b1b;\">")
+                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;\">Operational Errors ({r.OperationalErrors.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            foreach (var e in r.OperationalErrors.Take(25))
+            {
+                b.A(string.IsNullOrEmpty(e.Scope)
+                    ? $"<li><code>[{Html(e.Code)}]</code> {Html(e.Message)}</li>"
+                    : $"<li><code>[{Html(e.Code)}]</code> <strong>{Html(e.Scope)}</strong>: {Html(e.Message)}</li>");
+            }
+
+            if (r.OperationalErrors.Count > 25) b.A($"<li>...and {r.OperationalErrors.Count - 25} more operational error(s)</li>");
+            b.A("</ul></div>");
+        }
+
+        b.A($"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;\">{Html(m.ScopeDisclaimer)}<br>{Html(m.AssessmentBoundary)}</div>")
+            .A("</div></div></body></html>\n");
+        return b.ToString();
+    }
+
+    private static void Kpi(StringBuilder b, string label, string value, string fg, string bg) =>
+        b.A($"<td width=\"16.6%\" style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;text-align:center;\">")
+            .A($"<div style=\"font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;font-weight:600;\">{Html(label)}</div>")
+            .A($"<div style=\"font-size:18px;font-weight:700;color:{fg};margin-top:2px;\">{Html(value)}</div></td>");
+
+    private static void Bucket(StringBuilder b, string title, string subtitle, string accent, List<ActionItem> items)
+    {
+        if (items.Count == 0) return;
+        b.A($"<h2 style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;border-bottom:2px solid {accent};padding-bottom:6px;\">{Html(title)} ({items.Count})</h2>")
+            .A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:12px;\">{Html(subtitle)}</div>");
+        foreach (var i in items)
+        {
+            var g = i.Group;
+            var (sevBg, sevFg) = g.MaxSeverity switch
+            {
+                Severities.Critical => ("#dc2626", "#ffffff"),
+                Severities.High => ("#ea580c", "#ffffff"),
+                Severities.Medium => ("#f59e0b", "#1f2937"),
+                Severities.Low => ("#0284c7", "#ffffff"),
+                _ => ("#64748b", "#ffffff"),
+            };
+            var sevText = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "");
+            const string Badge = "display:inline-block;font-weight:700;font-size:11px;padding:2px 8px;border-radius:4px;margin-right:6px;";
+            b.A("<div style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;overflow:hidden;\">")
+                .A("<div style=\"background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;\">")
+                .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
+            if (g.HasKev) b.A($"<span style=\"{Badge}background:#7f1d1d;color:#ffffff;\">CISA KEV</span>");
+            if (g.MaxEpss is { } e) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">EPSS {Pct0(e)}</span>");
+            if (i.UpgradeType is not "none")
+            {
+                var (ub, uf) = i.UpgradeType switch
+                {
+                    "patch" => ("#dcfce7", "#166534"),
+                    "minor" => ("#e0f2fe", "#075985"),
+                    "major" => ("#fef3c7", "#92400e"),
+                    _ => ("#f1f5f9", "#475569"),
+                };
+                b.A($"<span style=\"{Badge}background:{ub};color:{uf};\">{Html(Upper(i.UpgradeType))}</span>");
+            }
+
+            var target = g.TargetFix is null
+                ? "<span style=\"color:#991b1b;font-weight:600;\">No published fix</span>"
+                : $"<code style=\"background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:700;\">&gt;= {Html(g.TargetFix)}</code>";
+            b.A($"<div style=\"margin-top:6px;font-size:15px;\"><strong>{Html(g.Name)}</strong>");
+            if (g.BaselineStatus is { } st)
+            {
+                var (bb, bf) = st == "new" ? ("#fee2e2", "#991b1b") : ("#e2e8f0", "#475569");
+                b.A($" <span style=\"background:{bb};color:{bf};padding:1px 6px;border-radius:3px;font-size:11px;font-weight:700;\">{Html(Upper(st))}</span>");
+            }
+
+            b.A($" <span style=\"color:#64748b;font-size:12px;\">({Html(g.Ecosystem)} · {Html(g.Relationship)}{(i.IsDev ? " · dev" : "")})</span> &nbsp; <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:4px;\">{Html(g.ResolvedVersion)}</code> &rarr; {target}</div></div>");
+
+            b.A("<div style=\"padding:12px 14px;\">")
+                .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {g.AdvisoryCount} advisories ({Html(Chips(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
+            if (g.DependencyPath is { Count: > 0 } dp)
+            {
+                b.A($"<div style=\"margin-bottom:8px;font-size:12px;color:#475569;\"><strong>Introduced By:</strong> <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:3px;\">{Html(string.Join(" -> ", dp))}</code></div>");
+            }
+
+            if (i.Guidance.Length > 0) b.A($"<div style=\"margin-bottom:8px;font-size:13px;color:#334155;\"><strong>Action:</strong> {Html(i.Guidance)}</div>");
+            if (i.TopAdvisories.Count > 0)
+            {
+                b.A("<div style=\"margin-bottom:8px;\"><strong style=\"font-size:12px;color:#475569;\">Key Advisories:</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;font-size:13px;\">");
+                foreach (var a in i.TopAdvisories)
+                {
+                    var label = a.Cve is { } cve && cve != a.Id ? $"{a.Id} / {cve}" : a.Id;
+                    var link = a.Url is { } u
+                        ? $"<a href=\"{Html(u)}\" style=\"color:#2563eb;text-decoration:none;font-weight:600;\">{Html(label)}</a>"
+                        : $"<code>{Html(label)}</code>";
+                    b.A($"<li>{link} — {Html(Truncate(a.Summary, 150))}</li>");
+                }
+
+                b.A("</ul></div>");
+            }
+
+            b.A($"<div style=\"margin-bottom:8px;\"><strong style=\"font-size:12px;color:#475569;\">Affected Projects:</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;font-size:12px;{Mono}\">");
+            Projects(b, i.ProdProjects, isTest: false, 15);
+            Projects(b, i.TestProjects, isTest: true, 8);
+            b.A("</ul></div>");
+            if (i.FixCommands.Count > 0)
+            {
+                b.A($"<pre style=\"margin:8px 0 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:4px;{Mono}font-size:12px;overflow-x:auto;\">{string.Join("\n", i.FixCommands.Select(Html))}</pre>");
+            }
+
+            b.A("</div></div>");
+        }
+    }
+
+    private static void Projects(StringBuilder b, IReadOnlyList<ActionProject> projects, bool isTest, int max)
+    {
+        var badge = isTest ? " <span style=\"background:#f1f5f9;color:#64748b;padding:1px 5px;border-radius:3px;font-family:sans-serif;font-size:11px;\">test</span>" : "";
+        foreach (var p in projects.Take(max))
+        {
+            var ctx = p.Contexts.Count > 0 && !(p.Contexts.Count == 1 && p.Contexts[0] == ".") ? $" <span style=\"color:#64748b;\">[{Html(string.Join(", ", p.Contexts))}]</span>" : "";
+            b.A($"<li>{Html(p.ProjectPath)}{ctx}{badge}</li>");
+        }
+
+        if (projects.Count > max) b.A($"<li style=\"color:#64748b;font-family:sans-serif;\">...and {projects.Count - max} more {(isTest ? "test" : "production")} project(s)</li>");
+    }
+}
