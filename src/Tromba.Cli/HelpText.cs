@@ -19,12 +19,14 @@ internal static class HelpText
 
         TARGET
           A directory (scanned recursively; skips .git, node_modules, bin, obj, .vs, .idea) or a single
-          *.csproj / package.json. Default: current directory.
+          *.csproj / package.json / packages.config / yarn.lock / pnpm-lock.yaml. Default: current directory.
 
         INVENTORIES
-          NuGet: SDK-style *.csproj -> obj/project.assets.json (preferred) or packages.lock.json.
-          npm:   package.json -> npm-shrinkwrap.json (preferred) or package-lock.json (lockfileVersion 2/3).
-          Unsupported (reported, never silently skipped): packages.config, yarn.lock, pnpm-lock.yaml, npm lockfile v1.
+          NuGet: SDK-style *.csproj -> obj/project.assets.json (preferred) or packages.lock.json;
+                 legacy packages.config (flat list, every package reported as direct).
+          npm:   package.json -> npm-shrinkwrap.json, package-lock.json (lockfileVersion 2/3),
+                 pnpm-lock.yaml (lockfileVersion 5.x/6.x/9.x) or yarn.lock (classic v1 and Berry), first found wins.
+          Unsupported (reported, never silently skipped): npm lockfile v1, pnpm lockfile < 5.
 
         ADVISORY SOURCES
           --source <list>              Repeatable / comma-separated; multiple sources are merged. Default: osv.

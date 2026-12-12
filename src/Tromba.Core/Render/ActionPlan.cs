@@ -193,6 +193,16 @@ public sealed class ActionPlan
         var centralFiles = new SortedSet<string>(StringComparer.Ordinal);
         var addTo = new List<string>();
 
+        var legacy = g.Findings.SelectMany(f => f.Locations).Where(l => InventoryKind(l.InventoryPath) == "packages.config").Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (legacy.Count > 0)
+        {
+            // packages.config has no PackageReference to edit: NuGet 2 tooling updates the file and the packages/ folder.
+            cmds.AddRange(legacy.Take(5).Select(p => $"Update-Package {name} -Version {target} -ProjectName \"{Q(Path.GetFileNameWithoutExtension(p))}\"   # Package Manager Console"));
+            cmds.Add($"# or: nuget update <solution>.sln -Id {name} -Version {target}");
+            if (legacy.Count > 5) cmds.Add($"# ...and {legacy.Count - 5} more packages.config project(s)");
+            return (cmds, $"Legacy packages.config {upType} upgrade ({g.ResolvedVersion} -> {target}). packages.config lists every installed package, so bump it in place; consider migrating to PackageReference.");
+        }
+
         if (g.Relationship == DependencyRelationships.Direct)
         {
             var owners = projects.Where(p => m.Declaration(p.ProjectPath, Ecosystems.NuGet, g.Name) is not null).Select(p => p.ProjectPath).ToList();
@@ -253,6 +263,12 @@ public sealed class ActionPlan
         return (cmds, $"Transitive NuGet dependency. Prefer upgrading the parent package that pulls in {name}; otherwise pin {name} >= {target} as shown and re-run dotnet restore.");
     }
 
+    private static string InventoryKind(string inventoryPath)
+    {
+        var p = inventoryPath.Replace('\\', '/');
+        return p[(p.LastIndexOf('/') + 1)..].ToLowerInvariant();
+    }
+
     private static (IReadOnlyList<string>, string) Commands(PackageGroup g, string upType, List<ActionProject> projects)
     {
         var target = g.TargetFix;
@@ -294,6 +310,33 @@ public sealed class ActionPlan
         }
 
         var spec = g.LocalAlias is { Length: > 0 } alias ? $"{TerminalText.Sanitize(alias)}@npm:{name}@{target}" : $"{name}@{target}";
+        var kinds = g.Findings.SelectMany(f => f.Locations).Select(l => InventoryKind(l.InventoryPath)).ToHashSet(StringComparer.Ordinal);
+        if (kinds.Count == 1 && kinds.Single() is "pnpm-lock.yaml" or "yarn.lock")
+        {
+            var pnpm = kinds.Single() == "pnpm-lock.yaml";
+            var dir = projects.Count > 0 ? Dir(projects[0].ProjectPath) : ".";
+            var cd = dir == "." ? "" : $"cd \"{Q(dir)}\" && ";
+            if (g.Relationship == DependencyRelationships.Transitive)
+            {
+                return pnpm
+                    ? ([$"{cd}pnpm update --recursive {name}", $"// Or force it in package.json \"pnpm\": {{ \"overrides\": {{ \"{name}\": \">={target}\" }} }} then run: pnpm install"],
+                        $"Transitive pnpm dependency. Update the parent dependency or add a pnpm override >= {target} and regenerate pnpm-lock.yaml.")
+                    : ([$"{cd}yarn up -R {name}   # Yarn Berry; classic: yarn upgrade {name}", $"// Or force it in package.json \"resolutions\": {{ \"{name}\": \"^{target}\" }} then run: yarn install"],
+                        $"Transitive yarn dependency. Update the parent dependency or add a resolutions entry >= {target} and regenerate yarn.lock.");
+            }
+
+            var devFlag = g.IsDev == true ? (pnpm ? " --save-dev" : " --dev") : "";
+            // Workspace members are contexts of the root project: run the add inside the member directory.
+            var dirs = projects.SelectMany(p => p.Contexts.DefaultIfEmpty(".").Select(c => c is "." or "" ? Dir(p.ProjectPath) : Dir(p.ProjectPath) is "." ? c : Dir(p.ProjectPath) + "/" + c))
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var cmd = dirs.Take(3).Select(d => d is "." or "" ? $"{(pnpm ? "pnpm add" : "yarn add")}{devFlag} {spec}" : pnpm
+                ? $"pnpm --dir \"{Q(d)}\" add{devFlag} {spec}"
+                : $"cd \"{Q(d)}\" && yarn add{devFlag} {spec}").ToList();
+            if (dirs.Count > 3) cmd.Add($"# ...and {dirs.Count - 3} more location(s): {string.Join(", ", dirs.Skip(3).Select(Q))}");
+            var g2 = $"Direct {(pnpm ? "pnpm" : "yarn")} {upType} upgrade ({g.ResolvedVersion} -> {target}).";
+            return (cmd, upType == "major" ? g2 + " Review changelog for breaking changes before merging." : g2);
+        }
+
         if (g.Relationship == DependencyRelationships.Transitive)
         {
             var dir = projects.Count > 0 ? Dir(projects[0].ProjectPath) : ".";

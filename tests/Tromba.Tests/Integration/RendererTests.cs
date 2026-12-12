@@ -123,7 +123,7 @@ public sealed class RendererTests
         Assert.Equal("9.8", rule.GetProperty("properties").GetProperty("security-severity").GetString());
 
         var artifacts = run.GetProperty("artifacts").EnumerateArray().ToList();
-        Assert.Equal(5, artifacts.Count);
+        Assert.Equal(7, artifacts.Count);
         Assert.All(artifacts, a => Assert.Matches("^[0-9a-f]{64}$", a.GetProperty("hashes").GetProperty("sha-256").GetString()));
     }
 

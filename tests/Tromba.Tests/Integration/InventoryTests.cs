@@ -21,16 +21,15 @@ public class InventoryTests
         Assert.Equal(CoverageStatuses.Assessed, byPath["src/Worker/Worker.csproj"]);
         Assert.Equal(CoverageStatuses.Assessed, byPath["web/package.json"]);
         Assert.Equal(CoverageStatuses.Unassessed, byPath["src/NoRestore/NoRestore.csproj"]);
-        Assert.Equal(CoverageStatuses.Unsupported, byPath["legacy/Old/Old.csproj"]);
-        Assert.Equal(CoverageStatuses.Unsupported, byPath["legacy/Old/packages.config"]);
-        Assert.Equal(CoverageStatuses.Unsupported, byPath["yarn-app/yarn.lock"]);
+        Assert.Equal(CoverageStatuses.Assessed, byPath["legacy/Old/Old.csproj"]);           // via packages.config
+        Assert.Equal("legacy/Old/packages.config", r.Coverage.Items.Single(i => i.ProjectPath == "legacy/Old/Old.csproj").InventoryPath);
+        Assert.Equal(CoverageStatuses.Assessed, byPath["yarn-app/package.json"]);            // via yarn.lock
         Assert.Equal(CoverageStatuses.Unsupported, byPath["old-npm/package.json"]);
         Assert.Equal(CoverageStatuses.Failed, byPath["broken/package.json"]);
         Assert.DoesNotContain("web/packages/ui/package.json", byPath.Keys); // covered by workspace lockfile
-        Assert.DoesNotContain("yarn-app/package.json", byPath.Keys);         // already flagged via yarn.lock
         Assert.DoesNotContain(byPath.Keys, k => k.Contains("/bin/", StringComparison.Ordinal) || k.Contains("node_modules", StringComparison.Ordinal));
-        Assert.Equal(11, r.Coverage.Discovered);
-        Assert.Equal(45.5, r.Coverage.CoveragePercent);
+        Assert.Equal(10, r.Coverage.Discovered);
+        Assert.Equal(70.0, r.Coverage.CoveragePercent);
         Assert.Contains("dotnet restore", r.Coverage.Items.Single(i => i.Status == CoverageStatuses.Unassessed).Instructions, StringComparison.Ordinal);
 
         var err = Assert.Single(r.OperationalErrors);
@@ -58,7 +57,7 @@ public class InventoryTests
         Assert.Contains("legacy/Old/packages.config", excluded);
         Assert.Contains("web/package.json", excluded);
         Assert.All(r.Coverage.Items.Where(i => i.Status == CoverageStatuses.Excluded), i => Assert.StartsWith("excluded by --exclude-path", i.Reason, StringComparison.Ordinal));
-        Assert.DoesNotContain(r.Occurrences, o => o.Ecosystem == Ecosystems.Npm);
+        Assert.DoesNotContain(r.Occurrences, o => o.ProjectPath.StartsWith("web/", StringComparison.Ordinal) || o.ProjectPath.StartsWith("legacy/", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -162,8 +161,9 @@ public class InventoryTests
         Assert.Equal(1, single.Coverage.Assessed);
         Assert.Equal("Worker.csproj", single.Coverage.Items.Single().ProjectPath);
 
-        var unsupported = Discover(Path.Combine(TestSupport.Mixed, "yarn-app", "yarn.lock"));
-        Assert.Equal(CoverageStatuses.Unsupported, unsupported.Coverage.Items.Single().Status);
+        var yarn = Discover(Path.Combine(TestSupport.Mixed, "yarn-app", "yarn.lock"));
+        Assert.Equal(CoverageStatuses.Assessed, yarn.Coverage.Items.Single().Status);
+        Assert.Equal("package.json", yarn.Coverage.Items.Single().ProjectPath);
 
         Assert.Throws<TargetException>(() => Discover(Path.Combine(TestSupport.Mixed, "src", "Directory.Packages.props")));
         Assert.Throws<TargetException>(() => Discover(Path.Combine(TestSupport.Mixed, "does-not-exist")));
