@@ -31,6 +31,12 @@ public sealed class ScanOptions
     public bool HideUnreachable { get; set; }
     /// <summary>--ignore-unreachable-in-policy: unreachable findings do not fail severity/EPSS gates (KEV still does).</summary>
     public bool IgnoreUnreachableInPolicy { get; set; }
+    /// <summary>Package-health checks (--health): malicious, deprecated, unlisted, abandoned, typosquat.</summary>
+    public List<string> Health { get; set; } = [];
+    /// <summary>Abandonment threshold in days (--abandoned-after).</summary>
+    public int AbandonedAfterDays { get; set; } = global::Tromba.Health.PackageHealth.DefaultAbandonedAfterDays;
+    /// <summary>Health kinds that fail the policy (--fail-on-health).</summary>
+    public List<string> FailOnHealth { get; set; } = [];
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
@@ -114,6 +120,9 @@ public sealed class ScanOptions
         ReachabilitySymbols = ReachabilitySymbols,
         HideUnreachable = HideUnreachable,
         IgnoreUnreachableInPolicy = IgnoreUnreachableInPolicy,
+        Health = Health.Count > 0 ? [.. Health] : null,
+        AbandonedAfterDays = Health.Contains(HealthKinds.Abandoned) ? AbandonedAfterDays : 0,
+        FailOnHealth = FailOnHealth.Count > 0 ? [.. FailOnHealth] : null,
         ConfigPath = ConfigPath,
         FailOnKev = FailOnKev,
         FailOnEpss = FailOnEpss,

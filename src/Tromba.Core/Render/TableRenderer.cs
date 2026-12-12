@@ -86,6 +86,13 @@ public static class TableRenderer
                  + (lic.PolicyViolations is { Count: > 0 } lv ? "  " + Color($"violations {lv.Count}", "1;31") : ""));
         }
 
+        if (r.Health is { } health)
+        {
+            var hc = health.Counts;
+            Line($"Health:   {string.Join(", ", health.Checks)} | malicious {hc.Malicious}  deprecated {hc.Deprecated}  unlisted {hc.Unlisted}  abandoned {hc.Abandoned}  typosquat {hc.Typosquat}"
+                 + (health.PolicyViolations is { Count: > 0 } hv ? "  " + Color($"violations {hv.Count}", "1;31") : ""));
+        }
+
         Line();
 
         var findings = r.Findings;
@@ -190,6 +197,22 @@ public static class TableRenderer
             foreach (var v in viol)
             {
                 Line($"  [{v.Tier.ToUpperInvariant()}] {TerminalText.Sanitize($"{v.Ecosystem}:{v.Package}@{v.ResolvedVersion}")} - {TerminalText.Sanitize(v.License)} ({TerminalText.Sanitize(v.Reason)})");
+            }
+        }
+
+        if (r.Health?.Signals is { Count: > 0 } signals)
+        {
+            Line();
+            Line(Color($"Package health signals ({signals.Count}):", r.Health.PolicyViolations is { Count: > 0 } ? "1;31" : "1;33"));
+            var shownSignals = o.View == "detailed" ? signals : signals.Take(20).ToList();
+            foreach (var h in shownSignals)
+            {
+                Line($"  [{h.Kind.ToUpperInvariant()}] {TerminalText.Sanitize($"{h.Ecosystem}:{h.Package}@{h.ResolvedVersion}")} - {TerminalText.Sanitize(h.Message)}{(h.DevOnly ? " (dev only)" : "")}");
+            }
+
+            if (shownSignals.Count < signals.Count)
+            {
+                Line($"  ... {signals.Count - shownSignals.Count} more signal(s) not shown (use --view detailed).");
             }
         }
 

@@ -91,7 +91,14 @@ public static class SeverityNormalizer
             }
         }
 
-        foreach (var rec in records)
+        var recs = records as IReadOnlyCollection<AdvisoryRecord> ?? records.ToList();
+        // OpenSSF malicious-packages (OSV "MAL-" ids): installing the package is the compromise, whatever CVSS says.
+        if (recs.FirstOrDefault(r => IsMalicious(r.Id)) is { } mal)
+        {
+            return new SeverityInfo { Normalized = Severities.Critical, Source = FormatSource("MALICIOUS_PACKAGE", mal.Id) };
+        }
+
+        foreach (var rec in recs)
         {
             foreach (var s in rec.Severity) Consider(ParseCandidate(s.Type, s.Score, rec.Id));
             if (!string.IsNullOrEmpty(rec.DatabaseSeverity)) Consider(ParseCandidate("database_specific", rec.DatabaseSeverity, rec.Id));
@@ -105,6 +112,9 @@ public static class SeverityNormalizer
 
         return best;
     }
+
+    /// <summary>OSV malicious-package advisory id (OpenSSF malicious-packages feed).</summary>
+    public static bool IsMalicious(string? id) => id is not null && id.Trim().StartsWith("MAL-", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Tier first; within a tier prefer numeric score, higher score, presence of vector, then ordinal vector/source.</summary>
     internal static bool IsHigher(SeverityInfo a, SeverityInfo b)

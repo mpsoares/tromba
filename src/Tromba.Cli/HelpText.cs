@@ -104,6 +104,14 @@ internal static class HelpText
           --allow-license <ids>        Comma-separated SPDX ids exempt from --fail-on-license tiers. Per SPDX leaf:
                                        deny > allow > tier; OR passes if any branch passes, AND only if all do.
 
+        PACKAGE HEALTH (supply-chain signals advisories miss)
+          --health <checks>            all, none, or comma-separated: malicious (OSV MAL- advisories; also always
+                                       scored critical), deprecated, unlisted (NuGet unlisted / npm unpublished),
+                                       abandoned (no release for N days), typosquat (offline name heuristic).
+                                       deprecated/unlisted/abandoned query nuget.org / registry.npmjs.org (cached).
+          --abandoned-after <days>     Abandonment threshold. Default 730.
+          --fail-on-health <checks>    Signal kinds that fail the policy (enables those checks).
+
         CONFIGURATION
           --config <file>              Explicit config. Otherwise tromba.yaml, then .tromba.yaml, is searched from the
                                        target upward (stops at the repository root). CLI flags override config values.

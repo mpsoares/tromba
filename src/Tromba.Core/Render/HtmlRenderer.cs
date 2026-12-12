@@ -111,6 +111,28 @@ public static class HtmlRenderer
             b.A("</div>");
         }
 
+        if (r.Health is { } health)
+        {
+            var hc = health.Counts;
+            b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")
+                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">Package Health ({Html(string.Join(", ", health.Checks))})</h3>")
+                .A($"<div style=\"font-size:12px;color:#334155;\">Malicious: <strong>{hc.Malicious}</strong> &nbsp;|&nbsp; Deprecated: <strong>{hc.Deprecated}</strong> &nbsp;|&nbsp; Unlisted: <strong>{hc.Unlisted}</strong> &nbsp;|&nbsp; Abandoned: <strong>{hc.Abandoned}</strong> &nbsp;|&nbsp; Typosquat: <strong>{hc.Typosquat}</strong>{(health.PolicyViolations is { Count: > 0 } hv ? $" &nbsp;|&nbsp; <span style=\"color:#991b1b;\">Policy violations: <strong>{hv.Count}</strong></span>" : "")}</div>");
+            if (health.Signals.Count > 0)
+            {
+                b.A("<ul style=\"margin:6px 0 0 0;padding-left:18px;font-size:12px;color:#334155;\">");
+                foreach (var h in health.Signals.Take(100))
+                {
+                    var color = h.Severity is Severities.Critical or Severities.High ? "#991b1b" : h.Severity == Severities.Medium ? "#92400e" : "#475569";
+                    b.A($"<li><strong style=\"color:{color};\">[{Html(Upper(h.Kind))}]</strong> <code>{Html(h.Package)}@{Html(h.ResolvedVersion)}</code> ({Html(h.Ecosystem)}) &mdash; {Html(h.Message)}{(h.DevOnly ? " <em>(dev only)</em>" : "")}</li>");
+                }
+
+                if (health.Signals.Count > 100) b.A($"<li>...and {health.Signals.Count - 100} more</li>");
+                b.A("</ul>");
+            }
+
+            b.A("</div>");
+        }
+
         if (r.SuppressedFindings is { Count: > 0 } sup)
         {
             b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")

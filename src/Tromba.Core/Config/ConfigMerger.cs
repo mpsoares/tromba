@@ -176,6 +176,18 @@ public static class ConfigMerger
                 o.AllowLicenses = lic.AllowLicenses.Select(d => d.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             }
         }
+        if (cfg.Health is { } h)
+        {
+            if (!Set("--health") && h.Checks is { Count: > 0 }) o.Health = global::Tromba.Health.PackageHealth.ParseKinds(string.Join(',', h.Checks), "health.checks").Kinds ?? [];
+            if (!Set("--abandoned-after") && h.AbandonedAfterDays is { } days) o.AbandonedAfterDays = days;
+            if (!Set("--fail-on-health") && h.FailOn is { Count: > 0 })
+            {
+                o.FailOnHealth = global::Tromba.Health.PackageHealth.ParseKinds(string.Join(',', h.FailOn), "health.fail_on").Kinds ?? [];
+                // A gate needs its check: fail_on enables the named checks unless checks were given explicitly.
+                foreach (var k in o.FailOnHealth.Where(k => !o.Health.Contains(k, StringComparer.Ordinal)).ToList()) o.Health.Add(k);
+            }
+        }
+
         ApplyDerivedDefaults(o);
         return warnings;
     }
