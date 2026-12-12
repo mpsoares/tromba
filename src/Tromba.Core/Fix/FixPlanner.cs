@@ -1,0 +1,683 @@
+using Tromba.Model;
+using Tromba.Render;
+using Tromba.Versioning;
+
+namespace Tromba.Fix;
+
+public sealed record FixOptions
+{
+    /// <summary>Largest version jump applied automatically: patch | minor | major.</summary>
+    public string MaxUpgrade { get; init; } = "minor";
+    /// <summary>Pin / override transitive packages (CPM PackageVersion, explicit PackageReference, npm/pnpm overrides, yarn resolutions).</summary>
+    public bool Transitive { get; init; } = true;
+}
+
+/// <summary>One edit to one file.</summary>
+public sealed record FixChange(string Ecosystem, string Package, string From, string To, string File, string How);
+
+/// <summary>A fixable package the tool will not edit, with the reason and the commands a human can run.</summary>
+public sealed record FixManual(string Ecosystem, string Package, string Version, string? Target, string Reason, IReadOnlyList<string> Commands);
+
+/// <summary>A package left out by policy (no fix published, above --max-upgrade, transitive with --no-transitive).</summary>
+public sealed record FixSkip(string Ecosystem, string Package, string Version, string? Target, string Reason);
+
+/// <summary>A (package, vulnerable version, project) that must be gone after verification.</summary>
+public sealed record FixTarget(string Ecosystem, string Package, string ResolvedVersion, string ProjectPath);
+
+/// <summary>A verification command; <see cref="WorkingDirectory"/> is relative to the scan root.</summary>
+public sealed record VerifyStep(string Tool, IReadOnlyList<string> Args, string WorkingDirectory)
+{
+    public string Display => string.Join(' ', new[] { Tool }.Concat(Args.Select(a => a.Contains(' ', StringComparison.Ordinal) ? $"\"{a}\"" : a)));
+}
+
+public sealed class FixPlan
+{
+    public required string Root { get; init; }
+    public List<TextDoc> Files { get; } = [];
+    public List<FixChange> Changes { get; } = [];
+    public List<FixManual> Manual { get; } = [];
+    public List<FixSkip> Skipped { get; } = [];
+    public List<FixTarget> Targets { get; } = [];
+    public List<VerifyStep> Steps { get; } = [];
+    /// <summary>Generated files a verification run may rewrite (lockfiles, restore outputs); snapshotted for rollback.</summary>
+    public List<string> Snapshots { get; } = [];
+    public List<string> Notes { get; } = [];
+}
+
+/// <summary>
+/// Turns a scan's action plan into concrete file edits. Nothing is written here: the plan holds edited in-memory copies of
+/// each file and <see cref="FixExecutor"/> applies them. Versions are only ever raised; anything ambiguous (ranges, floating
+/// versions, multiply-defined properties, non-registry specs) becomes a manual item instead of a guess.
+/// </summary>
+public sealed class FixPlanner
+{
+    private static readonly string[] NpmSections = ["dependencies", "devDependencies", "optionalDependencies"];
+    private readonly string _root;
+    private readonly IManifestLocator _locator;
+    private readonly IReadOnlyList<PackageOccurrence> _occurrences;
+    private readonly FixOptions _opts;
+    private readonly Dictionary<string, TextDoc> _docs = new(StringComparer.Ordinal);
+    private readonly FixPlan _plan;
+    private readonly HashSet<string> _nugetProjects = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, string> _npmRoots = new(StringComparer.Ordinal);
+
+    private FixPlanner(string root, IManifestLocator locator, IReadOnlyList<PackageOccurrence> occurrences, FixOptions opts)
+    {
+        _root = root;
+        _locator = locator;
+        _occurrences = occurrences;
+        _opts = opts;
+        _plan = new FixPlan { Root = root };
+    }
+
+    public static FixPlan Build(AssessmentReport report, IReadOnlyList<PackageOccurrence> occurrences, FixOptions opts)
+    {
+        var target = Path.GetFullPath(report.Metadata.TargetPath);
+        var root = Path.TrimEndingDirectorySeparator(File.Exists(target) ? Path.GetDirectoryName(target)! : target);
+        var locator = FileManifestLocator.ForTarget(root) ?? throw new FixFileException($"target \"{report.Metadata.TargetPath}\" is not a local directory");
+        var p = new FixPlanner(root, locator, occurrences, opts);
+        p.Run(ActionPlan.Build(report, locator));
+        return p._plan;
+    }
+
+    private void Run(ActionPlan action)
+    {
+        foreach (var item in action.Items)
+        {
+            var g = item.Group;
+            if (g.TargetFix is null)
+            {
+                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, null, "no published fixed version"));
+                continue;
+            }
+
+            if (!Allowed(item.UpgradeType))
+            {
+                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, g.TargetFix,
+                    $"{(item.UpgradeType == "upgrade" ? "unclassified" : item.UpgradeType)} upgrade exceeds --max-upgrade {_opts.MaxUpgrade}"));
+                continue;
+            }
+
+            var locs = g.Findings.SelectMany(f => f.Locations)
+                .DistinctBy(l => (l.ProjectPath, l.Context, l.InventoryPath, l.LocalAlias, l.DependencyContext, l.DependencyPath is { Count: > 1 } dp ? dp[1] : ""))
+                .ToList();
+            try
+            {
+                if (g.Ecosystem == Ecosystems.NuGet)
+                {
+                    PlanNuGet(item, locs);
+                }
+                else
+                {
+                    PlanNpm(item, locs);
+                }
+            }
+            catch (FixFileException ex)
+            {
+                Manual(item, ex.Message);
+            }
+        }
+
+        foreach (var proj in _nugetProjects.Order(StringComparer.Ordinal))
+        {
+            _plan.Steps.Add(new VerifyStep("dotnet", ["restore", Path.GetFullPath(Path.Combine(_root, proj)), "--force-evaluate"], Dir(proj)));
+            _plan.Steps.Add(new VerifyStep("dotnet", ["build", Path.GetFullPath(Path.Combine(_root, proj)), "--no-restore", "-nologo", "-v", "q"], Dir(proj)));
+        }
+
+        foreach (var (dir, tool) in _npmRoots)
+        {
+            _plan.Steps.Add(tool switch
+            {
+                "pnpm" => new VerifyStep("pnpm", ["install", "--lockfile-only", "--ignore-scripts"], dir),
+                "yarn-berry" => new VerifyStep("yarn", ["install", "--mode=update-lockfile"], dir),
+                "yarn" => new VerifyStep("yarn", ["install", "--ignore-scripts", "--non-interactive"], dir),
+                _ => new VerifyStep("npm", ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"], dir),
+            });
+            if (tool == "yarn")
+            {
+                _plan.Notes.Add($"{dir}: Yarn classic has no lockfile-only mode; verification updates node_modules, which is not rolled back.");
+            }
+        }
+
+        // Restoring one project restores its whole ProjectReference closure, so every NuGet project's restore outputs are
+        // snapshotted; lockfiles of every touched npm root likewise.
+        if (_nugetProjects.Count > 0)
+        {
+            foreach (var proj in _occurrences.Where(o => o.Ecosystem == Ecosystems.NuGet).Select(o => o.ProjectPath).Distinct(StringComparer.Ordinal))
+            {
+                var d = Dir(proj);
+                _plan.Snapshots.Add(Join(d, "packages.lock.json"));
+                _plan.Snapshots.Add(Join(d, "obj/project.assets.json"));
+                _plan.Snapshots.Add(Join(d, "obj/project.nuget.cache"));
+                var stem = proj[(proj.LastIndexOf('/') + 1)..];
+                _plan.Snapshots.Add(Join(d, $"obj/{stem}.nuget.g.props"));
+                _plan.Snapshots.Add(Join(d, $"obj/{stem}.nuget.g.targets"));
+                _plan.Snapshots.Add(Join(d, $"obj/{stem}.nuget.dgspec.json"));
+            }
+        }
+
+        foreach (var dir in _npmRoots.Keys)
+        {
+            foreach (var f in new[] { "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock" })
+            {
+                _plan.Snapshots.Add(Join(dir, f));
+            }
+        }
+
+        _plan.Files.AddRange(_docs.Values.Where(d => d.Changed).OrderBy(d => d.RelativePath, StringComparer.Ordinal));
+        var dedup = _plan.Snapshots.Distinct(StringComparer.Ordinal).Except(_plan.Files.Select(f => f.RelativePath), StringComparer.Ordinal).ToList();
+        _plan.Snapshots.Clear();
+        _plan.Snapshots.AddRange(dedup);
+    }
+
+    private bool Allowed(string upgradeType) => (_opts.MaxUpgrade, upgradeType) switch
+    {
+        (_, "patch") => true,
+        ("minor" or "major", "minor") => true,
+        ("major", _) => true,
+        _ => false,
+    };
+
+    // ---------------------------------------------------------------- NuGet
+
+    private void PlanNuGet(ActionItem item, List<FindingLocation> locs)
+    {
+        var g = item.Group;
+        var target = g.TargetFix!;
+        var legacy = locs.Where(l => Kind(l.InventoryPath) == "packages.config").ToList();
+        if (legacy.Count > 0)
+        {
+            Manual(item, "packages.config project: NuGet 2 tooling must update packages.config and the packages/ folder together", item.FixCommands);
+            locs = locs.Except(legacy).ToList();
+        }
+
+        var directProjects = locs.Where(l => l.DependencyContext == DependencyRelationships.Direct).Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var handled = false;
+        var notDeclared = new List<string>();
+        foreach (var proj in directProjects)
+        {
+            var r = NuGetDirect(g, proj, target);
+            if (r == Outcome.NotDeclared)
+            {
+                notDeclared.Add(proj);
+                continue;
+            }
+
+            if (r is Outcome.Changed or Outcome.Already)
+            {
+                handled = true;
+                _nugetProjects.Add(proj);
+                _plan.Targets.Add(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+            }
+        }
+
+        // A direct location with no declaration in the csproj or Directory.Build.* inherits it through a ProjectReference.
+        if (notDeclared.Count > 0 && !handled)
+        {
+            Manual(item, $"no PackageReference for {g.Name} found in {string.Join(", ", notDeclared)} or its Directory.Build.props/targets", item.FixCommands);
+        }
+
+        var transitive = locs.Where(l => l.DependencyContext != DependencyRelationships.Direct && !directProjects.Contains(l.ProjectPath, StringComparer.Ordinal)).ToList();
+        if (transitive.Count == 0)
+        {
+            return;
+        }
+
+        if (!_opts.Transitive)
+        {
+            _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, target, "transitive (--no-transitive)"));
+            return;
+        }
+
+        // Root projects reach the package through a package (path[1] is "Pkg@ver"), not through another project.
+        var roots = transitive.Where(l => l.DependencyPath is not { Count: > 1 } dp || dp[1].Contains('@', StringComparison.Ordinal))
+            .Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (roots.Count == 0)
+        {
+            roots = transitive.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        }
+
+        foreach (var proj in roots)
+        {
+            NuGetPin(g, proj, target);
+            _nugetProjects.Add(proj);
+            _plan.Targets.Add(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+        }
+    }
+
+    private enum Outcome
+    {
+        Changed,
+        Already,
+        Manual,
+        NotDeclared,
+    }
+
+    private Outcome NuGetDirect(PackageGroup g, string proj, string target)
+    {
+        var candidates = new List<string> { proj };
+        if (Nearest(proj, "Directory.Build.props") is { } dbp) candidates.Add(dbp);
+        if (Nearest(proj, "Directory.Build.targets") is { } dbt) candidates.Add(dbt);
+        foreach (var file in candidates)
+        {
+            var doc = Doc(file);
+            if (MsBuildText.Tag(doc.Text, "PackageReference", g.Name) is not { } tag)
+            {
+                continue;
+            }
+
+            var slot = MsBuildText.ItemVersion(doc.Text, tag, "PackageReference");
+            if (slot is null)
+            {
+                if (_locator.CentralPackagesFile(proj) is not { } props)
+                {
+                    ManualG(g, $"{file}: PackageReference {g.Name} has no Version and no Directory.Packages.props applies");
+                    return Outcome.Manual;
+                }
+
+                return Central(g, props, proj, target, insert: false, how: "central PackageVersion");
+            }
+
+            return Slot(g, doc, slot, proj, target, $"PackageReference {slot.Kind}");
+        }
+
+        return Outcome.NotDeclared;
+    }
+
+    private void NuGetPin(PackageGroup g, string proj, string target)
+    {
+        if (_locator.CentralPackagesFile(proj) is { } props)
+        {
+            var pinning = PinningState(proj, props);
+            if (pinning == "false")
+            {
+                // Transitive pinning explicitly disabled: promote the package to a (version-less) direct reference instead.
+                var csproj = Doc(proj);
+                if (MsBuildText.Tag(csproj.Text, "PackageReference", g.Name) is null)
+                {
+                    csproj.Text = MsBuildText.InsertItem(csproj.Text, "PackageReference", g.Name, $"<PackageReference Include=\"{g.Name}\" />");
+                    _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, g.ResolvedVersion, target, proj, "add PackageReference (CentralPackageTransitivePinningEnabled is false)"));
+                }
+
+                Central(g, props, proj, target, insert: true, how: "central PackageVersion");
+                return;
+            }
+
+            Central(g, props, proj, target, insert: true, how: "central PackageVersion (transitive pin)");
+            if (pinning is null)
+            {
+                var doc = Doc(props);
+                var before = doc.Text;
+                doc.Text = MsBuildText.SetOrAddProperty(doc.Text, "CentralPackageTransitivePinningEnabled", "true");
+                if (!string.Equals(before, doc.Text, StringComparison.Ordinal))
+                {
+                    _plan.Changes.Add(new FixChange(g.Ecosystem, "(property)", "", "true", props, "enable CentralPackageTransitivePinningEnabled"));
+                }
+            }
+
+            return;
+        }
+
+        var c = Doc(proj);
+        if (MsBuildText.Tag(c.Text, "PackageReference", g.Name) is { } existing && MsBuildText.ItemVersion(c.Text, existing, "PackageReference") is { } slot)
+        {
+            Slot(g, c, slot, proj, target, "PackageReference Version (pin)");
+            return;
+        }
+
+        c.Text = MsBuildText.InsertItem(c.Text, "PackageReference", g.Name, $"<PackageReference Include=\"{g.Name}\" Version=\"{target}\" />");
+        _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, g.ResolvedVersion, target, proj, "add PackageReference (transitive pin)"));
+    }
+
+    /// <summary>"true" | "false" | null (not set) for CentralPackageTransitivePinningEnabled across the files that can define it.</summary>
+    private string? PinningState(string proj, string props)
+    {
+        var files = new List<string> { props, proj };
+        if (Nearest(proj, "Directory.Build.props") is { } dbp) files.Add(dbp);
+        foreach (var f in files)
+        {
+            var defs = MsBuildText.PropertyDefinitions(Doc(f).Text, "CentralPackageTransitivePinningEnabled");
+            if (defs.Count > 0)
+            {
+                return defs[^1].Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
+            }
+        }
+
+        return null;
+    }
+
+    private Outcome Central(PackageGroup g, string props, string proj, string target, bool insert, string how)
+    {
+        var doc = Doc(props);
+        if (MsBuildText.Tag(doc.Text, "PackageVersion", g.Name) is { } tag)
+        {
+            if (MsBuildText.ItemVersion(doc.Text, tag, "PackageVersion") is not { } slot)
+            {
+                ManualG(g, $"{props}: PackageVersion {g.Name} has no Version");
+                return Outcome.Manual;
+            }
+
+            return Slot(g, doc, slot, proj, target, how);
+        }
+
+        if (!insert)
+        {
+            ManualG(g, $"{props}: no PackageVersion for {g.Name}");
+            return Outcome.Manual;
+        }
+
+        doc.Text = MsBuildText.InsertItem(doc.Text, "PackageVersion", g.Name, $"<PackageVersion Include=\"{g.Name}\" Version=\"{target}\" />");
+        _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, g.ResolvedVersion, target, props, "add " + how));
+        return Outcome.Changed;
+    }
+
+    private Outcome Slot(PackageGroup g, TextDoc doc, VersionSlot slot, string proj, string target, string how)
+    {
+        if (MsBuildText.PropertyReference(slot.Value) is { } prop)
+        {
+            var files = new List<string> { doc.RelativePath };
+            if (Nearest(proj, "Directory.Build.props") is { } dbp) files.Add(dbp);
+            if (_locator.CentralPackagesFile(proj) is { } props) files.Add(props);
+            foreach (var f in files.Distinct(StringComparer.Ordinal))
+            {
+                var pd = Doc(f);
+                var defs = MsBuildText.PropertyDefinitions(pd.Text, prop);
+                if (defs.Count == 0)
+                {
+                    continue;
+                }
+
+                if (defs.Count > 1)
+                {
+                    ManualG(g, $"{f}: property {prop} is defined {defs.Count} times (conditional versions are not edited)");
+                    return Outcome.Manual;
+                }
+
+                return Literal(g, pd, defs[0], target, $"property $({prop})");
+            }
+
+            ManualG(g, $"{doc.RelativePath}: property $({prop}) used by {g.Name} is not defined in a file this tool edits");
+            return Outcome.Manual;
+        }
+
+        return Literal(g, doc, slot, target, how);
+    }
+
+    private Outcome Literal(PackageGroup g, TextDoc doc, VersionSlot slot, string target, string how)
+    {
+        var current = slot.Value.Trim();
+        if (!MsBuildText.IsLiteralVersion(current))
+        {
+            ManualG(g, $"{doc.RelativePath}: version \"{current}\" of {g.Name} is a range or floating version");
+            return Outcome.Manual;
+        }
+
+        if (SemVer.Compare(current, target) >= 0)
+        {
+            return Outcome.Already;
+        }
+
+        doc.Text = MsBuildText.SetSlot(doc.Text, slot, target);
+        _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, current, target, doc.RelativePath, how));
+        return Outcome.Changed;
+    }
+
+    // ---------------------------------------------------------------- npm
+
+    private void PlanNpm(ActionItem item, List<FindingLocation> locs)
+    {
+        var g = item.Group;
+        var target = g.TargetFix!;
+        var directEdited = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var loc in locs.Where(l => l.DependencyContext == DependencyRelationships.Direct))
+        {
+            var tool = Tool(loc.InventoryPath);
+            if (!loc.ProjectPath.EndsWith("package.json", StringComparison.Ordinal))
+            {
+                Manual(item, $"{loc.InventoryPath}: lockfile scanned without a package.json", item.FixCommands);
+                continue;
+            }
+
+            var manifest = loc.Context is "." or "" ? loc.ProjectPath : Join(Join(Dir(loc.ProjectPath), loc.Context), "package.json");
+            var key = loc.LocalAlias ?? g.Name;
+            var doc = Doc(manifest);
+            var root = JsonText.Parse(doc.Text);
+            JsonText.Str? spec = null;
+            foreach (var section in NpmSections)
+            {
+                if (JsonText.Find(root, [section])?.Get(key)?.Value is JsonText.Str s)
+                {
+                    spec = s;
+                    break;
+                }
+            }
+
+            if (spec is null)
+            {
+                Manual(item, $"{manifest}: {key} is not declared in dependencies/devDependencies/optionalDependencies", item.FixCommands);
+                continue;
+            }
+
+            Track(loc, tool, g);
+            directEdited.Add(manifest + "\n" + g.Name);
+            if (NpmSpec.AtLeast(NpmSpec.FloorVersion(spec.Value), target))
+            {
+                continue;
+            }
+
+            var rewritten = NpmSpec.Rewrite(spec.Value, target);
+            if (rewritten is null)
+            {
+                Manual(item, $"{manifest}: spec \"{spec.Value}\" for {key} is not a plain version or ^/~ range", item.FixCommands);
+                continue;
+            }
+
+            doc.Text = JsonText.ReplaceString(doc.Text, spec, rewritten);
+            _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, spec.Value, rewritten, manifest, "dependency spec"));
+        }
+
+        var transitive = locs.Where(l => l.DependencyContext != DependencyRelationships.Direct).ToList();
+        if (transitive.Count == 0)
+        {
+            return;
+        }
+
+        if (!_opts.Transitive)
+        {
+            _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, target, "transitive (--no-transitive)"));
+            return;
+        }
+
+        foreach (var loc in transitive.DistinctBy(l => (l.ProjectPath, l.InventoryPath)))
+        {
+            var tool = Tool(loc.InventoryPath);
+            if (!loc.ProjectPath.EndsWith("package.json", StringComparison.Ordinal))
+            {
+                Manual(item, $"{loc.InventoryPath}: lockfile scanned without a package.json", item.FixCommands);
+                continue;
+            }
+
+            var manifest = loc.ProjectPath;
+            var doc = Doc(manifest);
+            var root = JsonText.Parse(doc.Text);
+            if (NpmSections.Append("peerDependencies").Any(s => JsonText.Find(root, [s])?.Get(g.Name) is not null))
+            {
+                if (!directEdited.Contains(manifest + "\n" + g.Name))
+                {
+                    Manual(item, $"{manifest}: {g.Name} is also a direct dependency; an override would conflict with it", item.FixCommands);
+                }
+
+                continue;
+            }
+
+            string[] path;
+            string key;
+            switch (tool)
+            {
+                case "pnpm":
+                    if (File.Exists(Full(Join(Dir(loc.InventoryPath), "pnpm-workspace.yaml")))
+                        && File.ReadAllLines(Full(Join(Dir(loc.InventoryPath), "pnpm-workspace.yaml"))).Any(l => l.StartsWith("overrides:", StringComparison.Ordinal)))
+                    {
+                        Manual(item, $"{Join(Dir(loc.InventoryPath), "pnpm-workspace.yaml")} declares overrides; add {g.Name}@{g.ResolvedVersion}: {target} there", item.FixCommands);
+                        continue;
+                    }
+
+                    path = ["pnpm", "overrides"];
+                    key = $"{g.Name}@{g.ResolvedVersion}";
+                    break;
+                case "yarn" or "yarn-berry":
+                    var versions = _occurrences.Where(o => o.InventoryPath == loc.InventoryPath && o.Name == g.Name).Select(o => o.ResolvedVersion).Distinct(StringComparer.Ordinal).Count();
+                    if (versions > 1)
+                    {
+                        Manual(item, $"{loc.InventoryPath}: {versions} versions of {g.Name} are installed; a single resolutions entry would force all of them", item.FixCommands);
+                        continue;
+                    }
+
+                    path = ["resolutions"];
+                    key = g.Name;
+                    break;
+                default:
+                    path = ["overrides"];
+                    key = $"{g.Name}@{g.ResolvedVersion}";
+                    break;
+            }
+
+            var obj = JsonText.Find(root, path);
+            var existing = obj?.Get(key) ?? obj?.Get(g.Name);
+            if (existing is not null)
+            {
+                if (existing.Value is not JsonText.Str es || NpmSpec.FloorVersion(es.Value) is null)
+                {
+                    Manual(item, $"{manifest}: existing {string.Join('.', path)} entry \"{existing.Key}\" is not a plain version", item.FixCommands);
+                    continue;
+                }
+
+                Track(loc, tool, g);
+                if (NpmSpec.AtLeast(NpmSpec.FloorVersion(es.Value), target))
+                {
+                    continue;
+                }
+
+                doc.Text = JsonText.ReplaceString(doc.Text, es, target);
+                _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, es.Value, target, manifest, $"{string.Join('.', path)}[\"{existing.Key}\"]"));
+                continue;
+            }
+
+            Track(loc, tool, g);
+            doc.Text = JsonText.SetString(doc.Text, path, key, target);
+            _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, g.ResolvedVersion, target, manifest, $"add {string.Join('.', path)}[\"{key}\"]"));
+        }
+    }
+
+    private void Track(FindingLocation loc, string tool, PackageGroup g)
+    {
+        _npmRoots[Dir(loc.InventoryPath)] = tool;
+        var t = new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, loc.ProjectPath);
+        if (!_plan.Targets.Contains(t))
+        {
+            _plan.Targets.Add(t);
+        }
+    }
+
+    private string Tool(string inventoryPath) => Kind(inventoryPath) switch
+    {
+        "pnpm-lock.yaml" => "pnpm",
+        "yarn.lock" => IsBerry(inventoryPath) ? "yarn-berry" : "yarn",
+        _ => "npm",
+    };
+
+    private bool IsBerry(string lockRel)
+    {
+        try
+        {
+            using var r = new StreamReader(Full(lockRel));
+            for (var i = 0; i < 20 && r.ReadLine() is { } line; i++)
+            {
+                if (line.StartsWith("__metadata:", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private void Manual(ActionItem item, string reason, IReadOnlyList<string>? commands = null) =>
+        _plan.Manual.Add(new FixManual(item.Group.Ecosystem, item.Group.Name, item.Group.ResolvedVersion, item.Group.TargetFix, reason, commands ?? item.FixCommands));
+
+    private void ManualG(PackageGroup g, string reason) =>
+        _plan.Manual.Add(new FixManual(g.Ecosystem, g.Name, g.ResolvedVersion, g.TargetFix, reason, []));
+
+    private TextDoc Doc(string relative)
+    {
+        var rel = Normalize(relative);
+        if (!_docs.TryGetValue(rel, out var doc))
+        {
+            _docs[rel] = doc = TextDoc.Load(rel, Full(rel));
+        }
+
+        return doc;
+    }
+
+    private string Full(string relative)
+    {
+        var full = Path.GetFullPath(Path.Combine(_root, Normalize(relative)));
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!full.StartsWith(_root + Path.DirectorySeparatorChar, cmp))
+        {
+            throw new FixFileException($"{relative}: outside the scan root");
+        }
+
+        return full;
+    }
+
+    private string? Nearest(string projectRel, string fileName)
+    {
+        for (var d = Dir(Normalize(projectRel)); ; d = Dir(d))
+        {
+            var candidate = Join(d, fileName);
+            if (File.Exists(Full(candidate)))
+            {
+                return candidate;
+            }
+
+            if (d is "" or ".")
+            {
+                return null;
+            }
+        }
+    }
+
+    private static string Kind(string inventoryPath)
+    {
+        var p = inventoryPath.Replace('\\', '/');
+        return p[(p.LastIndexOf('/') + 1)..].ToLowerInvariant();
+    }
+
+    private static string Normalize(string path)
+    {
+        var p = path.Replace('\\', '/');
+        while (p.StartsWith("./", StringComparison.Ordinal))
+        {
+            p = p[2..];
+        }
+
+        return p.TrimStart('/');
+    }
+
+    internal static string Dir(string path)
+    {
+        var p = Normalize(path);
+        var i = p.LastIndexOf('/');
+        return i <= 0 ? "" : p[..i];
+    }
+
+    internal static string Join(string dir, string name) => dir is "" or "." ? name : dir.TrimEnd('/') + "/" + name;
+}

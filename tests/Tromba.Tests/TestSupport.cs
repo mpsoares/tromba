@@ -26,6 +26,7 @@ internal static class TestSupport
         HttpHandler = new MockHttpHandler((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new InvalidOperationException("network access attempted in test"))),
         Delay = (_, _) => Task.CompletedTask,
         RestoreRunnerFactory = (_, _) => new FakeRestoreRunner(_ => throw new InvalidOperationException("real dotnet restore attempted in test")),
+        ToolRunnerFactory = () => throw new InvalidOperationException("real fix verification tool attempted in test"),
     };
 
     /// <summary>Scripted restore runner: the callback decides what a restore of each project does.</summary>
