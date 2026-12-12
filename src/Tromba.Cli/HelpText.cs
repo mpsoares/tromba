@@ -12,6 +12,8 @@ internal static class HelpText
           tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,
                                              with --no-tui, or with explicit output flags (--format, --output, ...)
           tromba tui [target] [options]      always the interactive UI
+          tromba ado pr-comment --body <file> [--report <report.json>] [--status] [options]
+                                             upsert one PR comment thread (+ optional PR status) in Azure DevOps
           (`scan` on an interactive terminal also opens the UI and runs immediately; --tui forces that, even with
           output flags. The UI enables the per-user disk cache unless --no-cache / TROMBA_NO_CACHE.)
           tromba -h | --help
@@ -52,6 +54,8 @@ internal static class HelpText
                                        sarif | csv | cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
                                        pr-comment: compact gate + baseline delta + top actions for a PR comment.
           --output <file>              Write atomically to <file> instead of stdout.
+          --emit <format>=<file>       Also write <format> to <file> from the same scan (repeatable), e.g.
+                                       --format json --output r.json --emit sarif=r.sarif --emit markdown=r.md
           --split-by service|package   One work-item report per service or package version, plus an index
           --output-dir <dir>           (index.md, or index.html for html); both flags required together.
                                        Default format with --split-by: action-md. Not with --output, cyclonedx-json or pr-comment.

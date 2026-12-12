@@ -34,3 +34,14 @@ jobs:
           dotnet publish src/Tromba.Cli -c Release -r "$rid" --self-contained true -p:PublishSingleFile=true -o publish
           ./publish/tromba --version
       - run: dotnet pack src/Tromba.Cli -c Release -o artifacts
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (no push)
+        run: docker build --build-arg VERSION=0.0.0-ci -t tromba:ci .
+      - name: Smoke test (runs, non-root user set)
+        run: |
+          docker run --rm tromba:ci --version
+          test "$(docker image inspect tromba:ci --format '{{.Config.User}}')" != ""
