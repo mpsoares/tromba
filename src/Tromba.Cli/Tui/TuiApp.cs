@@ -362,7 +362,20 @@ public sealed partial class TuiApp
 
     // ------------------------------------------------------------------ keys
 
-    private static bool IsCtrl(ConsoleKeyInfo k, ConsoleKey key) => k.Key == key && (k.Modifiers & ConsoleModifiers.Control) != 0;
+    /// <summary>
+    /// Ctrl+letter chord. Matches the decoded key plus Control modifier, and also the raw control character (Ctrl+S = 0x13):
+    /// some hosts (ConPTY without win32-input-mode, IME layers, multiplexers) deliver the character with no modifier or with
+    /// <c>ConsoleKey</c> 0, so relying on the modifier alone silently drops the chord.
+    /// </summary>
+    public static bool IsCtrl(ConsoleKeyInfo k, ConsoleKey key) =>
+        (k.Key == key && (k.Modifiers & ConsoleModifiers.Control) != 0)
+        || (key is >= ConsoleKey.A and <= ConsoleKey.Z && k.KeyChar == (char)(key - ConsoleKey.A + 1) && k.Key is not (ConsoleKey.Tab or ConsoleKey.Enter or ConsoleKey.Backspace));
+
+    /// <summary>
+    /// Save chord: Ctrl+S, or F2 for hosts that swallow Ctrl+S (IDE terminals bind it to "save file"; terminals with XON/XOFF
+    /// flow control treat it as "stop output").
+    /// </summary>
+    public static bool IsSave(ConsoleKeyInfo k) => k.Key == ConsoleKey.F2 || IsCtrl(k, ConsoleKey.S);
 
     /// <summary>Printable input only: drops NUL, control characters and Alt/Ctrl chords (Windows delivers Ctrl+S as '\u0013').</summary>
     public static bool IsPrintable(ConsoleKeyInfo k) =>
@@ -400,7 +413,7 @@ public sealed partial class TuiApp
         if (ConfirmSave)
         {
             ConfirmSave = false;
-            if (k.KeyChar is 'y' or 'Y')
+            if (k.KeyChar is 'y' or 'Y' || k.Key == ConsoleKey.Enter || IsSave(k))
             {
                 try
                 {
@@ -408,7 +421,8 @@ public sealed partial class TuiApp
                     ConfigError = null;
                     ConfigNotice = $"Saved configuration to {path} (comments preserved)";
                 }
-                catch (Exception ex) when (ex is UsageException or ConfigException or IOException or UnauthorizedAccessException or FormatException)
+                catch (Exception ex) when (ex is UsageException or ConfigException or IOException or UnauthorizedAccessException or FormatException
+                                               or ArgumentException or NotSupportedException or System.Security.SecurityException)
                 {
                     ConfigError = "save failed: " + ex.Message;
                 }
@@ -428,7 +442,7 @@ public sealed partial class TuiApp
             return;
         }
 
-        if (IsCtrl(k, ConsoleKey.S))
+        if (IsSave(k))
         {
             ConfirmSave = true;
             ConfigNotice = null;
@@ -578,6 +592,12 @@ public sealed partial class TuiApp
                 return;
         }
 
+        if (IsSave(k))
+        {
+            OpenExport(TuiScreen.Results);
+            return;
+        }
+
         switch (k.KeyChar)
         {
             case 'q': Quit = true; return;
@@ -672,6 +692,12 @@ public sealed partial class TuiApp
             case ConsoleKey.F1: ShowHelp = true; return;
         }
 
+        if (IsSave(k))
+        {
+            OpenExport(TuiScreen.Detail);
+            return;
+        }
+
         switch (k.KeyChar)
         {
             case 'q': Screen = TuiScreen.Results; return;
@@ -711,7 +737,7 @@ public sealed partial class TuiApp
     private void SuppressKey(ConsoleKeyInfo k)
     {
         const int saveIndex = 5;
-        if (IsCtrl(k, ConsoleKey.S))
+        if (IsSave(k))
         {
             PerformSuppress();
             return;
@@ -823,6 +849,12 @@ public sealed partial class TuiApp
 
     private void ExportKey(ConsoleKeyInfo k)
     {
+        if (IsSave(k))
+        {
+            PerformExport();
+            return;
+        }
+
         switch (k.Key)
         {
             case ConsoleKey.Escape:

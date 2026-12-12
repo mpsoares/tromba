@@ -63,7 +63,7 @@ public sealed partial class TuiApp
         var status = Toast is null ? "" : ToastError ? _theme.Error(S(Toast)) : _theme.Ok(S(Toast));
         if (Screen == TuiScreen.Config && ConfirmSave)
         {
-            status = _theme.Warn($"Save configuration to {S(Form.ResolveSavePath())}? Comments are preserved. (y/N)");
+            status = _theme.Warn($"Save configuration to {S(Form.ResolveSavePath())}? Comments are preserved. Enter/y: save  Esc/n: cancel");
         }
 
         lines.Add(Pad(status, width));
@@ -80,13 +80,13 @@ public sealed partial class TuiApp
 
         return Screen switch
         {
-            TuiScreen.Config => " ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
+            TuiScreen.Config => " ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
             TuiScreen.Scanning => " Esc: cancel scan   Ctrl+C: quit",
             TuiScreen.Results when Searching => " type to search  Enter: keep  Esc: clear  ↑↓: move",
-            TuiScreen.Results => " ↑↓ Enter: detail  Tab/1-3: tabs  v: severity  f/u/w/p/t/d/k/o: filters  g: group  s: sort  /: search  x: reset  e: export  r: rerun  c: config  ?: help  q: quit",
-            TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  s: suppress  e: export  Esc: back  ?: help",
-            TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S: save  Esc: cancel",
-            _ => " ←→: format  type: path  Enter: export  Esc: cancel",
+            TuiScreen.Results => " ↑↓ Enter: detail  Tab/1-3: tabs  v: severity  f/u/w/p/t/d/k/o: filters  g: group  s: sort  /: search  x: reset  e/Ctrl+S: export  r: rerun  c: config  ?: help  q: quit",
+            TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  s: suppress  e/Ctrl+S: export  Esc: back  ?: help",
+            TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S/F2: save  Esc: cancel",
+            _ => " ←→: format  type: path  Enter/Ctrl+S: export  Esc: cancel",
         };
     }
 
@@ -97,7 +97,7 @@ public sealed partial class TuiApp
         _theme.Accent("Configuration"),
         "  ↑/↓, Tab/Shift+Tab   move between fields          Space, ←/→   toggle a checkbox or cycle a choice",
         "  typing / Backspace   edit text (Ctrl+U clears)     Enter        run scan (toggles on checkbox/choice)",
-        "  F5 or Ctrl+R         run scan from any field       Ctrl+S       save to the repository config (asks first)",
+        "  F5 or Ctrl+R         run scan from any field       Ctrl+S / F2  save to the repository config (asks first)",
         "  Esc                  back to the last results",
         "",
         _theme.Accent("Results"),
