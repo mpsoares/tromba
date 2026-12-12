@@ -146,9 +146,9 @@ public static class MarkdownRenderer
         return b.ToString();
     }
 
-    public static string RenderAction(AssessmentReport r)
+    public static string RenderAction(AssessmentReport r, IManifestLocator? manifests = null)
     {
-        var plan = ActionPlan.Build(r);
+        var plan = ActionPlan.Build(r, manifests);
         var b = new StringBuilder();
         var m = r.Metadata;
         var title = ScopeTitle(m.TargetPath);
@@ -209,12 +209,12 @@ public static class MarkdownRenderer
     /// remediation actions, and the rest of the queue folded into a details block. Bounded output: a PR comment is read in a
     /// review, not archived, so lists are capped and the full report is the place for everything else.
     /// </summary>
-    public static string RenderPrComment(AssessmentReport r)
+    public static string RenderPrComment(AssessmentReport r, IManifestLocator? manifests = null)
     {
         const int TopActions = 5;
         const int MaxListed = 10;
         const int MaxFolded = 40;
-        var plan = ActionPlan.Build(r);
+        var plan = ActionPlan.Build(r, manifests);
         var b = new StringBuilder();
         var m = r.Metadata;
         var o = m.EffectiveOptions;

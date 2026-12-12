@@ -164,7 +164,7 @@ public static class SplitReports
         {
             var findings = grouped[key];
             var sub = Scoped(report, key, findings);
-            var plan = ActionPlan.Build(sub);
+            var plan = ActionPlan.Build(sub, settings.Manifests);
             var data = ReportFormats.Render(sub, format, settings with { UseColor = false });
 
             var baseSlug = SafeFileSlug(key);

@@ -15,9 +15,9 @@ public static class HtmlRenderer
 
     private static StringBuilder A(this StringBuilder b, string s) => b.Append(s);
 
-    public static string Render(AssessmentReport r)
+    public static string Render(AssessmentReport r, IManifestLocator? manifests = null)
     {
-        var plan = ActionPlan.Build(r);
+        var plan = ActionPlan.Build(r, manifests);
         var b = new StringBuilder();
         var m = r.Metadata;
         var title = $"{ToolInfo.Name} Security Remediation Plan" + (ScopeTitle(m.TargetPath) is { Length: > 0 } t ? " — " + t : "");

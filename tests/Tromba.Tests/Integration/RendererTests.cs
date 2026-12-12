@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Web;
 using Tromba.Cli;
+using Tromba.Model;
 using Tromba.Render;
 using Tromba.Scanning;
 
@@ -306,6 +307,83 @@ public sealed class RendererTests
         var split = await Run(null, "scan", CleanRepo(), "--source", Src, "--format", "pr-comment", "--split-by", "service", "--output-dir", TestSupport.NewTempDir());
         Assert.Equal(2, split.ExitCode);
         Assert.Contains("--split-by does not support --format pr-comment", split.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Sarif_points_at_the_manifest_line_to_edit()
+    {
+        var r = await Offline(CleanRepo(), "sarif");
+        var results = JsonDocument.Parse(r.Stdout).RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray().ToList();
+        List<(string Uri, int Line)> Locs(string id) => results.Single(x => x.GetProperty("ruleId").GetString() == id).GetProperty("locations").EnumerateArray()
+            .Select(l => l.GetProperty("physicalLocation"))
+            .Select(p => (p.GetProperty("artifactLocation").GetProperty("uri").GetString()!, p.TryGetProperty("region", out var reg) ? reg.GetProperty("startLine").GetInt32() : 0))
+            .ToList();
+
+        Assert.Equal([("src/Api/Api.csproj", 6), ("tests/Api.Tests/Api.Tests.csproj", 6)], Locs("GHSA-5crp-9r3c-p9vr"));     // direct PackageReference lines
+        Assert.Equal([("src/Shared/Shared.csproj", 3)], Locs("GHSA-sqlc-0000-0000"));                                           // declaring project only, not the inheritor
+        Assert.Equal([("src/Worker/packages.lock.json", 14)], Locs("GHSA-ghhp-997w-qr28"));                                    // transitive: committed lock entry
+        Assert.Equal([("web/package.json", 8), ("web/package.json", 9)], Locs("GHSA-35jh-r3h4-6jhm"));                           // lodash + my-lodash alias
+        Assert.Equal([("web/package-lock.json", 56)], Locs("GHSA-67hx-6x53-jw92"));                                             // transitive npm: lockfile entry
+        Assert.DoesNotContain(results.SelectMany(x => x.GetProperty("locations").EnumerateArray()),
+            l => l.GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString()!.Contains("/obj/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fix_commands_follow_cpm_and_declaring_projects()
+    {
+        var md = (await Offline(CleanRepo(), "action-md")).Stdout;
+        // Direct reference declared only in Shared; Api inherits it through a ProjectReference.
+        Assert.Contains("dotnet add \"src/Shared/Shared.csproj\" package Microsoft.Data.SqlClient --version 1.1.4", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet add \"src/Api/Api.csproj\" package Microsoft.Data.SqlClient", md, StringComparison.Ordinal);
+        Assert.Contains("Inherited through a project reference (no edit needed): src/Api/Api.csproj.", md, StringComparison.Ordinal);
+        // Transitive under CPM: central pin with transitive pinning, plus the "why" query.
+        Assert.Contains("dotnet nuget why \"src/Api/Api.csproj\" System.Text.Encodings.Web", md, StringComparison.Ordinal);
+        Assert.Contains("# src/Directory.Packages.props (Central Package Management): pin the transitive version", md, StringComparison.Ordinal);
+        Assert.Contains("<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Version_less_reference_under_cpm_is_fixed_in_directory_packages_props()
+    {
+        var root = TestSupport.NewTempDir();
+        Directory.CreateDirectory(Path.Combine(root, "src", "App"));
+        File.WriteAllText(Path.Combine(root, "Directory.Packages.props"),
+            "<Project>\n  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>\n  <ItemGroup>\n    <PackageVersion Include=\"Foo\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n");
+        File.WriteAllText(Path.Combine(root, "src", "App", "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Foo\" />\n    <PackageReference Include=\"Bar\" VersionOverride=\"2.0.0\" />\n    <PackageReference Include=\"Baz\">\n      <Version>3.0.0</Version>\n    </PackageReference>\n  </ItemGroup>\n</Project>\n");
+        var m = FileManifestLocator.ForTarget(root)!;
+        Assert.Equal(new ManifestHit("src/App/App.csproj", 3), m.Declaration("src/App/App.csproj", "NuGet", "foo")); // NuGet ids are case-insensitive
+        Assert.False(m.DeclaresVersion("src/App/App.csproj", "Foo"));
+        Assert.True(m.DeclaresVersion("src/App/App.csproj", "Bar"));
+        Assert.True(m.DeclaresVersion("src/App/App.csproj", "Baz"));
+        Assert.Equal("Directory.Packages.props", m.CentralPackagesFile("src/App/App.csproj"));
+        Assert.Equal(new ManifestHit("Directory.Packages.props", 4), m.CentralVersion("src/App/App.csproj", "Foo"));
+
+        var f = new Finding
+        {
+            Package = new FindingPackage { Ecosystem = "NuGet", Name = "Foo", ResolvedVersion = "1.0.0" },
+            Locations = [new FindingLocation { ProjectPath = "src/App/App.csproj", Context = "net8.0", InventoryPath = "src/App/obj/project.assets.json", DependencyContext = "direct" }],
+            DependencyContext = new FindingDependencyContext { Relationship = "direct" },
+            Advisory = new FindingAdvisory { Id = "GHSA-x" },
+            Severity = SeverityInfo.Unknown,
+        };
+        Assert.Equal(("Directory.Packages.props", 4), SarifRenderer.Where(f, f.Locations[0], m));
+    }
+
+    [Fact]
+    public void Manifest_locator_stays_inside_the_target_and_tolerates_missing_files()
+    {
+        var parent = TestSupport.NewTempDir();
+        var root = Path.Combine(parent, "repo");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(parent, "outside.csproj"), "<Project><ItemGroup><PackageReference Include=\"Foo\" Version=\"1\" /></ItemGroup></Project>");
+        var m = FileManifestLocator.ForTarget(root)!;
+        Assert.Null(m.Declaration("../outside.csproj", "NuGet", "Foo"));
+        Assert.Null(m.Declaration("missing/App.csproj", "NuGet", "Foo"));
+        Assert.Null(m.LockEntry("missing/package-lock.json", "npm", "foo"));
+        Assert.Null(m.LockEntry("src/obj/project.assets.json", "NuGet", "Foo")); // only committed lock files
+        Assert.Null(m.CentralPackagesFile("src/App/App.csproj"));
+        Assert.Null(FileManifestLocator.ForTarget(Path.Combine(parent, "does-not-exist")));
     }
 
     [Theory]
