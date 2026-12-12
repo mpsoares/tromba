@@ -17,7 +17,7 @@ resources:
       type: github
       endpoint: github-tromba          # GitHub service connection name (adjust)
       name: mpsoares/tromba
-      ref: refs/tags/v0.2.0            # pin a release tag; bump deliberately
+      ref: refs/tags/v0.1.0            # pin a release tag; bump deliberately
 
 pool:
   vmImage: ubuntu-latest
@@ -28,7 +28,7 @@ steps:
 
   - template: ci/azure-pipelines/tromba-scan.yml@tromba
     parameters:
-      toolVersion: 0.2.0
+      toolVersion: 0.1.0
       # Until the package is on NuGet.org, install from an Azure Artifacts feed (see publish-to-azure-artifacts.yml):
       # toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
       restoreProjects:

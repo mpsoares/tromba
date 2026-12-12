@@ -5,17 +5,6 @@ Tromba runs in Azure Pipelines through a **YAML steps template** ([`ci/azure-pip
 - `--emit <format>=<file>` (repeatable): every report comes from **one** scan, so the JSON gate, SARIF, PR comment and HTML never disagree and the advisory APIs are queried once.
 - `tromba ado pr-comment`: upserts one PR comment thread and, optionally, a PR status via the Azure DevOps Git REST API (7.1).
 
-## Why a template, not a Marketplace extension
-
-| | YAML template (chosen) | Marketplace task extension |
-| --- | --- | --- |
-| Distribution | Repository resource pinned to a tag | Publisher account, VSIX, per-org install, Marketplace review |
-| Logic | In the tool (`tromba ado`, unit-tested, same on any CI) | Node task handler wrapping the same CLI |
-| Upgrades | Bump `ref` + `toolVersion` | Extension version + task major version, node runtime deprecations |
-| Classic pipelines | Not supported | Supported |
-
-An extension adds a second artifact to version and secure without adding capability. Revisit only if classic (non-YAML) pipelines must use Tromba.
-
 ## Quick start
 
 ```yaml
@@ -25,12 +14,26 @@ resources:
       type: github
       endpoint: <GitHub service connection>
       name: mpsoares/tromba
-      ref: refs/tags/v0.2.0
+      ref: refs/tags/v0.1.0
 steps:
   - checkout: self
   - template: ci/azure-pipelines/tromba-scan.yml@tromba
     parameters:
-      toolVersion: 0.2.0
+      toolVersion: 0.1.0
+      toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
+      restoreProjects: ['**/*.sln']
+```
+
+The Tromba package is not on NuGet.org yet. Install it from your own feed (`toolFeed`, e.g. Azure Artifacts populated by [`publish-to-azure-artifacts.yml`](../ci/azure-pipelines/publish-to-azure-artifacts.yml) or by pushing the release's `Tromba.<version>.nupkg`), or download a single-file release binary in a step **before** the template (the template's install step runs `tromba --version` before `preScanSteps`) and pass `toolPath`:
+
+```yaml
+steps:
+  - checkout: self
+  - script: curl -sSL https://github.com/mpsoares/tromba/releases/download/v0.1.0/tromba-0.1.0-linux-x64.tar.gz | tar -xz -C "$(Agent.TempDirectory)"
+    displayName: Download Tromba 0.1.0
+  - template: ci/azure-pipelines/tromba-scan.yml@tromba
+    parameters:
+      toolPath: $(Agent.TempDirectory)/tromba
       restoreProjects: ['**/*.sln']
 ```
 
@@ -70,10 +73,8 @@ Parameters reach scripts only through environment variables (`extraArgs` as JSON
 - **Skips, not errors**: non-PR builds and non-Azure-Repos repositories (`BUILD_REPOSITORY_PROVIDER` ≠ `TfsGit`) exit 0 with a notice and send nothing.
 - **Auth**: `SYSTEM_ACCESSTOKEN` (Bearer; must be mapped into the step env, the template does it) or `TROMBA_ADO_TOKEN` (PAT, Basic, wins). Environment only; sent only to the collection URI origin (https required, redirects not followed). 401/403/404 errors name the missing mapping or permission.
 - Creating requests (new thread, status) are not retried, so a 503 after a server-side commit cannot duplicate them; reads and edits retry 429/503 with backoff.
-- Bodies above ~140,000 characters are truncated at a line boundary (guess at Azure DevOps' comment limit, kept with a margin).
+- Bodies above ~140,000 characters are truncated at a line boundary.
 - Local check without sending: `tromba ado pr-comment --body comment.md --report tromba.json --org-url https://dev.azure.com/<org> --project <p> --repository <r> --pull-request <n> --dry-run`
-
-`commentFormat: pr-comment` (default) needs a Tromba version with the compact `pr-comment` format; use `markdown` with older versions.
 
 ## SARIF
 
@@ -97,12 +98,12 @@ SARIF paths are relative to the scan target, so keep `target` at the repository 
 
 Exit 2 (partial/failed assessment: advisory API down, unreadable inventory) fails the gate under `fail`: an incomplete scan is not a pass.
 
-## Container image alternative
+## Container image
 
-Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image (published when `CONTAINER_PUBLISH` is enabled) with `docker run`:
+Build the image from the repository root and push it to your registry (`docker build -t <registry>/tromba:0.1.0 .`; chiseled, non-root, no shell, linux/amd64 and arm64). Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image with `docker run`:
 
 ```yaml
-- script: docker run --rm -v "$(Build.SourcesDirectory):/src:ro" -v "$(Agent.TempDirectory):/out" ghcr.io/mpsoares/tromba:0.2.0 scan /src --no-tui --format json --output /out/tromba.json --emit sarif=/out/tromba.sarif
+- script: docker run --rm -v "$(Build.SourcesDirectory):/src:ro" -v "$(Agent.TempDirectory):/out" <registry>/tromba:0.1.0 scan /src --no-tui --format json --output /out/tromba.json --emit sarif=/out/tromba.sarif
 ```
 
 The image runs as UID 1654: `/out` must be writable by it.

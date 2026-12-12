@@ -1,0 +1,65 @@
+# Applying fixes: `tromba fix`
+
+```
+tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|minor|major] [--no-transitive] [--json]
+```
+
+| Mode | Effect |
+| --- | --- |
+| *(default)* | Dry run: scans, plans, prints every edit as a unified diff plus the commands `--verify` would run. Nothing is written. |
+| `--apply` | Writes the edits. Lockfiles are not regenerated: run restore / install afterwards. |
+| `--verify` | Writes the edits, then `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project and a lockfile-only update per npm/pnpm/yarn root, then re-scans. Every targeted finding must be gone. Any failure, timeout, missing tool or cancellation restores every edited file, lockfile and restore output and exits 1. |
+
+Scan options (`--source`, `--config`, `--prod-only`, `--exclude-test-projects`, `--min-severity`, `--kev-only`, ...) select the findings to fix exactly as for `tromba scan`. Report output options are rejected.
+
+Examples:
+
+```
+tromba fix . --min-severity high
+```
+
+```
+tromba fix . --verify --max-upgrade minor --verify-timeout 20m
+```
+
+## Scope
+
+- Only findings with a published fixed version, and only up to `--max-upgrade` (default `minor`). Versions are only raised.
+- `--no-transitive` limits edits to direct references.
+- Anything that cannot be edited safely is listed as a manual item instead: version ranges / floating versions, conditionally defined MSBuild properties, non-registry specs, `packages.config`, UTF-16 files, inherited references with no declaration found.
+
+## What gets edited
+
+| Case | Edit |
+| --- | --- |
+| NuGet direct | `Version` / `VersionOverride` of the `PackageReference` in the `.csproj` or `Directory.Build.props/targets`; a `$(Property)` version edits that property's single definition; a version-less reference under CPM edits the `PackageVersion` in `Directory.Packages.props` |
+| NuGet transitive, CPM | add / raise a `PackageVersion` and set `CentralPackageTransitivePinningEnabled=true` if unset; if it is explicitly `false`, add a version-less `PackageReference` instead |
+| NuGet transitive, no CPM | add `<PackageReference Include="…" Version="…" />` to the root project |
+| npm / pnpm / yarn direct | the `package.json` spec, keeping its shape (`^`, `~`, exact, `>=`, `npm:` aliases, workspace member manifests) |
+| npm transitive | `overrides["name@<vulnerable>"]` |
+| pnpm transitive | `pnpm.overrides["name@<vulnerable>"]` (manual when `pnpm-workspace.yaml` declares overrides) |
+| yarn transitive | `resolutions["name"]` (only when a single version is installed) |
+
+Edits change only the version text or insert one line: BOM, line endings, indentation, comments and key order are preserved. A file that changed on disk after planning aborts the run before any write.
+
+## Verification commands
+
+| Ecosystem | Command (no shell, fixed arguments) |
+| --- | --- |
+| NuGet | `dotnet restore --force-evaluate`, `dotnet build --no-restore` |
+| npm | `npm install --package-lock-only --ignore-scripts` |
+| pnpm | `pnpm install --lockfile-only --ignore-scripts` |
+| Yarn Berry | `yarn install --mode=update-lockfile` |
+| Yarn classic | `yarn install --ignore-scripts` |
+
+Not rolled back on failure: build outputs (`bin/`) and Yarn classic `node_modules`.
+
+Tromba does not create branches or commits; do that in your script or pipeline.
+
+## Exit codes
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | plan printed, or edits applied (and verified) |
+| `1` | `--verify` failed; all changes rolled back |
+| `2` | usage or operational error; nothing written |

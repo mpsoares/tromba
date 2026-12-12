@@ -1,0 +1,132 @@
+# Configuration
+
+## Config file
+
+- Names: `tromba.yaml` or `.tromba.yaml`. If both exist in one directory, `tromba.yaml` wins and a warning names both.
+- Discovery: from the scan target upward, stopping at the directory that contains `.git`. `--config <file>` skips discovery.
+- Precedence: explicit CLI flags > config > defaults. List values (`exclude_paths`, `exclude_packages`, `exclude_advisories`) are combined, config first.
+- Relative paths in the config (`baseline`, `local:` sources, `cache_dir`, `reachability.symbols`) resolve against the config file's directory.
+- Editor completion: [`schemas/config.v1.schema.json`](../schemas/config.v1.schema.json) (the `tromba init` template references it).
+- `tromba init [target] [-o <path>] [-f]` writes a commented template with the detected ecosystem.
+
+### YAML subset
+
+Tromba validates the file strictly and reports errors with line numbers. Supported: block and flow maps / sequences, quoted and plain scalars, comments. Rejected: anchors, aliases, tags, block scalars (`|`, `>`), multiple documents, tab indentation. Booleans and numbers must be unquoted. An invalid config is a usage error (exit 2, no report).
+
+### Keys
+
+| Key | Type | CLI equivalent |
+| --- | --- | --- |
+| `ecosystem` | `all` \| `nuget` \| `npm` | `--ecosystem` |
+| `sources` | list: `osv`, `ghsa`, `local:<path>` | `--source` |
+| `enrich` | list: `none`, `kev`, `epss`, `all` | `--enrich` |
+| `exclude_paths` | list of globs | `--exclude-path` |
+| `exclude_packages` | list of `nuget:<glob>` / `npm:<glob>` | `--exclude-package` |
+| `exclude_advisories` | list of advisory ids / aliases (permanent; prefer suppressions) | `--exclude-advisory` |
+| `allow_restore` | bool | `--allow-restore` |
+| `timeout` | seconds (default 30) | `--timeout` |
+| `cache_dir` | path | `--cache-dir` |
+| `cache_ttl` | duration, e.g. `6h`, `30m` | `--cache-ttl` |
+| `baseline` | path to a JSON report | `--baseline` |
+| `filters.min_severity` | `low` \| `medium` \| `high` \| `critical` | `--min-severity` |
+| `filters.prod_only`, `exclude_test_projects`, `quick_wins_only`, `direct_only`, `exclude_optional`, `fixable_only`, `unfixable_only`, `kev_only` | bool | same-named flags |
+| `filters.min_epss` | 0.0–1.0 | `--min-epss` |
+| `filters.group_by` | `finding` \| `package` \| `project` | `--group-by` |
+| `filters.sort` | `cvss` \| `severity` \| `package` \| `count` \| `epss` \| `reachability` | `--sort` |
+| `policy.fail_on` | `low` \| `medium` \| `high` \| `critical` \| `none` | `--fail-on` |
+| `policy.fail_on_unknown`, `fail_on_fixable_only`, `fail_on_kev`, `ignore_dev_in_policy`, `fail_on_unassessed`, `filter_affects_policy`, `fail_on_new_only` | bool | same-named flags |
+| `policy.fail_on_epss` | 0.0–1.0 | `--fail-on-epss` |
+| `policy.min_coverage` | 0–100 | `--min-coverage` |
+| `suppressions` | list, see below | — |
+| `licenses` | map, see below | `--licenses`, `--fail-on-license`, `--deny-license`, `--allow-license` |
+| `reachability` | `enabled`, `symbols`, `hide_unreachable`, `ignore_unreachable_in_policy` | see [reachability.md](reachability.md) |
+| `health` | `checks`, `abandoned_after_days`, `fail_on` | see [package-health.md](package-health.md) |
+
+Filters change what is displayed. They affect the policy only with `filter_affects_policy` / `--filter-affects-policy`.
+
+## Suppressions
+
+```yaml
+suppressions:
+  - id: CVE-2026-0000              # advisory id or any alias, case-insensitive
+    package: nuget:Example.Package # optional: <name> or <ecosystem>:<name>
+    reason: "Mitigated by WAF; upgrade tracked in SEC-123"
+    author: "team@example.com"
+    expires: "2027-01-12"          # YYYY-MM-DD, active through that day (UTC)
+```
+
+After `expires`, the finding reappears and the suppression is reported as expired with a warning. Suppressions can also be added from the interactive UI (detail view, `s`); the file is edited in place with comments preserved.
+
+## Baselines
+
+```
+tromba scan . --format json --output base.json
+```
+
+```
+tromba scan . --baseline base.json --fail-on-new-only
+```
+
+- Any Tromba JSON report is a valid baseline.
+- Findings are matched by advisory id + ecosystem + package + version + project. Reports classify each finding as new or existing and list resolved ones.
+- `--fail-on-new-only` applies every policy gate only to new findings. Existing findings that entered CISA KEV since the baseline are flagged as newly KEV.
+- Typical CI use: publish `tromba.json` from main builds, download it in PR builds as the baseline.
+
+## Licenses
+
+License data never needs the network: npm lockfile `license` fields and the local NuGet `.nuspec` of each restored package (`<license>` expression / file, or a well-known `<licenseUrl>`).
+
+```
+tromba scan . --licenses
+```
+
+```yaml
+licenses:
+  enabled: true
+  fail_on: [strong-copyleft, unknown]          # tiers: permissive, weak-copyleft, strong-copyleft, unknown
+  deny_licenses: [AGPL-3.0-only, SSPL-1.0]     # always a violation
+  allow_licenses: [LGPL-2.1-only, "GPL-2.0-only WITH Classpath-exception-2.0"]  # exempt from fail_on tiers
+  tiers:
+    MPL-2.0: permissive                        # override the built-in tier of an SPDX id
+  allow:                                       # per-package exceptions
+    - package: "npm:some-tool"
+      reason: "build-time only, SEC-123"
+      author: "team@example.com"
+      expires: "2027-06-30"                    # optional; expired exceptions warn and exempt nothing
+```
+
+Evaluation, per SPDX leaf: `deny_licenses` > `allow_licenses` > `fail_on` tier. An `OR` expression complies when any branch complies, `AND` only when all do. Ids are case-insensitive and canonicalised (`X+` = `X-or-later`, deprecated bare `GPL-2.0` = `GPL-2.0-only`); an exact `id WITH exception` entry beats a plain id entry.
+
+Allow-list-only policy: `fail_on: [permissive, weak-copyleft, strong-copyleft, unknown]` plus `allow_licenses`.
+
+Violations show the rule (`deny-license` or `fail-on-tier`), the matched license and the reason in every human format, as SARIF rules `tromba/license/*`, and as CycloneDX properties `tromba:license-tier` / `tromba:license-policy`.
+
+## Disk cache
+
+The CLI caches nothing unless enabled; the interactive UI uses the per-user cache by default.
+
+| Setting | Effect |
+| --- | --- |
+| `--cache-dir <path>` / `TROMBA_CACHE_DIR` / config `cache_dir` | enable the cache in that directory (precedence in that order) |
+| `--no-cache` / `TROMBA_NO_CACHE=1` | disable unconditionally |
+| `--cache-ttl <duration>` / config `cache_ttl` | entry lifetime (default `6h`) |
+| `tromba cache info` / `tromba cache clean [--expired-only]` | inspect / clear (`--cache-dir` or the per-user default) |
+
+Per-user default: `%LOCALAPPDATA%\tromba\cache` on Windows, `$XDG_CACHE_HOME/tromba/cache` or `~/.cache/tromba/cache` on Linux. A cache directory inside the scanned target is refused.
+
+Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, registry metadata for health checks. Never cached: `local:` sources, credentials or request headers, failed or partial responses. The cache prunes itself (expired entries; oldest entries above 100 MiB or 10,000 files), at most once a day.
+
+## Environment variables
+
+| Variable | Use |
+| --- | --- |
+| `GITHUB_TOKEN` | optional token for `--source ghsa` (higher rate limits); sent only to the GitHub API origin |
+| `TROMBA_CACHE_DIR` | enable the disk cache in this directory |
+| `TROMBA_NO_CACHE` | `1` disables caching |
+| `TROMBA_ADO_TOKEN` | Azure DevOps PAT for `tromba ado pr-comment` (wins over `SYSTEM_ACCESSTOKEN`) |
+| `SYSTEM_ACCESSTOKEN` | Azure Pipelines job token for `tromba ado pr-comment` |
+| `NO_COLOR` | disable colored terminal output (same as `--no-color`) |
+
+## Missing restore output
+
+A `.csproj` without `obj/project.assets.json` or `packages.lock.json` is reported as unassessed. Either restore before scanning, commit `packages.lock.json` (`RestorePackagesWithLockFile`), or pass `--allow-restore` (config `allow_restore: true`) to let Tromba run `dotnet restore <project>` for those projects only (no shell, bounded by `--timeout`, failures isolated per project as `DOTNET_RESTORE_FAILED`). Tromba never runs npm, pnpm, yarn or node during a scan; npm-family projects need a committed lockfile.

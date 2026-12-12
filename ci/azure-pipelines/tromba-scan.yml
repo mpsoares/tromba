@@ -11,12 +11,12 @@
 #         type: github
 #         endpoint: <GitHub service connection>
 #         name: mpsoares/tromba
-#         ref: refs/tags/v0.2.0          # pin a tag; never track main
+#         ref: refs/tags/v0.1.0          # pin a tag; never track main
 #   steps:
 #     - checkout: self
 #     - template: ci/azure-pipelines/tromba-scan.yml@tromba
 #       parameters:
-#         toolVersion: 0.2.0
+#         toolVersion: 0.1.0
 #
 # Parameters are passed to scripts through environment variables only (no template expansion inside script bodies),
 # so values containing quotes, $() or ; cannot inject commands.
@@ -74,7 +74,7 @@ parameters:
     default: true
 
   # --- outputs ---
-  - name: commentFormat        # Body of the PR comment and build summary: pr-comment (Tromba >= 0.2) or markdown
+  - name: commentFormat        # Body of the PR comment and build summary: pr-comment or markdown
     type: string
     default: pr-comment
     values: [pr-comment, markdown, action-md]
