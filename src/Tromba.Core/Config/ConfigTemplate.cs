@@ -49,9 +49,15 @@ public static class ConfigTemplate
             #   enabled: false
             #   fail_on:
             #     - strong-copyleft
+            #   deny_licenses:
+            #     - AGPL-3.0-only
+            #     - SSPL-1.0
+            #   allow_licenses:
+            #     - LGPL-2.1-only
             #   allow:
             #     - package: "npm:example-tool"
             #       reason: "Internal CLI build tool only"
+            #       expires: "{{sampleExpiry}}"
 
             # suppressions:
             #   - id: CVE-2026-0000

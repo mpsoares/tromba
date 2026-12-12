@@ -91,7 +91,18 @@ public static class HtmlRenderer
                 b.A($"<div style=\"margin-top:8px;color:#991b1b;font-size:12px;\"><strong>License Policy Violations ({viol.Count}):</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;\">");
                 foreach (var v in viol)
                 {
-                    b.A($"<li><strong>[{Html(Upper(v.Tier))}]</strong> <code>{Html(v.Package)}@{Html(v.ResolvedVersion)}</code> ({Html(v.Ecosystem)}) &mdash; <code>{Html(v.License)}</code></li>");
+                    b.A($"<li><strong>[{Html(Upper(v.Tier))}]</strong> <code>{Html(v.Package)}@{Html(v.ResolvedVersion)}</code> ({Html(v.Ecosystem)}) &mdash; <code>{Html(v.License)}</code>: {Html(v.Reason)}</li>");
+                }
+
+                b.A("</ul></div>");
+            }
+
+            if (lic.ExpiredExceptions is { Count: > 0 } expLic)
+            {
+                b.A($"<div style=\"margin-top:8px;color:#92400e;font-size:12px;\"><strong>Expired License Exceptions ({expLic.Count}):</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;\">");
+                foreach (var x in expLic)
+                {
+                    b.A($"<li><strong>EXPIRED {Html(x.Expires)}</strong> <code>{Html(x.Package)}</code>{(x.Reason is null ? "" : " &mdash; " + Html(x.Reason))}</li>");
                 }
 
                 b.A("</ul></div>");

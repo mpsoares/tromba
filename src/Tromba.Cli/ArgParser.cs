@@ -337,6 +337,32 @@ public static class ArgParser
 
                     o.Licenses = true;
                     break;
+                case "--deny-license":
+                case "--allow-license":
+                {
+                    var list = flag == "--deny-license" ? o.DenyLicenses : o.AllowLicenses;
+                    foreach (var id in Value().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (LicensePolicy.ValidateId(id) is { } err)
+                        {
+                            throw new UsageException($"{flag} \"{id}\": {err}");
+                        }
+
+                        if (!list.Contains(id, StringComparer.OrdinalIgnoreCase))
+                        {
+                            list.Add(id);
+                        }
+                    }
+
+                    if (list.Count == 0)
+                    {
+                        throw new UsageException($"{flag} requires at least one SPDX identifier");
+                    }
+
+                    o.Licenses = true;
+                    break;
+                }
+
                 case "--cache-dir":
                     Single(flag);
                     o.CacheDir = NonEmpty(flag, Value()).Trim();

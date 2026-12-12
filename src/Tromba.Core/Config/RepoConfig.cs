@@ -58,10 +58,14 @@ public sealed class SuppressionRule
     public string Expires { get; set; } = "";
 }
 
+/// <summary>Package-scoped license exception (<c>licenses.allow</c>); optional expiry mirrors suppressions.</summary>
 public sealed class LicenseAllowRule
 {
     public string Package { get; set; } = "";
     public string? Reason { get; set; }
+    public string? Author { get; set; }
+    /// <summary>Optional YYYY-MM-DD (UTC); the exception is active through the end of that day, then warns and exempts nothing.</summary>
+    public string? Expires { get; set; }
 }
 
 public sealed class LicenseConfig
@@ -71,6 +75,10 @@ public sealed class LicenseConfig
     /// <summary>SPDX id → tier overrides, in file order.</summary>
     public List<KeyValuePair<string, string>>? Tiers { get; set; }
     public List<LicenseAllowRule>? Allow { get; set; }
+    /// <summary>SPDX ids (or "id WITH exception") that always violate, regardless of tier.</summary>
+    public List<string>? DenyLicenses { get; set; }
+    /// <summary>SPDX ids (or "id WITH exception") that never violate a tier gate.</summary>
+    public List<string>? AllowLicenses { get; set; }
 }
 
 /// <summary>Repository configuration (<c>tromba.yaml</c> / <c>.tromba.yaml</c>). Unknown keys and bad values are errors.</summary>
@@ -296,6 +304,8 @@ public sealed class RepoConfig
             {
                 case "enabled": l.Enabled = r.Bool(v, path); break;
                 case "fail_on": l.FailOn = r.StrList(v, path); break;
+                case "deny_licenses": l.DenyLicenses = r.StrList(v, path); break;
+                case "allow_licenses": l.AllowLicenses = r.StrList(v, path); break;
                 case "tiers":
                     l.Tiers = r.Map(v, path).Select(e => new KeyValuePair<string, string>(e.Key, r.Str(e.Value, path + "." + e.Key) ?? "")).ToList();
                     break;
@@ -313,6 +323,8 @@ public sealed class RepoConfig
                             {
                                 case "package": rule.Package = r.Str(v2, prefix + ".package") ?? ""; break;
                                 case "reason": rule.Reason = r.Str(v2, prefix + ".reason"); break;
+                                case "author": rule.Author = r.Str(v2, prefix + ".author"); break;
+                                case "expires": rule.Expires = r.Str(v2, prefix + ".expires"); break;
                                 default: throw r.Unknown(v2, prefix, k2);
                             }
                         }
@@ -477,6 +489,33 @@ public sealed class RepoConfig
             if (Licenses.Allow![i].Package.Trim().Length == 0)
             {
                 throw E($"licenses.allow[{i}].package is required");
+            }
+
+            if (Licenses.Allow[i].Expires is { } exp && !IsDate(exp.Trim()))
+            {
+                throw E($"licenses.allow[{i}].expires \"{exp}\" must use YYYY-MM-DD format");
+            }
+        }
+
+        var denied = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (list, key) in new[] { (Licenses.DenyLicenses, "deny_licenses"), (Licenses.AllowLicenses, "allow_licenses") })
+        {
+            for (var i = 0; i < (list?.Count ?? 0); i++)
+            {
+                if (Engine.LicensePolicy.ValidateId(list![i]) is { } err)
+                {
+                    throw E($"licenses.{key}[{i}] \"{list[i]}\": {err}");
+                }
+
+                var canon = Engine.LicensePolicy.Canon(list[i]);
+                if (key == "deny_licenses")
+                {
+                    denied[canon] = list[i];
+                }
+                else if (denied.ContainsKey(canon))
+                {
+                    throw E($"licenses.allow_licenses[{i}] \"{list[i]}\" is also listed in licenses.deny_licenses");
+                }
             }
         }
 

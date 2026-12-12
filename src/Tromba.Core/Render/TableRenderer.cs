@@ -173,7 +173,17 @@ public static class TableRenderer
             Line(Color($"License policy violations ({viol.Count}):", "1;31"));
             foreach (var v in viol)
             {
-                Line($"  [{v.Tier.ToUpperInvariant()}] {TerminalText.Sanitize($"{v.Ecosystem}:{v.Package}@{v.ResolvedVersion}")} - {TerminalText.Sanitize(v.License)}");
+                Line($"  [{v.Tier.ToUpperInvariant()}] {TerminalText.Sanitize($"{v.Ecosystem}:{v.Package}@{v.ResolvedVersion}")} - {TerminalText.Sanitize(v.License)} ({TerminalText.Sanitize(v.Reason)})");
+            }
+        }
+
+        if (r.Licenses?.ExpiredExceptions is { Count: > 0 } expLic)
+        {
+            Line();
+            Line(Color($"Expired license exceptions ({expLic.Count}):", "1;33"));
+            foreach (var x in expLic)
+            {
+                Line($"  EXPIRED {x.Expires} {TerminalText.Sanitize(x.Package)}{(x.Reason is null ? "" : " - " + TerminalText.Sanitize(x.Reason))}");
             }
         }
 

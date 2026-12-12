@@ -274,11 +274,12 @@ public static class MarkdownRenderer
             b.L($"| {t.Permissive} | {t.WeakCopyleft} | {t.StrongCopyleft} | {t.Unknown} | {viol.Count} |").L();
             if (viol.Count > 0)
             {
-                b.L("| Tier | Ecosystem | Package | Version | License |\n| --- | --- | --- | --- | --- |");
-                foreach (var v in viol) b.L($"| **{Upper(v.Tier)}** | {Md(v.Ecosystem)} | `{MdCode(v.Package)}` | `{MdCode(v.ResolvedVersion)}` | `{MdCode(v.License)}` |");
+                b.L("| Tier | Ecosystem | Package | Version | License | Rule | Reason |\n| --- | --- | --- | --- | --- | --- | --- |");
+                foreach (var v in viol) b.L($"| **{Upper(v.Tier)}** | {Md(v.Ecosystem)} | `{MdCode(v.Package)}` | `{MdCode(v.ResolvedVersion)}` | `{MdCode(v.License)}` | `{MdCode(v.Rule)}` | {Md(v.Reason)} |");
                 b.L();
             }
 
+            ExpiredLicenseExceptions(b, lic);
             return;
         }
 
@@ -286,9 +287,18 @@ public static class MarkdownRenderer
         if (viol.Count > 0)
         {
             b.L($"- **License Policy Violations ({viol.Count}):**");
-            foreach (var v in viol) b.L($"  - [{Upper(v.Tier)}] `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) — `{MdCode(v.License)}`");
+            foreach (var v in viol) b.L($"  - [{Upper(v.Tier)}] `{MdCode(v.Package)}@{MdCode(v.ResolvedVersion)}` ({Md(v.Ecosystem)}) — `{MdCode(v.License)}`: {Md(v.Reason)}");
         }
 
+        b.L();
+        ExpiredLicenseExceptions(b, lic);
+    }
+
+    private static void ExpiredLicenseExceptions(StringBuilder b, LicenseSummary lic)
+    {
+        if (lic.ExpiredExceptions is not { Count: > 0 } exp) return;
+        b.L($"**Expired license exceptions ({exp.Count}):**").L();
+        foreach (var x in exp) b.L($"- **Expired {Md(x.Expires)}** `{MdCode(x.Package)}`{(x.Reason is null ? "" : " — " + Md(x.Reason))}{(x.Author is null ? "" : $" _(author: {Md(x.Author)})_")}");
         b.L();
     }
 

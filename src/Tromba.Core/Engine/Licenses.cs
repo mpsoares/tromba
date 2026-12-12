@@ -117,10 +117,20 @@ public static class LicenseTiers
             return o;
         }
 
-        return Builtin.GetValueOrDefault(upper, Unknown);
+        if (Builtin.TryGetValue(upper, out var b))
+        {
+            return b;
+        }
+
+        var canon = LicensePolicy.Canon(upper);
+        return overrides.TryGetValue(canon, out o) && IsValid(o) ? o : Builtin.GetValueOrDefault(canon, Unknown);
     }
 
-    private static string StripOuterParens(string s)
+    internal static bool IsUnknownMarker(string clean) =>
+        clean.Length == 0 || clean.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) || clean.Equals("UNLICENSED", StringComparison.OrdinalIgnoreCase)
+        || clean.StartsWith("SEE LICENSE", StringComparison.OrdinalIgnoreCase);
+
+    internal static string StripOuterParens(string s)
     {
         while (s.Length >= 2 && s[0] == '(' && s[^1] == ')')
         {
@@ -140,7 +150,7 @@ public static class LicenseTiers
         return s;
     }
 
-    private static List<string> SplitTopLevel(string s, string op)
+    internal static List<string> SplitTopLevel(string s, string op)
     {
         var parts = new List<string>();
         var needle = " " + op + " ";
@@ -251,13 +261,16 @@ public static class LicenseTiers
 public static class LicenseInventory
 {
     /// <summary>
-    /// Annotates occurrences with License/LicenseTier (in place) and builds the deduplicated inventory plus --fail-on-license
-    /// violations. Allow-listed packages never violate; dev-only packages are skipped when <paramref name="ignoreDev"/>.
+    /// Annotates occurrences with License/LicenseTier (in place) and builds the deduplicated inventory plus license policy
+    /// violations (<see cref="LicensePolicy"/>). Packages with an active <c>licenses.allow</c> exception never violate; expired
+    /// exceptions are reported and exempt nothing; dev-only packages are skipped when <paramref name="ignoreDev"/>.
     /// </summary>
-    public static LicenseSummary Build(IReadOnlyList<PackageOccurrence> occurrences, IReadOnlyCollection<string> failOnTiers, bool ignoreDev, LicenseConfig? cfg)
+    public static LicenseSummary Build(IReadOnlyList<PackageOccurrence> occurrences, IReadOnlyCollection<string> failOnTiers, bool ignoreDev, LicenseConfig? cfg,
+        IReadOnlyCollection<string>? denyLicenses = null, IReadOnlyCollection<string>? allowLicenses = null, DateTimeOffset? now = null)
     {
         var overrides = (cfg?.Tiers ?? []).ToDictionary(t => t.Key.Trim().ToUpperInvariant(), t => t.Value.Trim().ToLowerInvariant(), StringComparer.Ordinal);
-        var allow = cfg?.Allow ?? [];
+        var policy = new LicensePolicy(failOnTiers, denyLicenses ?? cfg?.DenyLicenses ?? [], allowLicenses ?? cfg?.AllowLicenses ?? [], overrides);
+        var (allow, expired) = SplitExpired(cfg?.Allow ?? [], now ?? DateTimeOffset.UtcNow);
         var nuspecCache = new Dictionary<string, string?>(StringComparer.Ordinal);
         var agg = new Dictionary<(string, string, string), (LicenseInventoryItemBuilder B, HashSet<string> Projects)>();
         var order = new List<(string, string, string)>();
@@ -282,8 +295,8 @@ public static class LicenseInventory
             var k = (o.Ecosystem, o.Name, o.ResolvedVersion);
             if (!agg.TryGetValue(k, out var a))
             {
-                var (allowed, reason) = MatchAllow(o.Ecosystem, o.Name, allow);
-                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, license, tier, o.DependencyContext, allowed, reason), new HashSet<string>(StringComparer.Ordinal));
+                var rule = MatchAllow(o.Ecosystem, o.Name, allow);
+                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, license, tier, o.DependencyContext, rule), new HashSet<string>(StringComparer.Ordinal));
                 agg[k] = a;
                 order.Add(k);
             }
@@ -303,12 +316,11 @@ public static class LicenseInventory
             if (o.ProjectPath.Length > 0) a.Projects.Add(o.ProjectPath);
         }
 
-        var failSet = failOnTiers.Select(t => t.Trim().ToLowerInvariant()).Where(LicenseTiers.IsValid).ToHashSet(StringComparer.Ordinal);
         var items = order.Select(k => agg[k]).Select(a => a.B.Build(a.Projects.Order(StringComparer.Ordinal).ToList()))
             .OrderByDescending(i => LicenseTiers.RestrictiveRank(i.Tier)).ThenBy(i => i.Ecosystem, StringComparer.Ordinal)
             .ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.ResolvedVersion, StringComparer.Ordinal).ToList();
 
-        var summary = new LicenseSummary { Packages = items, TotalPackages = items.Count };
+        var summary = new LicenseSummary { Packages = items, TotalPackages = items.Count, ExpiredExceptions = expired.Count > 0 ? expired : null };
         var violations = new List<LicenseViolation>();
         foreach (var i in items)
         {
@@ -320,9 +332,18 @@ public static class LicenseInventory
                 default: summary.ByTier.Unknown++; break;
             }
 
-            if (failSet.Contains(i.Tier) && !i.Allowed && !(ignoreDev && i.IsDev == true))
+            if (!policy.IsActive || i.Allowed || (ignoreDev && i.IsDev == true))
             {
-                violations.Add(new LicenseViolation { Ecosystem = i.Ecosystem, Package = i.Name, ResolvedVersion = i.ResolvedVersion, License = i.License, Tier = i.Tier, Projects = i.Projects });
+                continue;
+            }
+
+            if (policy.Evaluate(i.License) is { Violates: true } v)
+            {
+                violations.Add(new LicenseViolation
+                {
+                    Ecosystem = i.Ecosystem, Package = i.Name, ResolvedVersion = i.ResolvedVersion, License = i.License, Tier = i.Tier, Projects = i.Projects,
+                    Rule = v.Rule!, MatchedLicense = v.Matched, Reason = v.Reason!,
+                });
             }
         }
 
@@ -330,7 +351,36 @@ public static class LicenseInventory
         return summary;
     }
 
-    private static (bool, string?) MatchAllow(string eco, string name, IEnumerable<LicenseAllowRule> rules)
+    /// <summary>Rules whose <c>expires</c> day (UTC) has passed are dropped and reported, mirroring suppressions.</summary>
+    private static (List<LicenseAllowRule> Active, List<ExpiredLicenseException> Expired) SplitExpired(IReadOnlyList<LicenseAllowRule> rules, DateTimeOffset now)
+    {
+        var today = now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var active = new List<LicenseAllowRule>();
+        var expired = new List<ExpiredLicenseException>();
+        foreach (var r in rules)
+        {
+            var exp = r.Expires?.Trim() ?? "";
+            if (exp.Length > 0 && string.CompareOrdinal(today, exp) > 0)
+            {
+                var pkg = r.Package.Trim();
+                expired.Add(new ExpiredLicenseException
+                {
+                    Package = pkg,
+                    Reason = string.IsNullOrWhiteSpace(r.Reason) ? null : r.Reason.Trim(),
+                    Author = string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim(),
+                    Expires = exp,
+                    Message = $"license exception for {pkg} expired on {exp} and no longer exempts it from the license policy",
+                });
+                continue;
+            }
+
+            active.Add(r);
+        }
+
+        return (active, expired.OrderBy(e => e.Expires, StringComparer.Ordinal).ThenBy(e => e.Package, StringComparer.Ordinal).ToList());
+    }
+
+    private static LicenseAllowRule? MatchAllow(string eco, string name, IEnumerable<LicenseAllowRule> rules)
     {
         foreach (var r in rules)
         {
@@ -346,14 +396,14 @@ public static class LicenseInventory
                 : string.Equals(name, pat, StringComparison.OrdinalIgnoreCase);
             if (match)
             {
-                return (true, string.IsNullOrWhiteSpace(r.Reason) ? null : r.Reason.Trim());
+                return r;
             }
         }
 
-        return (false, null);
+        return null;
     }
 
-    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string license, string tier, string relationship, bool allowed, string? reason)
+    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string license, string tier, string relationship, LicenseAllowRule? rule)
     {
         public string Relationship { get; set; } = relationship;
         public bool HasDev { get; set; }
@@ -369,8 +419,171 @@ public static class LicenseInventory
             Relationship = Relationship,
             IsDev = HasDev ? AllDev : null,
             Projects = projects.Count > 0 ? projects : null,
-            Allowed = allowed,
-            AllowReason = reason,
+            Allowed = rule is not null,
+            AllowReason = string.IsNullOrWhiteSpace(rule?.Reason) ? null : rule.Reason.Trim(),
+            AllowExpires = string.IsNullOrWhiteSpace(rule?.Expires) ? null : rule.Expires.Trim(),
         };
+    }
+}
+
+/// <summary>Outcome of evaluating one license expression against the policy.</summary>
+public sealed record LicenseVerdict(bool Violates, string? Rule = null, string? Matched = null, string? Reason = null)
+{
+    public static readonly LicenseVerdict Pass = new(false);
+}
+
+/// <summary>
+/// License gate. Each SPDX leaf is judged in order: <c>deny_licenses</c> (exact "id WITH exception", then base id) violates,
+/// <c>allow_licenses</c> passes, otherwise the leaf's tier violates when listed in <c>fail_on</c>. <c>OR</c> complies when any
+/// branch complies (the licensee may choose), <c>AND</c> only when every branch does. Ids compare case-insensitively after
+/// canonicalisation (<c>X+</c> = <c>X-or-later</c>; deprecated bare GPL/LGPL/AGPL = <c>-only</c>).
+/// </summary>
+public sealed class LicensePolicy
+{
+    public const string RuleDenyLicense = "deny-license";
+    public const string RuleFailOnTier = "fail-on-tier";
+
+    private readonly HashSet<string> _failTiers;
+    private readonly HashSet<string> _deny;
+    private readonly HashSet<string> _allow;
+    private readonly IReadOnlyDictionary<string, string> _overrides;
+
+    public LicensePolicy(IEnumerable<string> failOnTiers, IEnumerable<string> denyLicenses, IEnumerable<string> allowLicenses, IReadOnlyDictionary<string, string>? overrides = null)
+    {
+        _failTiers = failOnTiers.Select(t => t.Trim().ToLowerInvariant()).Where(LicenseTiers.IsValid).ToHashSet(StringComparer.Ordinal);
+        _deny = denyLicenses.Where(d => !string.IsNullOrWhiteSpace(d)).Select(Canon).ToHashSet(StringComparer.Ordinal);
+        _allow = allowLicenses.Where(d => !string.IsNullOrWhiteSpace(d)).Select(Canon).ToHashSet(StringComparer.Ordinal);
+        _overrides = overrides ?? new Dictionary<string, string>(StringComparer.Ordinal);
+    }
+
+    /// <summary>A policy gates only with a tier list or a deny list; an allow list alone never fails a scan.</summary>
+    public bool IsActive => _failTiers.Count > 0 || _deny.Count > 0;
+
+    public LicenseVerdict Evaluate(string? license)
+    {
+        var clean = (license ?? "").Trim();
+        if (LicenseTiers.IsUnknownMarker(clean))
+        {
+            return _failTiers.Contains(LicenseTiers.Unknown)
+                ? new LicenseVerdict(true, RuleFailOnTier, clean.Length == 0 ? "UNKNOWN" : clean, "license is unknown and tier unknown is in fail_on")
+                : LicenseVerdict.Pass;
+        }
+
+        return Eval(clean, 0);
+    }
+
+    private LicenseVerdict Eval(string s, int depth)
+    {
+        if (depth > 64)
+        {
+            return Leaf("UNKNOWN");
+        }
+
+        s = LicenseTiers.StripOuterParens(s.Trim());
+        if (LicenseTiers.SplitTopLevel(s, "OR") is { Count: > 1 } ors)
+        {
+            LicenseVerdict? first = null;
+            foreach (var part in ors)
+            {
+                var v = Eval(part, depth + 1);
+                if (!v.Violates)
+                {
+                    return LicenseVerdict.Pass;
+                }
+
+                first ??= v;
+            }
+
+            return first! with { Reason = $"no compliant branch in \"{s}\": {first!.Reason}" };
+        }
+
+        if (LicenseTiers.SplitTopLevel(s, "AND") is { Count: > 1 } ands)
+        {
+            foreach (var part in ands)
+            {
+                if (Eval(part, depth + 1) is { Violates: true } v)
+                {
+                    return v;
+                }
+            }
+
+            return LicenseVerdict.Pass;
+        }
+
+        return Leaf(s);
+    }
+
+    private LicenseVerdict Leaf(string leaf)
+    {
+        var full = Canon(leaf);
+        var with = full.IndexOf(" WITH ", StringComparison.Ordinal);
+        var baseId = with > 0 ? full[..with] : full;
+        if (_deny.Contains(full) || (with > 0 && !_allow.Contains(full) && _deny.Contains(baseId)))
+        {
+            return new LicenseVerdict(true, RuleDenyLicense, leaf, $"{leaf} is listed in deny_licenses");
+        }
+
+        if (_allow.Contains(full) || _allow.Contains(baseId))
+        {
+            return LicenseVerdict.Pass;
+        }
+
+        var tier = LicenseTiers.Classify(leaf, _overrides);
+        return _failTiers.Contains(tier)
+            ? new LicenseVerdict(true, RuleFailOnTier, leaf, $"{leaf} is {tier} and tier {tier} is in fail_on")
+            : LicenseVerdict.Pass;
+    }
+
+    /// <summary>Upper-cased id with "+" → "-OR-LATER" and deprecated bare GPL/LGPL/AGPL-n.n → "-ONLY"; keeps " WITH exception".</summary>
+    public static string Canon(string id)
+    {
+        var s = id.Trim();
+        string? exc = null;
+        var w = s.IndexOf(" WITH ", StringComparison.OrdinalIgnoreCase);
+        if (w > 0)
+        {
+            exc = s[(w + 6)..].Trim().ToUpperInvariant();
+            s = s[..w].Trim();
+        }
+
+        var b = s.ToUpperInvariant();
+        if (b.Length > 1 && b[^1] == '+')
+        {
+            b = b[..^1] + "-OR-LATER";
+        }
+        else if (IsBareGnu(b))
+        {
+            b += "-ONLY";
+        }
+
+        return exc is null ? b : b + " WITH " + exc;
+    }
+
+    private static bool IsBareGnu(string b)
+    {
+        var dash = b.IndexOf('-', StringComparison.Ordinal);
+        if (dash <= 0 || b[..dash] is not ("GPL" or "LGPL" or "AGPL"))
+        {
+            return false;
+        }
+
+        var v = b[(dash + 1)..];
+        return v.Length == 3 && char.IsAsciiDigit(v[0]) && v[1] == '.' && char.IsAsciiDigit(v[2]);
+    }
+
+    /// <summary>Null when <paramref name="raw"/> is a single SPDX id, optionally "id WITH exception"; else the error.</summary>
+    public static string? ValidateId(string? raw)
+    {
+        var s = (raw ?? "").Trim();
+        if (s.Length == 0)
+        {
+            return "empty SPDX identifier";
+        }
+
+        var parts = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var ok = parts.Length == 1 || (parts.Length == 3 && parts[1].Equals("WITH", StringComparison.OrdinalIgnoreCase));
+        return ok && !s.Contains('(', StringComparison.Ordinal) && !s.Contains(')', StringComparison.Ordinal)
+            ? null
+            : "expected a single SPDX identifier (optionally \"<id> WITH <exception>\"), not an expression";
     }
 }
