@@ -142,6 +142,15 @@ Opt-in, zero network, reads existing build output and sources only (never builds
 - **`--verify`**: `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project, then per npm root `npm install --package-lock-only --ignore-scripts`, `pnpm install --lockfile-only --ignore-scripts`, `yarn install --mode=update-lockfile` (Berry) or `yarn install --ignore-scripts` (classic), then a re-scan that must no longer report any targeted (package, vulnerable version, project). Any failure, timeout (`--verify-timeout`, default 15m), missing tool or cancellation restores every edited file, every lockfile and every project's restore outputs (`obj/project.assets.json`, `*.nuget.*`, `packages.lock.json`) and exits 1. Not rolled back: build outputs and Yarn classic `node_modules`. Commands run without a shell (`ArgumentList`, fixed arguments); on Windows npm/pnpm/yarn resolve to their `.cmd` shims.
 - **Not done**: creating a git branch/commit (left to the caller or CI), packages.config edits, `pnpm-workspace.yaml` overrides, Berry descriptor-scoped resolutions.
 
+## Org-wide scanning (`tromba org`)
+
+- **Input**: a folder of checkouts (every immediate non-hidden subfolder is a repository; `node_modules`/`bin`/`obj`/`packages` and the output folder are skipped) or a list file (`path` or `name=path` per line, relative to the file, `#` comments). Cloning is left to the caller (CI checkout steps, `git clone` loops): no credentials pass through Tromba.
+- **Per repository**: a normal scan with the shared scan options plus the repository's own `.tromba.yaml`; `repos/<slug>/report.json` + `report.html`. The previous run's `report.json` is the repository's baseline, so `new` / `resolved` come from the existing baseline engine (`--no-diff` disables it). `--parallel` (default 2) bounds concurrent scans; a failing repository (bad config, unreadable target) is reported and never stops the others.
+- **Aggregate**: `index.html` (self-contained: inline CSS + SVG, no script; org KPIs with deltas vs the previous run, trend chart of findings / critical+high / KEV, repositories ordered by risk with per-repo sparklines, vulnerable package versions shared by 2+ repositories), `org-summary.json` (`tromba-org-summary/1`), `history.json` (`tromba-org-history/1`, last `--keep-runs` runs, default 52). An unreadable history aborts the run instead of being overwritten.
+- **Exit code**: 2 if any repository could not be scanned completely, else 1 if any failed its policy, else 0. Repositories with no NuGet/npm inputs are listed as `empty` and do not fail the run (guess).
+- **Trend across CI runs**: persist the output folder (pipeline cache / artifact download) between scheduled runs; `history.json` and `repos/*/report.json` are all that is needed. `--cache-dir` is recommended: repositories share most advisories.
+- **Not done**: cloning from an org/project listing (GitHub/Azure DevOps APIs), per-team grouping, cross-run trend per advisory.
+
 ## Layout
 
 ```
