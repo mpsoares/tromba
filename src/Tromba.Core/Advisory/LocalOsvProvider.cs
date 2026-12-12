@@ -287,6 +287,7 @@ public static class OsvJson
                     DatabaseSeverity = NullIfEmpty(JsonUtil.Str(adb, "severity")),
                     EcosystemSeverity = NullIfEmpty(JsonUtil.Str(aes, "severity")),
                     DatabaseSource = NullIfEmpty(JsonUtil.Str(adb, "source")) ?? sourceLabel,
+                    VulnerableSymbols = Reachability.VulnerableSymbols.FromOsvAffected(aes, adb),
                 });
             }
         }

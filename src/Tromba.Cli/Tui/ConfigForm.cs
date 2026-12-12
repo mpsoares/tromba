@@ -54,6 +54,8 @@ public sealed class ConfigForm
         new() { Id = "enrich", Label = "Enrichments", Section = "Scan", Kind = FieldKind.Choice, Flag = "--enrich", Choices = ["none", "kev", "epss", "all"], ConfigKey = ["enrich"], IsList = true, Read = o => o.Enrichments.Count == 0 ? "none" : o.Enrichments.Count == 2 ? "all" : o.Enrichments[0] },
         new() { Id = "allow-restore", Label = "Allow dotnet restore", Section = "Scan", Kind = FieldKind.Bool, Flag = "--allow-restore", ConfigKey = ["allow_restore"], Read = o => B(o.AllowRestore), Write = (o, v) => o.AllowRestore = v },
         new() { Id = "licenses", Label = "License inventory", Section = "Scan", Kind = FieldKind.Bool, Flag = "--licenses", ConfigKey = ["licenses", "enabled"], Read = o => B(o.Licenses), Write = (o, v) => o.Licenses = v || o.FailOnLicense.Count > 0 || o.DenyLicenses.Count > 0 },
+        new() { Id = "reachability", Label = "Reachability analysis", Section = "Scan", Kind = FieldKind.Bool, Flag = "--reachability", ConfigKey = ["reachability", "enabled"], Read = o => B(o.Reachability), Write = (o, v) => o.Reachability = v || o.ReachabilitySymbols is not null || o.HideUnreachable || o.IgnoreUnreachableInPolicy },
+        new() { Id = "reachability-symbols", Label = "Reachability symbols", Section = "Scan", Kind = FieldKind.Text, Flag = "--reachability-symbols", ConfigKey = ["reachability", "symbols"], Read = o => o.ReachabilitySymbols ?? "", Hint = "JSON: advisory id -> vulnerable symbols" },
         new() { Id = "timeout", Label = "Timeout (s)", Section = "Scan", Kind = FieldKind.Text, Flag = "--timeout", ConfigKey = ["timeout"], Read = o => o.TimeoutSeconds.ToString(CultureInfo.InvariantCulture) },
         new() { Id = "config", Label = "Config path", Section = "Scan", Kind = FieldKind.Text, Flag = "--config", Read = o => o.ConfigPath ?? "", Hint = "empty: discover tromba.yaml / .tromba.yaml" },
         new() { Id = CacheDir, Label = "Cache dir", Section = "Scan", Kind = FieldKind.Text, Flag = "--cache-dir", Read = o => o.CacheEnabled ? o.CacheDir! : "", Hint = "empty: caching off" },
@@ -68,9 +70,10 @@ public sealed class ConfigForm
         new() { Id = "direct-only", Label = "Direct only", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--direct-only", ConfigKey = ["filters", "direct_only"], Read = o => B(o.DirectOnly), Write = (o, v) => o.DirectOnly = v },
         new() { Id = "exclude-optional", Label = "Exclude optional", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--exclude-optional", ConfigKey = ["filters", "exclude_optional"], Read = o => B(o.ExcludeOptional), Write = (o, v) => o.ExcludeOptional = v },
         new() { Id = "kev-only", Label = "KEV only", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--kev-only", ConfigKey = ["filters", "kev_only"], Read = o => B(o.KevOnly), Write = (o, v) => o.KevOnly = v },
+        new() { Id = "hide-unreachable", Label = "Hide unreachable", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--hide-unreachable", ConfigKey = ["reachability", "hide_unreachable"], Read = o => B(o.HideUnreachable), Write = (o, v) => o.HideUnreachable = v },
         new() { Id = "min-epss", Label = "Min EPSS (0-1)", Section = "Triage filters", Kind = FieldKind.Text, Flag = "--min-epss", ConfigKey = ["filters", "min_epss"], Read = o => N(o.MinEpss) },
         new() { Id = "group-by", Label = "Group by", Section = "Triage filters", Kind = FieldKind.Choice, Flag = "--group-by", Choices = ["package", "finding", "project"], ConfigKey = ["filters", "group_by"], Read = o => o.GroupBy },
-        new() { Id = "sort", Label = "Sort", Section = "Triage filters", Kind = FieldKind.Choice, Flag = "--sort", Choices = ["cvss", "epss", "count", "package", "severity"], ConfigKey = ["filters", "sort"], Read = o => o.Sort },
+        new() { Id = "sort", Label = "Sort", Section = "Triage filters", Kind = FieldKind.Choice, Flag = "--sort", Choices = ["cvss", "epss", "count", "package", "severity", "reachability"], ConfigKey = ["filters", "sort"], Read = o => o.Sort },
 
         new() { Id = "baseline", Label = "Baseline report", Section = "Policy & baseline", Kind = FieldKind.Text, Flag = "--baseline", ConfigKey = ["baseline"], Read = o => o.Baseline ?? "", Hint = "previous JSON report" },
         new() { Id = "fail-on-new-only", Label = "Fail on new only", Section = "Policy & baseline", Kind = FieldKind.Bool, Flag = "--fail-on-new-only", ConfigKey = ["policy", "fail_on_new_only"], Read = o => B(o.FailOnNewOnly), Write = (o, v) => o.FailOnNewOnly = v },
@@ -80,6 +83,7 @@ public sealed class ConfigForm
         new() { Id = "fail-on-kev", Label = "Fail on KEV", Section = "Policy & baseline", Kind = FieldKind.Bool, Flag = "--fail-on-kev", ConfigKey = ["policy", "fail_on_kev"], Read = o => B(o.FailOnKev), Write = (o, v) => o.FailOnKev = v },
         new() { Id = "fail-on-epss", Label = "Fail on EPSS (0-1)", Section = "Policy & baseline", Kind = FieldKind.Text, Flag = "--fail-on-epss", ConfigKey = ["policy", "fail_on_epss"], Read = o => N(o.FailOnEpss) },
         new() { Id = "ignore-dev-in-policy", Label = "Ignore dev in policy", Section = "Policy & baseline", Kind = FieldKind.Bool, Flag = "--ignore-dev-in-policy", ConfigKey = ["policy", "ignore_dev_in_policy"], Read = o => B(o.IgnoreDevInPolicy), Write = (o, v) => o.IgnoreDevInPolicy = v },
+        new() { Id = "ignore-unreachable-in-policy", Label = "Ignore unreachable in policy", Section = "Policy & baseline", Kind = FieldKind.Bool, Flag = "--ignore-unreachable-in-policy", ConfigKey = ["reachability", "ignore_unreachable_in_policy"], Read = o => B(o.IgnoreUnreachableInPolicy), Write = (o, v) => o.IgnoreUnreachableInPolicy = v },
         new() { Id = "fail-on-unassessed", Label = "Fail on unassessed", Section = "Policy & baseline", Kind = FieldKind.Bool, Flag = "--fail-on-unassessed", ConfigKey = ["policy", "fail_on_unassessed"], Read = o => B(o.FailOnUnassessed), Write = (o, v) => o.FailOnUnassessed = v },
         new() { Id = "min-coverage", Label = "Min coverage %", Section = "Policy & baseline", Kind = FieldKind.Text, Flag = "--min-coverage", ConfigKey = ["policy", "min_coverage"], Read = o => N(o.MinCoverage) },
         new() { Id = "fail-on-license", Label = "Fail on license tiers", Section = "Policy & baseline", Kind = FieldKind.Text, Flag = "--fail-on-license", ConfigKey = ["licenses", "fail_on"], IsList = true, Read = o => L(o.FailOnLicense), Hint = "permissive, weak-copyleft, strong-copyleft, unknown" },
@@ -253,7 +257,7 @@ public sealed class ConfigForm
             switch (f.Kind)
             {
                 case FieldKind.Bool:
-                    ed.Set(f.ConfigKey!, f.Id == "licenses" ? o.Licenses : Bool(f.Id));
+                    ed.Set(f.ConfigKey!, f.Id switch { "licenses" => o.Licenses, "reachability" => o.Reachability, _ => Bool(f.Id) });
                     break;
                 case FieldKind.Choice when f.Id == "enrich":
                     ed.Set(f.ConfigKey!, raw switch { "none" => new List<string>(), "all" => ["kev", "epss"], _ => new List<string> { raw } });

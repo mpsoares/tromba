@@ -71,6 +71,10 @@
             "failOnLicense": { "type": "array", "items": { "type": "string" } },
             "denyLicenses": { "type": "array", "items": { "type": "string" } },
             "allowLicenses": { "type": "array", "items": { "type": "string" } },
+            "reachability": { "type": "boolean" },
+            "reachabilitySymbols": { "type": "string" },
+            "hideUnreachable": { "type": "boolean" },
+            "ignoreUnreachableInPolicy": { "type": "boolean" },
             "severities": { "type": "array", "items": { "type": "string" } },
             "minSeverity": { "type": "string" },
             "fixableOnly": { "type": "boolean" },
@@ -82,7 +86,7 @@
             "directOnly": { "type": "boolean" },
             "groupBy": { "type": "string", "enum": ["finding", "package", "project"] },
             "view": { "type": "string", "enum": ["summary", "compact", "detailed"] },
-            "sort": { "type": "string", "enum": ["cvss", "severity", "package", "count"] },
+            "sort": { "type": "string", "enum": ["cvss", "severity", "package", "count", "epss", "reachability"] },
             "limit": { "type": "integer", "minimum": 0 },
             "showCoverage": { "type": "string", "enum": ["summary", "gaps", "all"] },
             "maxWidth": { "type": "integer", "minimum": 0 },
@@ -149,7 +153,17 @@
         "quickWinFindings": { "type": "integer", "minimum": 0 },
         "majorUpgradeFindings": { "type": "integer", "minimum": 0 },
         "testOnlyFindings": { "type": "integer", "minimum": 0 },
-        "knownExploitedFindings": { "type": "integer", "minimum": 0 }
+        "knownExploitedFindings": { "type": "integer", "minimum": 0 },
+        "reachability": {
+          "type": "object",
+          "required": ["reachable", "packageReachable", "unreachable", "unknown"],
+          "properties": {
+            "reachable": { "type": "integer", "minimum": 0 },
+            "packageReachable": { "type": "integer", "minimum": 0 },
+            "unreachable": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
     "coverage": {
@@ -259,6 +273,17 @@
                 "dependencyPath": {
                   "type": "array",
                   "items": { "type": "string" }
+                },
+                "reachability": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": { "type": "string", "enum": ["reachable", "package-reachable", "unreachable", "unknown"] },
+                    "level": { "type": "string", "enum": ["symbol", "package"] },
+                    "symbols": { "type": "array", "items": { "type": "string" } },
+                    "evidence": { "type": "array", "items": { "type": "string" } },
+                    "reason": { "type": "string" }
+                  }
                 }
               }
             }
@@ -341,7 +366,18 @@
           "testOnly": { "type": "boolean" },
           "baselineStatus": { "type": "string", "enum": ["new", "existing"] },
           "newlyKev": { "type": "boolean" },
-          "limitations": { "type": "array", "items": { "type": "string" } }
+          "limitations": { "type": "array", "items": { "type": "string" } },
+          "reachability": {
+              "type": "object",
+              "required": ["status"],
+              "properties": {
+                "status": { "type": "string", "enum": ["reachable", "package-reachable", "unreachable", "unknown"] },
+                "level": { "type": "string", "enum": ["symbol", "package"] },
+                "symbols": { "type": "array", "items": { "type": "string" } },
+                "evidence": { "type": "array", "items": { "type": "string" } },
+                "reason": { "type": "string" }
+              }
+            }
         }
       }
     },

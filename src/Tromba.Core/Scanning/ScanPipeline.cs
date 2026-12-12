@@ -50,6 +50,9 @@ public static class ScanPipeline
     public const string AssessmentBoundary =
         "A finding indicates that an exact resolved package version matches a published advisory. Tromba does not evaluate code reachability, exploitability, or upgrade compatibility.";
 
+    public const string AssessmentBoundaryWithReachability =
+        "A finding indicates that an exact resolved package version matches a published advisory. Static reachability (--reachability) is a best-effort, conservative analysis of build outputs (NuGet IL) and source imports (npm); 'unreachable' means no static path was found, not that exploitation is impossible. Tromba does not evaluate exploitability or upgrade compatibility.";
+
     public static string FormatTimestamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     public static async Task<ScanOutcome> ExecuteAsync(ScanOptions opts, ScanDependencies deps, Action<string> verbose, CancellationToken ct)
@@ -108,6 +111,20 @@ public static class ScanPipeline
             return Fatal("BASELINE_ERROR", null, "--fail-on-new-only requires --baseline <report.json> (or baseline in config)");
         }
 
+        List<Reachability.UserSymbolEntry> userSymbols = [];
+        if (opts.Reachability && opts.ReachabilitySymbols is not null)
+        {
+            try
+            {
+                userSymbols = Reachability.VulnerableSymbols.LoadUserFile(opts.ReachabilitySymbols);
+                verbose($"loaded {userSymbols.Count} reachability symbol entries from {opts.ReachabilitySymbols}");
+            }
+            catch (Reachability.ReachabilitySymbolsException ex)
+            {
+                return Fatal("REACHABILITY_SYMBOLS_ERROR", opts.ReachabilitySymbols, ex.Message);
+            }
+        }
+
         ScanOutcome Fatal(string code, string? scope, string message)
         {
             var r = new AssessmentReport
@@ -162,7 +179,7 @@ public static class ScanPipeline
                 AdvisorySource = provider.Name,
                 EffectiveOptions = opts.ToEffectiveOptions(),
                 ScopeDisclaimer = ScopeDisclaimer,
-                AssessmentBoundary = AssessmentBoundary,
+                AssessmentBoundary = opts.Reachability ? AssessmentBoundaryWithReachability : AssessmentBoundary,
             },
         };
 
@@ -247,6 +264,18 @@ public static class ScanPipeline
             report.OperationalErrors.AddRange(await enricher.EnrichAsync(active, ct).ConfigureAwait(false));
         }
 
+        if (opts.Reachability)
+        {
+            Reachability.ReachabilityAnalyzer.Apply(active, new Reachability.ReachabilityInput
+            {
+                RootDir = disc.RootDir,
+                Occurrences = disc.Occurrences,
+                Query = query,
+                UserSymbols = userSymbols,
+                Verbose = verbose,
+            }, ct);
+        }
+
         // After enrichment, so existing findings that newly entered CISA KEV are detected.
         if (baseline is not null)
         {
@@ -266,9 +295,10 @@ public static class ScanPipeline
             DirectOnly = opts.DirectOnly,
             KevOnly = opts.KevOnly,
             MinEpss = opts.MinEpss,
+            HideUnreachable = opts.HideUnreachable,
         });
         report.Findings = FindingSorter.Sort(filtered, opts.Sort);
-        report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count);
+        report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count, opts.Reachability);
 
         report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
             : query.Partial || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0 ? AssessmentStatuses.Partial
@@ -285,6 +315,7 @@ public static class ScanPipeline
             FailOnKev = opts.FailOnKev,
             FailOnEpss = opts.FailOnEpss,
             FailOnNewOnly = opts.FailOnNewOnly,
+            IgnoreUnreachableInPolicy = opts.IgnoreUnreachableInPolicy,
         });
         if (report.Licenses?.PolicyViolations is { Count: > 0 } && report.AssessmentStatus != AssessmentStatuses.Failed)
         {

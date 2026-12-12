@@ -38,6 +38,7 @@ public static class ArgParser
         "--fixable-only", "--unfixable-only", "--prod-only", "--exclude-dev", "--exclude-optional", "--exclude-test-projects",
         "--quick-wins-only", "--direct-only", "--no-color", "--verbose", "--no-tui",
         "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--allow-restore", "--tui",
+        "--reachability", "--hide-unreachable", "--ignore-unreachable-in-policy",
     };
 
     private static readonly HashSet<string> CliOutputFlags = new(StringComparer.Ordinal)
@@ -341,6 +342,10 @@ public static class ArgParser
                     Single(flag);
                     o.Baseline = NonEmpty(flag, Value());
                     break;
+                case "--reachability-symbols":
+                    Single(flag);
+                    o.ReachabilitySymbols = NonEmpty(flag, Value());
+                    break;
                 case "--fail-on-license":
                     foreach (var t in LicenseTiers.ParseList(Value(), "--fail-on-license", m => new UsageException(m)))
                     {
@@ -510,6 +515,9 @@ public static class ArgParser
             case "--licenses": o.Licenses = true; break;
             case "--no-cache": o.NoCache = true; o.CacheDir = null; break;
             case "--allow-restore": o.AllowRestore = true; break;
+            case "--reachability": o.Reachability = true; break;
+            case "--hide-unreachable": o.HideUnreachable = true; break;
+            case "--ignore-unreachable-in-policy": o.IgnoreUnreachableInPolicy = true; break;
         }
     }
 

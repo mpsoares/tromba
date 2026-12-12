@@ -225,6 +225,13 @@ public static class SarifRenderer
             }
 
             if (f.BaselineStatus is { } bs) w.WriteString("baselineStatus", bs);
+            if (f.Reachability is { } ra)
+            {
+                w.WriteString("reachability", ra.Status);
+                if (ra.Level is { } lvl) w.WriteString("reachabilityLevel", lvl);
+                if (ra.Evidence is { Count: > 0 } ev) w.WriteString("reachabilityEvidence", ev[0]);
+            }
+
             w.WriteEndObject();
             w.WriteEndObject();
         }
@@ -299,12 +306,14 @@ public static class CsvRenderer
     public static string Render(AssessmentReport r)
     {
         var withLicenses = r.Licenses is not null;
+        var withReach = r.Metrics.Reachability is not null;
         var header = new List<string>
         {
             "severity", "cvss_score", "ecosystem", "package", "version", "local_alias", "relationship", "is_dev", "is_optional",
             "advisory_id", "aliases", "recommended_fix", "is_fixable", "known_exploited", "epss_score", "epss_percentile", "locations", "summary",
         };
         if (withLicenses) header.AddRange(["license", "license_tier"]);
+        if (withReach) header.AddRange(["reachability", "reachability_evidence"]);
         var sb = new StringBuilder();
         Row(sb, header);
         static string B(bool? v) => v is null ? "" : v.Value ? "true" : "false";
@@ -333,6 +342,7 @@ public static class CsvRenderer
                 TerminalText.Sanitize(f.Advisory.Summary),
             };
             if (withLicenses) row.AddRange([f.Package.License ?? "", f.Package.LicenseTier ?? ""]);
+            if (withReach) row.AddRange([f.Reachability?.Status ?? "", TerminalText.Sanitize(string.Join(" | ", f.Reachability?.Evidence ?? []))]);
             Row(sb, row);
         }
 

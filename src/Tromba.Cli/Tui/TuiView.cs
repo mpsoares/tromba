@@ -106,7 +106,8 @@ public sealed partial class TuiApp
         "  v                    severity threshold: ALL, LOW+, MED+, HIGH+, CRITICAL",
         "  f u w                fixable only, unfixable only, quick wins only",
         "  p t d k o            prod only, exclude test projects, direct only, KEV only, exclude optional",
-        "  g / s                group (package, finding, project) / sort (cvss, epss, count, package, severity)",
+        "  n                    hide statically unreachable findings (after a scan with reachability)",
+        "  g / s                group (package, finding, project) / sort (cvss, epss, count, package, severity, reachability)",
         "  /                    live search (package, version, advisory id/alias, summary, project); x resets all",
         "  a / l                coverage: gaps only   ·   licenses: cycle tier filter",
         "  e  r  c  q           export, re-run scan, re-configure, quit",
@@ -294,6 +295,7 @@ public sealed partial class TuiApp
         if (DirectOnly) chips.Add("direct-only");
         if (KevOnly) chips.Add("KEV-only");
         if (ExcludeOptional) chips.Add("no-optional");
+        if (HideUnreachable) chips.Add("hide-unreachable");
         chips.Add($"group {GroupBy}");
         chips.Add($"sort {Sort}");
         if (Tab == ResultsTab.Coverage) chips.Add(CoverageGapsOnly ? "gaps only" : "all items");
@@ -438,6 +440,15 @@ public sealed partial class TuiApp
             if (ti.EpssScore is { } es)
             {
                 raw.Add($"EPSS: {Num(es)} (percentile {Num(ti.EpssPercentile ?? 0)})" + (ti.EpssDate is { } d ? $" as of {S(d)}" : ""));
+            }
+        }
+
+        if (f.Reachability is { } ra)
+        {
+            raw.Add($"Reachability: {S(ra.Status)}" + (ra.Level is { } lvl ? $" ({S(lvl)} level)" : "") + (ra.Reason is { } why ? $": {S(why)}" : ""));
+            foreach (var ev in ra.Evidence ?? [])
+            {
+                raw.Add($"  {S(ev)}");
             }
         }
 

@@ -59,7 +59,8 @@ internal static class HelpText
                                        Default format with --split-by: action-md. Not with --output, cyclonedx-json or pr-comment.
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
-          --sort cvss|severity|package|count|epss   (epss: KEV first, then EPSS descending)
+          --sort cvss|severity|package|count|epss|reachability
+                                       (epss: KEV first, then EPSS descending; reachability: reachable first)
           --group-by finding|package|project   Table grouping (default finding).
 
         FILTERS (display)
@@ -77,6 +78,21 @@ internal static class HelpText
           --fail-on-kev   --fail-on-epss <0.0-1.0>
           --baseline <report.json>     Diff against a previous JSON report (new / existing / resolved / newly KEV).
           --fail-on-new-only           Policy gates consider only findings new since --baseline (requires --baseline).
+
+        REACHABILITY (opt-in, zero network, reads existing build output and sources only)
+          --reachability               Flag whether vulnerable code is statically reachable from first-party code:
+                                         reachable          a published vulnerable symbol is reached
+                                         package-reachable  package code is reached; no symbol data to go further
+                                         unreachable        no static path to the package / to any vulnerable symbol
+                                         unknown            not analyzable (e.g. project not built, build-only package)
+                                       NuGet: IL call graph of the built assembly (bin/ or obj/; build first) and its
+                                       package assemblies. npm: import/require graph of sources + lockfile closure.
+                                       Symbol data: OSV/GHSA vulnerable functions where published (rare for NuGet/npm).
+          --reachability-symbols <file>  JSON map advisory id -> ["Ns.Type.Method", ...] or
+                                       {"package": "<name>", "symbols": [...]}, merged with advisory data.
+          --hide-unreachable           Display filter: drop findings proven unreachable (unknown is kept).
+          --ignore-unreachable-in-policy  Unreachable findings do not fail severity/EPSS gates (--fail-on-kev still does).
+                                       Each of these three implies --reachability, as does --sort reachability.
 
         LICENSES (zero network: npm lockfile metadata + local NuGet .nuspec)
           --licenses                   Add a license inventory classified into permissive / weak-copyleft /

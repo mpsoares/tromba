@@ -79,6 +79,12 @@ public static class ConfigMerger
             o.Baseline = Rel(cfg.Baseline.Trim());
         }
 
+        var reach = cfg.Reachability;
+        if (!Set("--reachability") && reach.Enabled is { } reachOn) o.Reachability = reachOn;
+        if (!Set("--reachability-symbols") && !string.IsNullOrWhiteSpace(reach.Symbols)) o.ReachabilitySymbols = Rel(reach.Symbols.Trim());
+        if (!Set("--hide-unreachable") && reach.HideUnreachable is { } hide) o.HideUnreachable = hide;
+        if (!Set("--ignore-unreachable-in-policy") && reach.IgnoreUnreachableInPolicy is { } ign) o.IgnoreUnreachableInPolicy = ign;
+
         if (!Set("--allow-restore") && cfg.AllowRestore is { } allowRestore)
         {
             o.AllowRestore = allowRestore;
@@ -190,6 +196,11 @@ public static class ConfigMerger
         if (o.MinEpss > 0 || o.FailOnEpss > 0 || o.Sort == "epss")
         {
             AddUnique(o.Enrichments, "epss");
+        }
+
+        if (o.ReachabilitySymbols is not null || o.HideUnreachable || o.IgnoreUnreachableInPolicy || o.Sort == "reachability")
+        {
+            o.Reachability = true;
         }
     }
 

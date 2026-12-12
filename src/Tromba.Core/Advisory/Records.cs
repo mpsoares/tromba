@@ -18,6 +18,12 @@ public sealed class RawAffected
     public string? DatabaseSeverity { get; init; }
     public string? EcosystemSeverity { get; init; }
     public string? DatabaseSource { get; init; }
+    /// <summary>
+    /// Vulnerable functions/symbols published for this package, when the source carries them (OSV
+    /// <c>ecosystem_specific.imports[].symbols</c> / <c>affected_functions</c> / <c>vulnerable_functions</c>,
+    /// GHSA <c>vulnerabilities[].vulnerable_functions</c>). Empty for the vast majority of NuGet/npm advisories.
+    /// </summary>
+    public IReadOnlyList<string> VulnerableSymbols { get; init; } = [];
 }
 
 /// <summary>Hydrated advisory with full provenance.</summary>

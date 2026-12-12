@@ -59,6 +59,12 @@ public static class ConfigTemplate
             #       reason: "Internal CLI build tool only"
             #       expires: "{{sampleExpiry}}"
 
+            # reachability:                  # static: NuGet IL of built assemblies (build first), npm source imports
+            #   enabled: false
+            #   symbols: reachability-symbols.json   # advisory id -> ["Ns.Type.Method", ...]
+            #   hide_unreachable: false
+            #   ignore_unreachable_in_policy: false   # --fail-on-kev still fails on unreachable KEV findings
+
             # suppressions:
             #   - id: CVE-2026-0000
             #     package: Example.Package

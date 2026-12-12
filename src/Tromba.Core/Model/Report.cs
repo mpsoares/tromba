@@ -26,6 +26,11 @@ public sealed class PackageOccurrence
     [JsonIgnore] public string? RawLicense { get; set; }
     /// <summary>Candidate local .nuspec paths (NuGet global packages folders); read only when license scanning is on.</summary>
     [JsonIgnore] public IReadOnlyList<string>? NuspecCandidates { get; set; }
+    /// <summary>
+    /// NuGet: candidate runtime assembly paths for this target (global packages folders). Empty list = the package ships
+    /// no runtime assembly for the target ("_._" / build-only); null = unknown (packages.lock.json inventories).
+    /// </summary>
+    [JsonIgnore] public IReadOnlyList<string>? AssemblyCandidates { get; set; }
     public bool? IsDev { get; set; }
     public bool? IsOptional { get; set; }
     public bool IsTestProject { get; set; }
@@ -138,6 +143,10 @@ public sealed class EffectiveOptions
     public List<string>? FailOnLicense { get; init; }
     public List<string>? DenyLicenses { get; init; }
     public List<string>? AllowLicenses { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Reachability { get; init; }
+    public string? ReachabilitySymbols { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool HideUnreachable { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IgnoreUnreachableInPolicy { get; init; }
     public List<string>? Severities { get; init; }
     public string? MinSeverity { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FixableOnly { get; init; }
@@ -214,6 +223,15 @@ public sealed class Metrics
     public int MajorUpgradeFindings { get; set; }
     public int TestOnlyFindings { get; set; }
     public int KnownExploitedFindings { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ReachabilityCounts? Reachability { get; set; }
+}
+
+public sealed class ReachabilityCounts
+{
+    public int Reachable { get; set; }
+    public int PackageReachable { get; set; }
+    public int Unreachable { get; set; }
+    public int Unknown { get; set; }
 }
 
 public sealed class FindingPackage
@@ -237,6 +255,24 @@ public sealed class FindingLocation
     public bool? IsDev { get; set; }
     public bool? IsOptional { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IsTestProject { get; set; }
+    /// <summary>Per-location static reachability verdict (only with --reachability).</summary>
+    public ReachabilityInfo? Reachability { get; set; }
+
+    public FindingLocation ShallowClone() => (FindingLocation)MemberwiseClone();
+}
+
+/// <summary>Static reachability verdict. Additive to report schema 1.4.0 (omitted unless --reachability).</summary>
+public sealed class ReachabilityInfo
+{
+    /// <summary>reachable | package-reachable | unreachable | unknown.</summary>
+    public required string Status { get; init; }
+    /// <summary>symbol | package: granularity the verdict was reached at.</summary>
+    public string? Level { get; init; }
+    /// <summary>Vulnerable symbols considered (advisory data and/or user symbol file).</summary>
+    public List<string>? Symbols { get; init; }
+    /// <summary>Human-readable evidence, e.g. a call chain from first-party code.</summary>
+    public List<string>? Evidence { get; init; }
+    public string? Reason { get; init; }
 }
 
 public sealed class FindingDependencyContext
@@ -313,6 +349,8 @@ public sealed class Finding
     public string? BaselineStatus { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool NewlyKev { get; set; }
     public List<string> Limitations { get; init; } = [];
+    /// <summary>Rollup over locations: reachable &gt; package-reachable &gt; unknown &gt; unreachable (only with --reachability).</summary>
+    public ReachabilityInfo? Reachability { get; set; }
 
     public Finding ShallowClone() => (Finding)MemberwiseClone();
 }

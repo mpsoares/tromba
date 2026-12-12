@@ -33,7 +33,7 @@ public sealed partial class TuiApp
     public static readonly string[] SeverityThresholds = ["", Severities.Low, Severities.Medium, Severities.High, Severities.Critical];
     public static readonly string[] SeverityThresholdLabels = ["ALL", "LOW+", "MED+", "HIGH+", "CRITICAL"];
     public static readonly string[] GroupModes = ["package", "finding", "project"];
-    public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity"];
+    public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity", "reachability"];
     public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
     public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
 
@@ -90,6 +90,9 @@ public sealed partial class TuiApp
     public bool DirectOnly { get; private set; }
     public bool KevOnly { get; private set; }
     public bool ExcludeOptional { get; private set; }
+    public bool HideUnreachable { get; private set; }
+    /// <summary>The last scan ran static reachability analysis.</summary>
+    public bool HasReachability => Outcome?.Report.Metrics.Reachability is not null;
     public string GroupBy { get; private set; } = "package";
     public string Sort { get; private set; } = "cvss";
     public string Search { get; private set; } = "";
@@ -259,6 +262,7 @@ public sealed partial class TuiApp
         DirectOnly = o.DirectOnly;
         KevOnly = o.KevOnly;
         ExcludeOptional = o.ExcludeOptional;
+        HideUnreachable = o.HideUnreachable;
         GroupBy = Array.IndexOf(GroupModes, Form["group-by"]) >= 0 ? Form["group-by"] : "package";
         Sort = Array.IndexOf(SortModes, o.Sort) >= 0 ? o.Sort : "cvss";
     }
@@ -277,6 +281,7 @@ public sealed partial class TuiApp
             DirectOnly = DirectOnly,
             KevOnly = KevOnly,
             ExcludeOptional = ExcludeOptional,
+            HideUnreachable = HideUnreachable,
         });
         var q = Search.Trim();
         if (q.Length > 0)
@@ -285,7 +290,7 @@ public sealed partial class TuiApp
         }
 
         Filtered = FindingSorter.Sort(list, Sort);
-        FilteredMetrics = MetricsCalculator.Compute(Filtered, _active.Count);
+        FilteredMetrics = MetricsCalculator.Compute(Filtered, _active.Count, HasReachability);
         PackageGroups = Grouping.ByPackage(Filtered, Sort);
         ProjectGroups = Grouping.ByProject(Filtered, Sort);
         ClampCursor();
@@ -615,6 +620,7 @@ public sealed partial class TuiApp
             case 'd': DirectOnly = !DirectOnly; break;
             case 'k': KevOnly = !KevOnly; break;
             case 'o': ExcludeOptional = !ExcludeOptional; break;
+            case 'n' when HasReachability: HideUnreachable = !HideUnreachable; break;
             case 'g': GroupBy = GroupModes[(Array.IndexOf(GroupModes, GroupBy) + 1) % GroupModes.Length]; Cursor = 0; Scroll = 0; break;
             case 's': Sort = SortModes[(Array.IndexOf(SortModes, Sort) + 1) % SortModes.Length]; break;
             case 'x': ResetTriage(); break;
@@ -632,7 +638,7 @@ public sealed partial class TuiApp
     private void ResetTriage()
     {
         SeverityIndex = 0;
-        FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = false;
+        FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = HideUnreachable = false;
         Search = "";
         Searching = false;
         SetToast("Filters and search cleared", error: false);
@@ -902,7 +908,7 @@ public sealed partial class TuiApp
     {
         var r = Outcome!.Report.ShallowClone();
         r.Findings = Filtered;
-        r.Metrics = MetricsCalculator.Compute(Filtered, _active.Count);
+        r.Metrics = MetricsCalculator.Compute(Filtered, _active.Count, HasReachability);
         return r;
     }
 

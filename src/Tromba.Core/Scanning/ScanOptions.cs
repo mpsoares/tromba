@@ -19,10 +19,21 @@ public sealed class ScanOptions
     public bool Licenses { get; set; }
     /// <summary>License tiers that fail the policy (permissive, weak-copyleft, strong-copyleft, unknown).</summary>
     public List<string> FailOnLicense { get; set; } = [];
+<<<<<<< HEAD
     /// <summary>SPDX ids that always violate the license policy (--deny-license / licenses.deny_licenses).</summary>
     public List<string> DenyLicenses { get; set; } = [];
     /// <summary>SPDX ids exempt from the tier gate (--allow-license / licenses.allow_licenses).</summary>
     public List<string> AllowLicenses { get; set; } = [];
+=======
+    /// <summary>--reachability: static reachability of vulnerable packages/symbols from first-party code.</summary>
+    public bool Reachability { get; set; }
+    /// <summary>--reachability-symbols: user-supplied advisory → vulnerable symbol map (JSON).</summary>
+    public string? ReachabilitySymbols { get; set; }
+    /// <summary>--hide-unreachable: display filter dropping findings proven statically unreachable.</summary>
+    public bool HideUnreachable { get; set; }
+    /// <summary>--ignore-unreachable-in-policy: unreachable findings do not fail severity/EPSS gates (KEV still does).</summary>
+    public bool IgnoreUnreachableInPolicy { get; set; }
+>>>>>>> 3257d77 (Reachability analysis: NuGet IL call graph, npm import graph, vulnerable-symbol data)
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
@@ -100,8 +111,15 @@ public sealed class ScanOptions
         FailOnNewOnly = FailOnNewOnly,
         Licenses = Licenses,
         FailOnLicense = FailOnLicense.Count > 0 ? [.. FailOnLicense] : null,
+<<<<<<< HEAD
         DenyLicenses = DenyLicenses.Count > 0 ? [.. DenyLicenses] : null,
         AllowLicenses = AllowLicenses.Count > 0 ? [.. AllowLicenses] : null,
+=======
+        Reachability = Reachability,
+        ReachabilitySymbols = ReachabilitySymbols,
+        HideUnreachable = HideUnreachable,
+        IgnoreUnreachableInPolicy = IgnoreUnreachableInPolicy,
+>>>>>>> 3257d77 (Reachability analysis: NuGet IL call graph, npm import graph, vulnerable-symbol data)
         ConfigPath = ConfigPath,
         FailOnKev = FailOnKev,
         FailOnEpss = FailOnEpss,

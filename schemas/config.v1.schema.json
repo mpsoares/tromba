@@ -71,7 +71,7 @@
         "kev_only": { "type": "boolean" },
         "min_epss": { "type": "number", "minimum": 0, "maximum": 1 },
         "group_by": { "type": "string", "enum": ["finding", "package", "project"] },
-        "sort": { "type": "string", "enum": ["cvss", "severity", "package", "count", "epss"] }
+        "sort": { "type": "string", "enum": ["cvss", "severity", "package", "count", "epss", "reachability"] }
       }
     },
     "policy": {
@@ -104,6 +104,17 @@
           "author": { "type": "string", "description": "Owner email or handle." },
           "expires": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Expiration date (YYYY-MM-DD)." }
         }
+      }
+    },
+    "reachability": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Static reachability of vulnerable packages/symbols (NuGet: IL of built assemblies; npm: source imports).",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Run reachability analysis (implied by the other keys when true)." },
+        "symbols": { "type": "string", "description": "JSON file mapping advisory ids to vulnerable symbols (config-relative)." },
+        "hide_unreachable": { "type": "boolean", "description": "Hide findings proven statically unreachable." },
+        "ignore_unreachable_in_policy": { "type": "boolean", "description": "Unreachable findings do not fail severity/EPSS gates (KEV still does)." }
       }
     },
     "licenses": {
