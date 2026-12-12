@@ -21,6 +21,14 @@ public sealed class ScanDependencies
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
     /// <summary>Override provider construction (tests). Default: build from ScanOptions.Sources.</summary>
     public Func<ScanOptions, Func<DateTimeOffset>, Action<string>, IAdvisoryProvider>? ProviderFactory { get; init; }
+    /// <summary>HTTP transport for network providers (tests inject a mock). Default: a per-scan SocketsHttpHandler.</summary>
+    public HttpMessageHandler? HttpHandler { get; init; }
+    /// <summary>Retry backoff sleep (tests inject a no-op).</summary>
+    public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+    /// <summary>Environment lookup (GITHUB_TOKEN).</summary>
+    public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
+    public string? OsvBaseUrl { get; init; }
+    public string? GhsaBaseUrl { get; init; }
 }
 
 public static class ScanPipeline
@@ -46,7 +54,8 @@ public static class ScanPipeline
             displayTarget = opts.Target;
         }
 
-        var provider = deps.ProviderFactory?.Invoke(opts, deps.Clock, verbose) ?? BuildProvider(opts, deps.Clock, verbose);
+        using var http = CreateHttpClient(deps);
+        var provider = deps.ProviderFactory?.Invoke(opts, deps.Clock, verbose) ?? BuildProvider(opts, deps, http, verbose);
         var report = new AssessmentReport
         {
             Metadata = new ReportMetadata
@@ -133,18 +142,33 @@ public static class ScanPipeline
         return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences };
     }
 
-    public static IAdvisoryProvider BuildProvider(ScanOptions opts, Func<DateTimeOffset> clock, Action<string> verbose)
+    /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>
+    private static HttpClient CreateHttpClient(ScanDependencies deps) =>
+        deps.HttpHandler is { } h
+            ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
+            : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+
+    public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose)
     {
+        var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
         var providers = new List<IAdvisoryProvider>();
         foreach (var src in opts.Sources)
         {
             if (src.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
             {
-                providers.Add(new LocalOsvProvider(src["local:".Length..].Trim(), clock, verbose));
+                providers.Add(new LocalOsvProvider(src["local:".Length..].Trim(), deps.Clock, verbose));
+            }
+            else if (string.Equals(src, "osv", StringComparison.OrdinalIgnoreCase))
+            {
+                providers.Add(new OsvHttpProvider(http, deps.Clock, verbose, deps.OsvBaseUrl));
+            }
+            else if (string.Equals(src, "ghsa", StringComparison.OrdinalIgnoreCase))
+            {
+                providers.Add(new GhsaProvider(http, deps.Clock, deps.GetEnvironmentVariable("GITHUB_TOKEN"), verbose, deps.GhsaBaseUrl));
             }
             else
             {
-                throw new NotSupportedException($"advisory source \"{src}\" is not available in this build");
+                throw new NotSupportedException($"advisory source \"{src}\" is not supported");
             }
         }
 

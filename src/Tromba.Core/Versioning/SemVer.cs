@@ -116,6 +116,61 @@ public static class SemVer
         return a.Prerelease.Length.CompareTo(b.Prerelease.Length);
     }
 
+    /// <summary>
+    /// Evaluates a GHSA <c>vulnerable_version_range</c> such as "&gt;= 1.0.0, &lt; 1.2.3", "&lt;= 4.17.20", "= 2.0.0" (all clauses
+    /// must hold; a bare version means "="). Empty expression matches; unparseable version or bound does not.
+    /// </summary>
+    public static bool MatchesGhsaRange(string version, string? rangeExpr)
+    {
+        var expr = (rangeExpr ?? "").Trim();
+        if (expr.Length == 0)
+        {
+            return true;
+        }
+
+        var pv = Parse(version);
+        if (!pv.Valid)
+        {
+            return false;
+        }
+
+        foreach (var raw in expr.Split(','))
+        {
+            var clause = raw.Trim();
+            if (clause.Length == 0)
+            {
+                continue;
+            }
+
+            var op = clause.StartsWith(">=", StringComparison.Ordinal) ? ">="
+                : clause.StartsWith("<=", StringComparison.Ordinal) ? "<="
+                : clause.StartsWith('>') ? ">"
+                : clause.StartsWith('<') ? "<"
+                : clause.StartsWith('=') ? "=" : "";
+            var pt = Parse(clause[op.Length..].Trim());
+            if (!pt.Valid)
+            {
+                return false;
+            }
+
+            var cmp = Compare(pv, pt);
+            var ok = op switch
+            {
+                ">=" => cmp >= 0,
+                "<=" => cmp <= 0,
+                ">" => cmp > 0,
+                "<" => cmp < 0,
+                _ => cmp == 0,
+            };
+            if (!ok)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>"patch" | "minor" | "major" for an upgrade, null when indeterminate or not an upgrade.</summary>
     public static string? ClassifyUpgrade(string installed, string? target)
     {
