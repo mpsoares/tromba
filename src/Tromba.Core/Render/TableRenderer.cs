@@ -51,9 +51,16 @@ public static class TableRenderer
 
         var met = r.Metrics;
         var s = met.BySeverity;
+        var enriched = m.EnrichmentSources is { Count: > 0 };
+        if (enriched)
+        {
+            Line($"Intel:    {TerminalText.Sanitize(string.Join(" + ", m.EnrichmentSources!))}");
+        }
+
         Line($"Findings: {met.DisplayedFindings} shown of {met.TotalFindings} ({met.FilteredOutFindings} filtered) | {met.UniqueAdvisories} advisories, {met.AffectedPackageVersions} package versions, {met.AffectedOccurrences} occurrences");
         Line($"  {Sev(Severities.Critical)} {s.Critical}  {Sev(Severities.High)} {s.High}  {Sev(Severities.Medium)} {s.Medium}  {Sev(Severities.Low)} {s.Low}  {Sev(Severities.Unknown)} {s.Unknown}"
-             + $"  | direct {met.DirectFindings}  transitive {met.TransitiveFindings}  fixable {met.FixableFindings}  quick-wins {met.QuickWinFindings}  dev-only {met.DevOnlyFindings}  test-only {met.TestOnlyFindings}");
+             + $"  | direct {met.DirectFindings}  transitive {met.TransitiveFindings}  fixable {met.FixableFindings}  quick-wins {met.QuickWinFindings}  dev-only {met.DevOnlyFindings}  test-only {met.TestOnlyFindings}"
+             + (enriched || met.KnownExploitedFindings > 0 ? $"  CISA KEV {met.KnownExploitedFindings}" : ""));
         Line();
 
         var findings = r.Findings;
@@ -79,8 +86,11 @@ public static class TableRenderer
                 TerminalText.Sanitize(f.Advisory.Id),
                 f.DependencyContext.Relationship + (f.DependencyContext.IsDev == true ? ",dev" : "") + (f.TestOnly ? ",test" : ""),
                 f.Locations.Count.ToString(CultureInfo.InvariantCulture),
-            }).ToList();
-            string[] header = ["SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS"];
+                Intel(f.ThreatIntel),
+            }).Select(row => enriched ? row : row[..^1]).ToList();
+            string[] header = enriched
+                ? ["SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL"]
+                : ["SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS"];
             var widths = header.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
             widths[2] = Math.Min(widths[2], 48);
             widths[5] = Math.Min(widths[5], 32);
@@ -109,6 +119,15 @@ public static class TableRenderer
                     }
 
                     if (f.Severity.Vector is not null) Line($"    vector: {TerminalText.Sanitize(f.Severity.Vector)}");
+                    if (f.ThreatIntel is { KnownExploited: true } kev)
+                    {
+                        Line($"    CISA KEV: added {TerminalText.Sanitize(kev.KevDateAdded ?? "?")}, due {TerminalText.Sanitize(kev.KevDueDate ?? "?")}, ransomware use {TerminalText.Sanitize(kev.KevRansomware ?? "?")}");
+                    }
+
+                    if (f.ThreatIntel?.EpssScore is { } es)
+                    {
+                        Line($"    EPSS: {es.ToString("0.#####", CultureInfo.InvariantCulture)} (percentile {(f.ThreatIntel.EpssPercentile ?? 0).ToString("0.#####", CultureInfo.InvariantCulture)}){(f.ThreatIntel.EpssDate is null ? "" : $" as of {TerminalText.Sanitize(f.ThreatIntel.EpssDate)}")}");
+                    }
                 }
 
                 if (f.DependencyContext.Relationship == DependencyRelationships.Transitive && f.DependencyPath is { Count: > 0 })
@@ -174,5 +193,19 @@ public static class TableRenderer
         }
 
         line("");
+    }
+
+    /// <summary>"KEV", "E:43%", "KEV E:97%" or "-".</summary>
+    internal static string Intel(ThreatIntel? ti)
+    {
+        if (ti is null)
+        {
+            return "-";
+        }
+
+        var parts = new List<string>();
+        if (ti.KnownExploited) parts.Add("KEV");
+        if (ti.EpssScore is { } e) parts.Add("E:" + Math.Round(e * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%");
+        return parts.Count == 0 ? "-" : string.Join(' ', parts);
     }
 }

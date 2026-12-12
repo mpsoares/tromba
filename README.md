@@ -2,7 +2,7 @@
 
 NuGet + npm dependency vulnerability assessment for .NET 10 (Windows/Linux). CLI for CI gates, TUI for triage (planned). Functional parity target: Vigil (Go).
 
-> Status: **slice 2 – network advisory providers**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, `table`/`json` output, full discovery/parsing/finding engine/policy. KEV/EPSS, cache, config, baselines, suppressions, licenses, other renderers and the TUI are tracked in [TODO.md](TODO.md).
+> Status: **slice 3 – threat intel**. `scan` with `osv` (default), `ghsa` and `local:` OSV advisories, CISA KEV / FIRST EPSS enrichment with filters, `--sort epss` and policy gates, `table`/`json` output, full discovery/parsing/finding engine/policy. Cache, config, baselines, suppressions, licenses, other renderers and the TUI are tracked in [TODO.md](TODO.md).
 
 ## Quick start
 
@@ -36,7 +36,7 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 ## Layout
 
 ```
-src/Tromba.Core      Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite),
+src/Tromba.Core      Model, Inventory (NuGet/npm parsers), Discovery, Advisory (OSV HTTP, GHSA, local OSV, composite), Enrichment (KEV, EPSS),
                      Engine (severity, CVSS, findings, filters, policy), Render (json, table), Scanning (pipeline)
 src/Tromba.Cli       tromba executable: argument parsing, stream contract, exit codes
 tests/Tromba.Tests   xunit.v3 on Microsoft.Testing.Platform; offline fixtures under Fixtures/
@@ -49,4 +49,4 @@ schemas/             report.v1.schema.json
 
 ## Privacy
 
-`osv` and `ghsa` transmit only deduplicated `(ecosystem, package, exact version)` coordinates over HTTPS: no paths, project names or file contents. `GITHUB_TOKEN` (optional, raises GitHub rate limits) is sent only to the configured GitHub API origin (cross-origin `Link` targets are refused) and never logged; logged URLs drop userinfo and query strings. `--source local:<path>` is fully offline. KEV/EPSS enrichment (later slice) will additionally send CVE IDs to FIRST EPSS.
+`osv` and `ghsa` transmit only deduplicated `(ecosystem, package, exact version)` coordinates over HTTPS: no paths, project names or file contents. `GITHUB_TOKEN` (optional, raises GitHub rate limits) is sent only to the configured GitHub API origin (cross-origin `Link` targets are refused) and never logged; logged URLs drop userinfo and query strings. `--source local:<path>` is fully offline. `--enrich kev` downloads the public CISA catalog; `--enrich epss` sends only matched CVE IDs to FIRST.

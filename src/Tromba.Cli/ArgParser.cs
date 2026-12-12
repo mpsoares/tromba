@@ -29,7 +29,7 @@ public static class ArgParser
 {
     private static readonly HashSet<string> PlannedFlags = new(StringComparer.Ordinal)
     {
-        "--enrich", "--kev-only", "--min-epss", "--fail-on-kev", "--fail-on-epss", "--baseline", "--fail-on-new-only", "--licenses",
+        "--baseline", "--fail-on-new-only", "--licenses",
         "--fail-on-license", "--config", "--cache-dir", "--no-cache", "--cache-ttl", "--allow-restore", "--output-dir", "--split-by", "--tui",
     };
 
@@ -245,11 +245,6 @@ public static class ArgParser
                 {
                     Single(flag);
                     var s = OneOf(flag, Value().ToLowerInvariant(), FindingSorter.Modes);
-                    if (s == "epss")
-                    {
-                        throw new UsageException("--sort epss requires EPSS enrichment, which is not implemented in this build yet");
-                    }
-
                     o.Sort = s;
                     break;
                 }
@@ -293,6 +288,42 @@ public static class ArgParser
                     }
 
                     break;
+                case "--enrich":
+                {
+                    var list = new List<string>();
+                    var cleared = false;
+                    foreach (var e in SplitList(Value()).Select(e => e.ToLowerInvariant()))
+                    {
+                        switch (e)
+                        {
+                            case "none": list.Clear(); cleared = true; break;
+                            case "kev" or "epss": list.Add(e); break;
+                            case "all": list.Add("kev"); list.Add("epss"); break;
+                            default: throw new UsageException($"invalid --enrich \"{e}\" (expected comma-separated list of: none, kev, epss, all)");
+                        }
+                    }
+
+                    if (cleared)
+                    {
+                        o.Enrichments.Clear();
+                    }
+
+                    foreach (var e in list.Where(e => !o.Enrichments.Contains(e, StringComparer.Ordinal)))
+                    {
+                        o.Enrichments.Add(e);
+                    }
+
+                    break;
+                }
+
+                case "--min-epss":
+                    Single(flag);
+                    o.MinEpss = Number(flag, Value(), 0, 1, integer: false);
+                    break;
+                case "--fail-on-epss":
+                    Single(flag);
+                    o.FailOnEpss = Number(flag, Value(), 0, 1, integer: false);
+                    break;
                 case "--timeout":
                     Single(flag);
                     o.TimeoutSeconds = (int)Number(flag, Value(), 1, 3600, integer: true);
@@ -311,6 +342,17 @@ public static class ArgParser
         if (o.Sources.Count == 0)
         {
             o.Sources.Add("osv");
+        }
+
+        // KEV/EPSS filters, sort and gates are meaningless without their data: enable the enrichment implicitly.
+        if ((o.KevOnly || o.FailOnKev) && !o.Enrichments.Contains("kev", StringComparer.Ordinal))
+        {
+            o.Enrichments.Add("kev");
+        }
+
+        if ((o.MinEpss > 0 || o.FailOnEpss > 0 || o.Sort == "epss") && !o.Enrichments.Contains("epss", StringComparer.Ordinal))
+        {
+            o.Enrichments.Add("epss");
         }
 
         return parsed;
@@ -336,6 +378,8 @@ public static class ArgParser
             case "--no-color": o.NoColor = true; break;
             case "--verbose": o.Verbose = true; break;
             case "--no-tui": parsed.NoTui = true; break;
+            case "--kev-only": o.KevOnly = true; break;
+            case "--fail-on-kev": o.FailOnKev = true; break;
         }
     }
 
