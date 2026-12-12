@@ -14,10 +14,18 @@ Run the CLI from source:
 dotnet run --project src/Tromba.Cli -- scan . --no-tui
 ```
 
-Single-file binary (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`):
+Native binary, as released (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`; NativeAOT, built on the target OS, needs the C++ toolchain: MSVC on Windows, clang on Linux):
 
 ```
-dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out
+dotnet publish src/Tromba.Cli -c Release -r win-x64 -p:PublishAot=true -o out
+```
+
+Release Linux binaries link against a glibc 2.27 sysroot so they run on older distros than the build host (`ci/aot-sysroot.sh x64|arm64`, then add `-p:SysRoot=/crossrootfs/<arch> -p:LinkerFlavor=lld`; `linux-arm64` cross-compiles from x64 this way). A self-contained single-file (JIT) build still works anywhere the SDK runs: `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out`.
+
+Trim/AOT warnings are errors (`TreatWarningsAsErrors` covers ILLink and ILC). CI publishes AOT and trimmed builds for every release RID and runs `ci/aot-parity.sh`, which requires byte-identical output from the JIT, AOT and trimmed builds across 27 offline scenarios, including reachability over a real built app. Run it locally after changes that touch reflection, JSON or IL reading:
+
+```
+dotnet build src/Tromba.Cli -c Release -o out/jit && dotnet publish src/Tromba.Cli -c Release -r linux-x64 -p:PublishAot=true -o out/aot && ci/aot-parity.sh "dotnet out/jit/tromba.dll" out/aot/tromba
 ```
 
 .NET tool package:
@@ -57,7 +65,7 @@ See [docs/releasing.md](docs/releasing.md).
 
 ## Known gaps
 
-- Trimming / NativeAOT not enabled (projects are AOT-analyzer clean; published builds not yet verified).
+- The container image still ships the self-contained single-file (JIT) build, not NativeAOT.
 - Azure DevOps integration not yet validated against a live organization.
 - No GitHub Action wrapper.
 - npm reachability does not follow imports into `node_modules`.

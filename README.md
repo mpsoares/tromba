@@ -11,12 +11,12 @@ Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn)
 
 ## Install
 
-Releases: <https://github.com/mpsoares/tromba/releases>. Every release ships self-contained single-file binaries (no .NET install needed) and a .NET tool package.
+Releases: <https://github.com/mpsoares/tromba/releases>. Every release ships native (NativeAOT) binaries (no .NET install needed, ~15 MB, millisecond startup) and a .NET tool package.
 
 | Asset | Platform |
 | --- | --- |
 | `tromba-<version>-win-x64.zip`, `tromba-<version>-win-arm64.zip` | Windows |
-| `tromba-<version>-linux-x64.tar.gz`, `tromba-<version>-linux-arm64.tar.gz` | Linux (glibc) |
+| `tromba-<version>-linux-x64.tar.gz`, `tromba-<version>-linux-arm64.tar.gz` | Linux, glibc 2.27+ (needs OpenSSL, like any .NET app) |
 | `Tromba.<version>.nupkg` | .NET tool (needs the .NET 10 runtime) |
 | `SHA256SUMS` | checksums for all of the above |
 

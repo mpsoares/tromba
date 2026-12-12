@@ -4,7 +4,7 @@
 
 | Stage | Output | Publishes? |
 | --- | --- | --- |
-| build | tests, `Tromba.<v>.nupkg`, single-file `tromba-<v>-{linux,win}-{x64,arm64}` archives, `SHA256SUMS` | no |
+| build | tests, `Tromba.<v>.nupkg`, NativeAOT `tromba-<v>-{linux,win}-{x64,arm64}` archives (Windows ones from the `windows-binaries` job; Linux ones against a glibc 2.27 sysroot), `SHA256SUMS` | no |
 | self-scan | Tromba scans its own `src/` inventory with OSV + KEV, fails on high/critical/KEV, writes `tromba-<v>.self-scan.json` and the CycloneDX SBOM `tromba-<v>.cdx.json` | no |
 | attest | GitHub build-provenance attestation (SLSA v1, Sigstore) for the nupkg and archives; SBOM attestation for the nupkg | attestations only (public transparency log) |
 | github-release | **draft** release with all assets; publish manually after review | draft only |
