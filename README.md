@@ -37,7 +37,7 @@ Trimming/NativeAOT are not enabled yet (projects are `IsAotCompatible` and analy
 - **Determinism.** Ordinal comparers everywhere (culture-sensitive string APIs are build errors), invariant number/date formatting, LF newlines, UTF-8 without BOM, stable sorts. Repeated runs on identical inputs are byte-identical except `scanTimestamp`; `advisory.retrievedAt` for `local:` sources equals the scan clock, so it moves with the timestamp and nothing else varies.
 - **Zero dependencies at runtime.** BCL only (`System.Text.Json` source-generated, `System.Xml.Linq` with DTDs prohibited and no resolver). Hand-written strict CLI parser.
 - **Zero execution / zero mutation.** Scans read files only; no MSBuild, `dotnet`, `npm` or `node`; nothing is written inside the target. `--output` writes via same-directory temp file + atomic replace.
-- **CVSS.** v3.0/v3.1 base scores computed from vectors (FIRST Roundup semantics). CVSS v4.0 scoring is pending: v4-only vectors fall back to numeric/qualitative candidates.
+- **CVSS.** v3.0/v3.1 base scores computed from vectors (FIRST Roundup semantics). CVSS v4.0 scores computed from vectors by a port of the FIRST reference calculator (MacroVector lookup + interpolation; threat/environmental metrics honoured, supplemental metrics validated but score-neutral; malformed vectors contribute no candidate). See `LICENSES.md` for the BSD-2-Clause notice.
 
 ## Design decisions (slice 4)
 

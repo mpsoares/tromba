@@ -48,7 +48,7 @@ public class CliTests
         var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
         string Id(JsonElement f) => f.GetProperty("advisory").GetProperty("id").GetString()!;
         Assert.Equal(
-            ["GHSA-ghhp-997w-qr28", "GHSA-67hx-6x53-jw92", "GHSA-5crp-9r3c-p9vr", "GHSA-35jh-r3h4-6jhm", "GHSA-sqlc-0000-0000", "GHSA-fa00-0000-0000", "GHSA-ms00-0000-0000", "GHSA-legacy-0000-0000"],
+            ["GHSA-ghhp-997w-qr28", "GHSA-67hx-6x53-jw92", "GHSA-5crp-9r3c-p9vr", "GHSA-35jh-r3h4-6jhm", "GHSA-ms00-0000-0000", "GHSA-sqlc-0000-0000", "GHSA-fa00-0000-0000", "GHSA-legacy-0000-0000"],
             findings.Select(Id));
 
         var nj = findings.Single(f => Id(f) == "GHSA-5crp-9r3c-p9vr");
@@ -62,6 +62,12 @@ public class CliTests
         var stew = findings.Single(f => Id(f) == "GHSA-ghhp-997w-qr28");
         Assert.Equal("4.5.1", stew.GetProperty("recommendedFix").GetString());
         Assert.Equal(["Api.csproj", "Acme.Http@1.0.0", "System.Text.Encodings.Web@4.5.0"], stew.GetProperty("dependencyPath").EnumerateArray().Select(a => a.GetString()));
+
+        // v4-only advisory: scored from the CVSS:4.0 vector (6.9 medium), outranking its LOW database label.
+        var ms = findings.Single(f => Id(f) == "GHSA-ms00-0000-0000");
+        Assert.Equal("medium", ms.GetProperty("severity").GetProperty("normalized").GetString());
+        Assert.Equal(6.9, ms.GetProperty("severity").GetProperty("rawScore").GetDouble());
+        Assert.Equal("CVSS_V4 (GHSA-ms00-0000-0000)", ms.GetProperty("severity").GetProperty("source").GetString());
 
         var fa = findings.Single(f => Id(f) == "GHSA-fa00-0000-0000");
         Assert.True(fa.GetProperty("testOnly").GetBoolean());

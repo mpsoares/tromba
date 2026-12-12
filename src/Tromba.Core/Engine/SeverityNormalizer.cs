@@ -36,9 +36,17 @@ public static class SeverityNormalizer
 
         if (raw.StartsWith("CVSS:4.0/", StringComparison.Ordinal))
         {
-            // CVSS v4.0 scoring (macrovector lookup) is not implemented yet: v4-only candidates contribute nothing and
-            // the cluster falls back to v3 vectors, numeric scores or qualitative labels. Tracked in TODO.md.
-            return SeverityInfo.Unknown;
+            var score4 = Cvss4.Score(raw);
+            if (score4 is null)
+            {
+                return SeverityInfo.Unknown;
+            }
+
+            var sc4 = Round1(score4.Value);
+            var norm4 = FromScore(sc4);
+            return norm4 == Severities.Unknown
+                ? SeverityInfo.Unknown
+                : new SeverityInfo { Normalized = norm4, RawScore = sc4, Vector = raw, Source = FormatSource("CVSS_V4", recordId) };
         }
 
         if (raw.StartsWith("CVSS:3.", StringComparison.Ordinal))

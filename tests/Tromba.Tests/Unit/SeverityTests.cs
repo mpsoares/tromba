@@ -94,12 +94,28 @@ public class SeverityTests
     }
 
     [Fact]
-    public void Cvss4_vector_alone_is_unknown_until_v4_scoring_lands_but_label_fallback_applies()
+    public void Cvss4_vector_is_scored_and_outranks_lower_label()
     {
         var rec = new AdvisoryRecord
         {
             Id = "V4",
             Severity = [new RawSeverity("CVSS_V4", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", "V4")],
+            DatabaseSeverity = "HIGH",
+        };
+        var best = SeverityNormalizer.ResolveHighest([rec]);
+        Assert.Equal(Severities.Critical, best.Normalized);
+        Assert.Equal(9.3, best.RawScore);
+        Assert.Equal("CVSS_V4 (V4)", best.Source);
+        Assert.Equal("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", best.Vector);
+    }
+
+    [Fact]
+    public void Malformed_cvss4_vector_falls_back_to_label()
+    {
+        var rec = new AdvisoryRecord
+        {
+            Id = "V4",
+            Severity = [new RawSeverity("CVSS_V4", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N", "V4")],
             DatabaseSeverity = "HIGH",
         };
         Assert.Equal(Severities.High, SeverityNormalizer.ResolveHighest([rec]).Normalized);
