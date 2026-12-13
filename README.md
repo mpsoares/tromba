@@ -1,4 +1,9 @@
-# Tromba
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mpsoares/tromba/main/assets/brand/tromba-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/mpsoares/tromba/main/assets/brand/tromba-logo.png" alt="Tromba" height="64">
+  </picture>
+</h1>
 
 Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn) on Windows and Linux. Use it as a CLI gate in CI or as an interactive terminal UI for triage.
 
