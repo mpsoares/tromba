@@ -34,7 +34,7 @@ dotnet build src/Tromba.Cli -c Release -o out/jit && dotnet publish src/Tromba.C
 dotnet pack src/Tromba.Cli -c Release -o artifacts && dotnet tool install -g Tromba --add-source artifacts
 ```
 
-Container image: `docker build -t tromba .` (chiseled, non-root).
+Container image: `docker build -t tromba .` (NativeAOT binary on chiseled Ubuntu, non-root; `docker buildx build --platform linux/amd64,linux/arm64` cross-compiles both without QEMU).
 
 ## Layout
 
@@ -65,7 +65,6 @@ See [docs/releasing.md](docs/releasing.md).
 
 ## Known gaps
 
-- The container image still ships the self-contained single-file (JIT) build, not NativeAOT.
 - Azure DevOps integration not yet validated against a live organization.
 - No GitHub Action wrapper.
 - npm reachability does not follow imports into `node_modules`.
