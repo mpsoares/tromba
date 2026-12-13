@@ -8,7 +8,7 @@ tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|min
 | --- | --- |
 | *(default)* | Dry run: scans, plans, prints every edit as a unified diff plus the commands `--verify` would run. Nothing is written. |
 | `--apply` | Writes the edits. Lockfiles are not regenerated: run restore / install afterwards. |
-| `--verify` | Writes the edits, then `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project and a lockfile-only update per npm/pnpm/yarn root, then re-scans. Every targeted finding must be gone. Any failure, timeout, missing tool or cancellation restores every edited file, lockfile and restore output and exits 1. |
+| `--verify` | Writes the edits, then `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project and a lockfile-only update per npm/pnpm/yarn root, then re-scans. Every occurrence of each fixed package@version must be gone, in every project that resolves it, not only the edited ones; locations listed as manual are the only exception. Any failure, timeout, missing tool or cancellation restores every edited file, lockfile and restore output and exits 1. |
 
 Scan options (`--source`, `--config`, `--prod-only`, `--exclude-test-projects`, `--min-severity`, `--kev-only`, ...) select the findings to fix exactly as for `tromba scan`. Report output options are rejected.
 
@@ -34,7 +34,7 @@ tromba fix . --verify --max-upgrade minor --verify-timeout 20m
 | --- | --- |
 | NuGet direct | `Version` / `VersionOverride` of the `PackageReference` in the `.csproj` or `Directory.Build.props/targets`; a `$(Property)` version edits that property's single definition; a version-less reference under CPM edits the `PackageVersion` in `Directory.Packages.props` |
 | NuGet transitive, CPM | add / raise a `PackageVersion` and set `CentralPackageTransitivePinningEnabled=true` if unset; if it is explicitly `false`, add a version-less `PackageReference` instead |
-| NuGet transitive, no CPM | add `<PackageReference Include="…" Version="…" />` to the root project |
+| NuGet transitive, no CPM | add `<PackageReference Include="…" Version="…" />` to each project that resolves the vulnerable version, unless it reaches it only through a `ProjectReference` to a project this plan already fixes (the pin flows to it; it is still restored and verified) |
 | npm / pnpm / yarn direct | the `package.json` spec, keeping its shape (`^`, `~`, exact, `>=`, `npm:` aliases, workspace member manifests) |
 | npm transitive | `overrides["name@<vulnerable>"]` |
 | pnpm transitive | `pnpm.overrides["name@<vulnerable>"]` (manual when `pnpm-workspace.yaml` declares overrides) |

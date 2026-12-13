@@ -38,6 +38,8 @@ public sealed class FixPlan
     public List<FixManual> Manual { get; } = [];
     public List<FixSkip> Skipped { get; } = [];
     public List<FixTarget> Targets { get; } = [];
+    /// <summary>Locations of a planned package@version this plan does not fix (manual items); verification does not require them gone.</summary>
+    public List<FixTarget> Untargeted { get; } = [];
     public List<VerifyStep> Steps { get; } = [];
     /// <summary>Generated files a verification run may rewrite (lockfiles, restore outputs); snapshotted for rollback.</summary>
     public List<string> Snapshots { get; } = [];
@@ -115,6 +117,16 @@ public sealed class FixPlanner
             catch (FixFileException ex)
             {
                 Manual(item, ex.Message);
+            }
+
+            // Every other location of this package@version is left to a human; verification ignores exactly those.
+            foreach (var proj in locs.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var t = new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj);
+                if (!_plan.Targets.Contains(t) && !_plan.Untargeted.Contains(t))
+                {
+                    _plan.Untargeted.Add(t);
+                }
             }
         }
 
@@ -207,7 +219,7 @@ public sealed class FixPlanner
             {
                 handled = true;
                 _nugetProjects.Add(proj);
-                _plan.Targets.Add(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+                AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
             }
         }
 
@@ -229,19 +241,67 @@ public sealed class FixPlanner
             return;
         }
 
-        // Root projects reach the package through a package (path[1] is "Pkg@ver"), not through another project.
-        var roots = transitive.Where(l => l.DependencyPath is not { Count: > 1 } dp || dp[1].Contains('@', StringComparison.Ordinal))
-            .Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        if (roots.Count == 0)
+        // A pin flows to every project that references the pinned one, so a project that reaches the package through a
+        // ProjectReference (path[1] is a project label, not "Pkg@ver") is covered when that referenced project is fixed in this
+        // plan. Otherwise (the referenced project does not itself resolve the vulnerable version, or is left manual) it is pinned
+        // too. Projects are decided closest-to-the-package first so chains (Tests -> Api -> Infrastructure) resolve in order.
+        var fixedHere = new HashSet<string>(_plan.Targets.Where(t => SameGroup(t, g)).Select(t => t.ProjectPath), StringComparer.Ordinal);
+        var ordered = transitive
+            .GroupBy(l => l.ProjectPath, StringComparer.Ordinal)
+            .Select(grp => (Project: grp.Key, Via: grp.Select(ProjectHop).ToList(), Depth: grp.Min(l => l.DependencyPath?.Count ?? 0)))
+            .OrderBy(x => x.Via.Any(v => v is null) ? 0 : 1)
+            .ThenBy(x => x.Depth)
+            .ThenBy(x => x.Project, StringComparer.Ordinal)
+            .ToList();
+        foreach (var (proj, via, _) in ordered)
         {
-            roots = transitive.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        }
+            var coveredBy = via.All(v => v is not null)
+                ? via.Select(v => ProjectByLabel(v!)).FirstOrDefault(q => q is not null && fixedHere.Contains(q))
+                : null;
+            if (coveredBy is null)
+            {
+                NuGetPin(g, proj, target);
+            }
+            else
+            {
+                _plan.Notes.Add($"{proj}: {g.Name}@{g.ResolvedVersion} arrives through {coveredBy}, which is fixed by this plan");
+            }
 
-        foreach (var proj in roots)
-        {
-            NuGetPin(g, proj, target);
+            // Restoring a project never re-restores the projects that reference it, so covered projects are restored too.
             _nugetProjects.Add(proj);
-            _plan.Targets.Add(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+            fixedHere.Add(proj);
+            AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+        }
+    }
+
+    /// <summary>The ProjectReference a transitive location enters through, or null when the first hop is a package.</summary>
+    private static string? ProjectHop(FindingLocation l) =>
+        l.DependencyPath is { Count: > 2 } dp && !dp[1].Contains('@', StringComparison.Ordinal) ? dp[1] : null;
+
+    /// <summary>The scanned NuGet project whose file stem matches a project label from the restore graph; null when absent or ambiguous.</summary>
+    private string? ProjectByLabel(string label)
+    {
+        var hits = _occurrences.Where(o => o.Ecosystem == Ecosystems.NuGet).Select(o => o.ProjectPath).Distinct(StringComparer.Ordinal)
+            .Where(p => string.Equals(Stem(p), label, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return hits.Count == 1 ? hits[0] : null;
+    }
+
+    private static string Stem(string path)
+    {
+        var n = path.Replace('\\', '/');
+        n = n[(n.LastIndexOf('/') + 1)..];
+        var dot = n.LastIndexOf('.');
+        return dot > 0 ? n[..dot] : n;
+    }
+
+    private static bool SameGroup(FixTarget t, PackageGroup g) =>
+        t.Ecosystem == g.Ecosystem && string.Equals(t.Package, g.Name, StringComparison.OrdinalIgnoreCase) && t.ResolvedVersion == g.ResolvedVersion;
+
+    private void AddTarget(FixTarget t)
+    {
+        if (!_plan.Targets.Contains(t))
+        {
+            _plan.Targets.Add(t);
         }
     }
 

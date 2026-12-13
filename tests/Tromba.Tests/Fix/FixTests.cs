@@ -403,6 +403,153 @@ public sealed class FixCommandTests
         Assert.Contains(doc.RootElement.GetProperty("manual").EnumerateArray(), m => m.GetProperty("reason").GetString()!.Contains("also a direct dependency", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Non-CPM solution where Microsoft.Bcl.Cryptography@10.0.2 reaches Api only through ProjectReference Infra (Infra itself
+    /// resolves an older System.IdentityModel.Tokens.Jwt that does not depend on it), Tests through Api, and Web through a package.
+    /// </summary>
+    private static (string Repo, string Advisories) SetupProjectChain()
+    {
+        var root = TestSupport.NewTempDir();
+        var repo = Path.Combine(root, "repo");
+        var adv = Path.Combine(root, "adv");
+        void W(string rel, string content)
+        {
+            var p = Path.Combine(repo, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, content, new UTF8Encoding(false));
+        }
+
+        static string Proj(string items) => $"<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n{items}  </ItemGroup>\n</Project>\n";
+        W("svc/Infra/Infra.csproj", Proj("    <PackageReference Include=\"System.IdentityModel.Tokens.Jwt\" Version=\"8.12.0\" />\n"));
+        W("svc/Infra/packages.lock.json", """
+            {"version": 1, "dependencies": {"net10.0": {
+              "System.IdentityModel.Tokens.Jwt": {"type": "Direct", "requested": "[8.12.0, )", "resolved": "8.12.0", "contentHash": "j"}
+            }}}
+            """);
+        W("svc/Api/Api.csproj", Proj("    <PackageReference Include=\"Acme.Web\" Version=\"1.0.0\" />\n    <ProjectReference Include=\"..\\Infra\\Infra.csproj\" />\n"));
+        W("svc/Api/packages.lock.json", ApiLock("10.0.2"));
+        W("svc/Tests/Tests.csproj", Proj("    <PackageReference Include=\"xunit\" Version=\"2.9.2\" />\n    <ProjectReference Include=\"..\\Api\\Api.csproj\" />\n    <ProjectReference Include=\"..\\Infra\\Infra.csproj\" />\n"));
+        W("svc/Tests/packages.lock.json", TestsLock("10.0.2"));
+        W("web/Web/Web.csproj", Proj("    <PackageReference Include=\"Acme.Crypto\" Version=\"1.0.0\" />\n"));
+        W("web/Web/packages.lock.json", WebLock("10.0.2"));
+
+        Directory.CreateDirectory(adv);
+        File.WriteAllText(Path.Combine(adv, "TEST-BCL.json"),
+            """{"schema_version":"1.6.0","id":"TEST-BCL","modified":"2026-02-01T00:00:00Z","published":"2026-01-01T00:00:00Z","summary":"bcl","affected":[{"package":{"ecosystem":"NuGet","name":"Microsoft.Bcl.Cryptography"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"10.0.0"},{"fixed":"10.0.16"}]}],"versions":[]}],"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}""");
+        return (repo, adv);
+    }
+
+    private static string ApiLock(string bcl) => $$$$"""
+        {"version": 1, "dependencies": {"net10.0": {
+          "Acme.Web": {"type": "Direct", "requested": "[1.0.0, )", "resolved": "1.0.0", "contentHash": "a",
+            "dependencies": {"System.IdentityModel.Tokens.Jwt": "8.15.0"}},
+          "Microsoft.Bcl.Cryptography": {"type": "Transitive", "resolved": "{{{{bcl}}}}", "contentHash": "b"},
+          "System.IdentityModel.Tokens.Jwt": {"type": "Transitive", "resolved": "8.15.0", "contentHash": "j",
+            "dependencies": {"Microsoft.Bcl.Cryptography": "10.0.2"}},
+          "infra": {"type": "Project", "dependencies": {"System.IdentityModel.Tokens.Jwt": "[8.12.0, )"}}
+        }}}
+        """;
+
+    private static string TestsLock(string bcl) => $$$$"""
+        {"version": 1, "dependencies": {"net10.0": {
+          "xunit": {"type": "Direct", "requested": "[2.9.2, )", "resolved": "2.9.2", "contentHash": "x"},
+          "Acme.Web": {"type": "Transitive", "resolved": "1.0.0", "contentHash": "a",
+            "dependencies": {"System.IdentityModel.Tokens.Jwt": "8.15.0"}},
+          "Microsoft.Bcl.Cryptography": {"type": "Transitive", "resolved": "{{{{bcl}}}}", "contentHash": "b"},
+          "System.IdentityModel.Tokens.Jwt": {"type": "Transitive", "resolved": "8.15.0", "contentHash": "j",
+            "dependencies": {"Microsoft.Bcl.Cryptography": "10.0.2"}},
+          "api": {"type": "Project", "dependencies": {"Acme.Web": "[1.0.0, )", "Infra": "[1.0.0, )"}},
+          "infra": {"type": "Project", "dependencies": {"System.IdentityModel.Tokens.Jwt": "[8.12.0, )"}}
+        }}}
+        """;
+
+    private static string WebLock(string bcl) => $$$$"""
+        {"version": 1, "dependencies": {"net10.0": {
+          "Acme.Crypto": {"type": "Direct", "requested": "[1.0.0, )", "resolved": "1.0.0", "contentHash": "c",
+            "dependencies": {"Microsoft.Bcl.Cryptography": "10.0.2"}},
+          "Microsoft.Bcl.Cryptography": {"type": "Transitive", "resolved": "{{{{bcl}}}}", "contentHash": "b"}
+        }}}
+        """;
+
+    [Fact]
+    public async Task Transitive_pin_covers_projects_that_reach_the_package_through_a_ProjectReference()
+    {
+        var (repo, adv) = SetupProjectChain();
+        var r = await Fix(null, repo, "--source", "local:" + adv, "--json");
+        Assert.True(r.ExitCode == 0, r.Stdout + r.Stderr);
+        using var doc = System.Text.Json.JsonDocument.Parse(r.Stdout);
+        var changed = doc.RootElement.GetProperty("changes").EnumerateArray().Select(c => c.GetProperty("file").GetString()).Order(StringComparer.Ordinal).ToList();
+
+        // Web reaches it through a package; Api only through Infra, which does not resolve it itself, so Api needs its own pin.
+        // Tests reaches it through Api, whose pin flows to it.
+        Assert.Equal(["svc/Api/Api.csproj", "web/Web/Web.csproj"], changed);
+        Assert.Contains(doc.RootElement.GetProperty("notes").EnumerateArray(), n => n.GetString() == "svc/Tests/Tests.csproj: Microsoft.Bcl.Cryptography@10.0.2 arrives through svc/Api/Api.csproj, which is fixed by this plan");
+    }
+
+    [Fact]
+    public async Task Verify_fails_when_a_project_outside_the_edited_set_still_resolves_the_vulnerable_version()
+    {
+        var (repo, adv) = SetupProjectChain();
+        var before = Snapshot(repo);
+
+        // Restore picks up the pins in Api and Web, but Tests keeps 10.0.2 (e.g. the Api pin does not flow).
+        var tools = new FakeTools((tool, args, cwd) =>
+        {
+            if (tool == "dotnet" && args[0] == "restore")
+            {
+                var dir = Path.GetDirectoryName(args[1])!;
+                var lockPath = Path.Combine(dir, "packages.lock.json");
+                if (Path.GetFileName(dir) is "Api") File.WriteAllText(lockPath, ApiLock("10.0.16"));
+                if (Path.GetFileName(dir) is "Web") File.WriteAllText(lockPath, WebLock("10.0.16"));
+            }
+
+            return Ok;
+        });
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--verify");
+        Assert.Equal(1, r.ExitCode);
+        AssertUnchanged(before, repo);
+        Assert.Contains("still vulnerable: Microsoft.Bcl.Cryptography@10.0.2 in svc/Tests/Tests.csproj", r.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Verified:", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Verify_passes_once_every_occurrence_is_gone()
+    {
+        var (repo, adv) = SetupProjectChain();
+        var tools = new FakeTools((tool, args, cwd) =>
+        {
+            if (tool == "dotnet" && args[0] == "restore")
+            {
+                var dir = Path.GetDirectoryName(args[1])!;
+                var lockPath = Path.Combine(dir, "packages.lock.json");
+                if (Path.GetFileName(dir) is "Api") File.WriteAllText(lockPath, ApiLock("10.0.16"));
+                if (Path.GetFileName(dir) is "Web") File.WriteAllText(lockPath, WebLock("10.0.16"));
+                File.WriteAllText(Path.Combine(repo, "svc/Tests/packages.lock.json"), TestsLock("10.0.16"));
+            }
+
+            return Ok;
+        });
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--verify");
+        Assert.True(r.ExitCode == 0, r.Stdout + r.Stderr);
+        Assert.Contains("Verified: 3 targeted finding(s) resolved", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Executor_checks_every_occurrence_not_only_planned_projects()
+    {
+        var (repo, adv) = SetupProjectChain();
+        var opts = ArgParser.Parse(["scan", repo, "--source", "local:" + adv, "--no-tui", "--no-cache"]).Options;
+        var outcome = await ScanPipeline.ExecuteAsync(opts, TestSupport.Deps, _ => { }, TestContext.Current.CancellationToken);
+        var plan = FixPlanner.Build(outcome.Report, outcome.Occurrences, new FixOptions());
+
+        // Simulate the old planner: Tests is neither a target nor a known manual location.
+        plan.Targets.RemoveAll(t => t.ProjectPath == "svc/Tests/Tests.csproj");
+        var run = await FixExecutor.RunAsync(plan, verify: true, new FakeTools((_, _, _) => Ok), TimeSpan.FromMinutes(1),
+            ct => ScanPipeline.ExecuteAsync(opts, TestSupport.Deps, _ => { }, ct), _ => { }, TestContext.Current.CancellationToken);
+        Assert.False(run.Verified);
+        Assert.Contains(run.Remaining, t => t.ProjectPath == "svc/Tests/Tests.csproj");
+    }
+
     [Theory]
     [InlineData("--max-upgrade", "huge")]
     [InlineData("--format", "json")]
