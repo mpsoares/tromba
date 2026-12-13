@@ -29,7 +29,16 @@ public static class TableRenderer
     {
         var sb = new StringBuilder();
         var width = o.MaxWidth;
-        void Line(string s = "") => sb.Append(width > 0 ? TerminalText.Truncate(s, width) : s).Append('\n');
+        // Prose and summary lines wrap (hanging indent); table rows are fitted to the width instead (see FitColumns).
+        void Line(string s = "")
+        {
+            foreach (var l in TerminalText.Wrap(s, width))
+            {
+                sb.Append(l).Append('\n');
+            }
+        }
+
+        void Raw(string s) => sb.Append(s).Append('\n');
         string Color(string text, string code) => o.UseColor ? $"\u001b[{code}m{text}{Reset}" : text;
         string Sev(string sev) => Color(sev.ToUpperInvariant(), sev switch
         {
@@ -108,7 +117,7 @@ public static class TableRenderer
         }
         else if (o.GroupBy is "package" or "project" && o.View != "summary")
         {
-            RenderGroups(r, o, enriched, Line, Sev);
+            RenderGroups(r, o, enriched, Line, Raw, Sev);
         }
         else
         {
@@ -130,13 +139,12 @@ public static class TableRenderer
             }).Select(row => row.Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined) && (i != 10 || reach)).ToArray()).ToList();
             string[] header = new[] { "SEVERITY", "SCORE", "PACKAGE", "VERSION", "FIX", "ADVISORY", "RELATION", "LOCS", "INTEL", "BASELINE", "REACH" }
                 .Where((_, i) => (i != 8 || enriched) && (i != 9 || baselined) && (i != 10 || reach)).ToArray();
-            var widths = header.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
-            widths[2] = Math.Min(widths[2], 48);
-            widths[5] = Math.Min(widths[5], 32);
+            var natural = header.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
+            var widths = TerminalText.FitColumns(natural, width, 2, (2, 24), (5, 19), (4, 12));
             string Row(string[] cols) =>
                 string.Join("  ", cols.Select((c, i) => TerminalText.Truncate(c, widths[i]).PadRight(widths[i]))).TrimEnd();
 
-            Line(Row(header));
+            Raw(width > 0 ? TerminalText.Truncate(Row(header), width) : Row(header));
             for (var i = 0; i < shown.Count; i++)
             {
                 var row = rows[i];
@@ -333,7 +341,7 @@ public static class TableRenderer
         return parts.Count == 0 ? "-" : string.Join(' ', parts);
     }
 
-    private static void RenderGroups(AssessmentReport r, TableOptions o, bool enriched, Action<string> line, Func<string, string> sev)
+    private static void RenderGroups(AssessmentReport r, TableOptions o, bool enriched, Action<string> line, Action<string> raw, Func<string, string> sev)
     {
         var findings = r.Findings;
         if (o.GroupBy == "package")
@@ -341,7 +349,7 @@ public static class TableRenderer
             var groups = Grouping.ByPackage(findings, o.Sort);
             var shown = o.Limit > 0 ? groups.Take(o.Limit).ToList() : groups;
             line($"Affected packages ({groups.Count} packages, {findings.Count} findings):");
-            PackageTable(shown, o, enriched, line, sev, "  ");
+            PackageTable(shown, o, enriched, raw, sev, "  ");
             if (shown.Count < groups.Count)
             {
                 line($"... {groups.Count - shown.Count} more package(s) not shown (use --limit 0).");
@@ -356,7 +364,7 @@ public static class TableRenderer
         foreach (var pg in shownProjects)
         {
             line($"  {TerminalText.Sanitize(pg.ProjectPath)}  ({pg.FindingCount} findings across {pg.PackageCount} packages | {Grouping.Chips(pg.Counts)})");
-            PackageTable(Grouping.ByPackage(pg.Findings, o.Sort), o, enriched, line, sev, "    ");
+            PackageTable(Grouping.ByPackage(pg.Findings, o.Sort), o, enriched, raw, sev, "    ");
         }
 
         if (shownProjects.Count < projects.Count)
@@ -365,7 +373,8 @@ public static class TableRenderer
         }
     }
 
-    private static void PackageTable(List<PackageGroup> groups, TableOptions o, bool enriched, Action<string> line, Func<string, string> sev, string indent)
+    /// <summary>Package table; rows are fitted to the width (shrinking PACKAGE / PROJECTS / TARGET FIX), truncated, then coloured.</summary>
+    private static void PackageTable(List<PackageGroup> groups, TableOptions o, bool enriched, Action<string> raw, Func<string, string> sev, string indent)
     {
         string[] header = ["MAX SEV", "SCORE", "PACKAGE", "VERSION", "CONTEXT", "ADVISORIES", "TARGET FIX", "PROJECTS", "INTEL"];
         var rows = groups.Select(g => new[]
@@ -381,15 +390,21 @@ public static class TableRenderer
             (g.HasKev ? "KEV" : "") + (g.MaxEpss is { } e ? (g.HasKev ? " " : "") + "E:" + Math.Round(e * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%" : "") is { Length: > 0 } intel ? intel : "-",
         }.Take(enriched ? 9 : 8).ToArray()).ToList();
         var hdr = header.Take(enriched ? 9 : 8).ToArray();
-        var widths = hdr.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
-        widths[2] = Math.Min(widths[2], 48);
-        string Row(string[] cols) => indent + string.Join("  ", cols.Select((c, i) => TerminalText.Truncate(c, widths[i]).PadRight(widths[i]))).TrimEnd();
-        line(Row(hdr));
+        var natural = hdr.Select((h, i) => Math.Max(h.Length, rows.Count == 0 ? 0 : rows.Max(row => row[i].Length))).ToArray();
+        var widths = TerminalText.FitColumns(natural, o.MaxWidth > 0 ? o.MaxWidth - indent.Length : 0, 2, (2, 24), (7, 8), (6, 12));
+        string Row(string[] cols)
+        {
+            var text = indent + string.Join("  ", cols.Select((c, i) => TerminalText.Truncate(c, widths[i]).PadRight(widths[i]))).TrimEnd();
+            return o.MaxWidth > 0 ? TerminalText.Truncate(text, o.MaxWidth) : text;
+        }
+
+        raw(Row(hdr));
         for (var i = 0; i < rows.Count; i++)
         {
             var text = Row(rows[i]);
             var cell = rows[i][0];
-            line(o.UseColor ? indent + sev(groups[i].MaxSeverity) + text[(indent.Length + cell.Length)..] : text);
+            // Colour is applied after fitting so escape codes never count toward the width budget.
+            raw(o.UseColor && text.Length >= indent.Length + cell.Length ? indent + sev(groups[i].MaxSeverity) + text[(indent.Length + cell.Length)..] : text);
         }
     }
 }

@@ -222,12 +222,36 @@ public class CliTests
     }
 
     [Fact]
+    public async Task Table_summary_lines_wrap_instead_of_truncating()
+    {
+        var r = await TestSupport.RunCli("scan", TestSupport.Mixed, "--source", Src, "--max-width", "80");
+        var lines = r.Stdout.Split('\n');
+        Assert.All(lines, line => Assert.True(line.Length <= 80, line));
+        foreach (var prefix in new[] { "Coverage:", "Findings:", "Scope:", "Boundary:" })
+        {
+            Assert.DoesNotContain(lines, l => l.StartsWith(prefix, StringComparison.Ordinal) && l.EndsWith('…'));
+        }
+
+        var text = string.Join(' ', lines.Select(l => l.Trim()));
+        Assert.Contains("excluded advisories 0", text, StringComparison.Ordinal);
+        Assert.Contains("test-only 1", text, StringComparison.Ordinal);
+        Assert.Contains("outside scanned coverage.", text, StringComparison.Ordinal);
+        Assert.Contains("upgrade compatibility.", text, StringComparison.Ordinal);
+
+        // At the default width the package column is not capped below what fits.
+        var grouped = await TestSupport.RunCli("scan", TestSupport.Mixed, "--source", Src, "--group-by", "package");
+        Assert.Contains("NuGet:System.Text.Encodings.Web ", grouped.Stdout, StringComparison.Ordinal);
+        Assert.Contains("NuGet:Microsoft.Data.SqlClient ", grouped.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Clean_result_is_qualified_by_scope_source_and_timestamp()
     {
         var repo = CleanRepo();
         var advDir = TestSupport.NewTempDir();
         File.WriteAllText(Path.Combine(advDir, "none.json"), "[]");
-        var r = await TestSupport.RunCli("scan", repo, "--source", "local:" + advDir);
+        // --max-width 0: the sentence embeds the temp path, which can be long enough to wrap (Windows runners).
+        var r = await TestSupport.RunCli("scan", repo, "--source", "local:" + advDir, "--max-width", "0");
         Assert.Equal(0, r.ExitCode);
         Assert.Contains("No known vulnerabilities found in 7 assessed inventories against Local (", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("2026-01-02T03:04:05Z", r.Stdout, StringComparison.Ordinal);
