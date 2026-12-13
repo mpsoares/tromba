@@ -2,13 +2,13 @@
   "metadata": {
     "schemaVersion": "1.4.0",
     "toolVersion": "0.1.0",
-    "scanTimestamp": "2026-12-13T00:35:18Z",
-    "targetPath": "/src/shop",
-    "advisorySource": "Local (/src/advisories)",
+    "scanTimestamp": "2026-12-13T01:08:10Z",
+    "targetPath": "/tmp/demo/repos/shop",
+    "advisorySource": "Local (/tmp/demo/osv-snapshot)",
     "effectiveOptions": {
       "ecosystem": "all",
       "sources": [
-        "local:/src/advisories"
+        "local:/tmp/demo/osv-snapshot"
       ],
       "format": "html",
       "output": "/home/user/tromba/site/samples/report.html",
@@ -30,19 +30,19 @@
     "assessedFiles": [
       {
         "path": "src/Shop.Api/obj/project.assets.json",
-        "sha256": "d40a2cab5c983ce7084e3a3fbc67d60e00d44982512a6ef259f4aa71db95b701",
+        "sha256": "ddcc1fb2a4354413b0cfa02a501eaaf385bbac0e33c72595a7f2cb081827a925",
         "kind": "project.assets.json",
         "ecosystem": "NuGet"
       },
       {
         "path": "src/Shop.Worker/obj/project.assets.json",
-        "sha256": "0adaf4b394281f75b4e5e53c02036fd5d116f4200eabd5d1f6eb6d76c2306960",
+        "sha256": "d3da42823b7e21725b360a5e05ce372936cfe1b57e8706c6a9ad4381ba1bae38",
         "kind": "project.assets.json",
         "ecosystem": "NuGet"
       },
       {
         "path": "tests/Shop.Api.Tests/obj/project.assets.json",
-        "sha256": "027f4c4a0785e59787f52866e441c5ca07995016d1ecb2f2c5c25d90fa746809",
+        "sha256": "3aa50146226b8c5f1e593b00e189b9e0fe1e4de6fb74e6b67fb2afa021aa3199",
         "kind": "project.assets.json",
         "ecosystem": "NuGet"
       },
@@ -172,9 +172,9 @@
         "modified": "2024-11-29T05:26:26.867037Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/05/GHSA-rxg9-xrhp-64gj/GHSA-rxg9-xrhp-64gj.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "critical",
@@ -298,9 +298,9 @@
         "modified": "2026-03-13T22:11:59.523514Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/03/GHSA-xvch-5gv4-984h/GHSA-xvch-5gv4-984h.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "critical",
@@ -392,9 +392,9 @@
         "modified": "2026-09-10T03:50:57.924154051Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/07/GHSA-fjxv-7rqg-78g4/GHSA-fjxv-7rqg-78g4.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "critical",
@@ -493,9 +493,9 @@
         "modified": "2024-06-03T18:50:02.569817Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/10/GHSA-5mfx-4wcx-rv27/GHSA-5mfx-4wcx-rv27.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -593,9 +593,9 @@
         "modified": "2023-11-08T04:07:30.211593Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-r683-j2x4-v87g/GHSA-r683-j2x4-v87g.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -686,9 +686,9 @@
         "modified": "2024-05-31T20:48:39.831563Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/01/GHSA-98g6-xh36-x2p7/GHSA-98g6-xh36-x2p7.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -770,9 +770,9 @@
         "modified": "2026-09-10T03:50:16.627156518Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/07/GHSA-63p8-c4ww-9cg7/GHSA-63p8-c4ww-9cg7.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -856,9 +856,9 @@
         "modified": "2026-09-10T03:50:18.292199548Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/09/GHSA-qwcr-r2fm-qrc7/GHSA-qwcr-r2fm-qrc7.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -958,9 +958,9 @@
         "modified": "2026-12-08T21:11:13.364139253Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-hmw2-7cc7-3qxx/GHSA-hmw2-7cc7-3qxx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1182,9 +1182,9 @@
         "modified": "2026-09-10T03:51:06.693575938Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-pjwm-pj3p-43mv/GHSA-pjwm-pj3p-43mv.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1268,9 +1268,9 @@
         "modified": "2026-09-10T03:51:09.218790313Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-p92q-9vqr-4j8v/GHSA-p92q-9vqr-4j8v.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1354,9 +1354,9 @@
         "modified": "2024-06-24T21:23:38Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/12/GHSA-8cf7-32gw-wr33/GHSA-8cf7-32gw-wr33.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1438,9 +1438,9 @@
         "modified": "2026-10-17T02:56:15.633068434Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-r5fr-rjxr-66jc/GHSA-r5fr-rjxr-66jc.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1530,9 +1530,9 @@
         "modified": "2026-09-10T03:50:56.787685282Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/03/GHSA-jr5f-v2jv-69x6/GHSA-jr5f-v2jv-69x6.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1630,9 +1630,9 @@
         "modified": "2026-09-10T03:50:56.223604407Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/12/GHSA-rhx6-c78j-4q9w/GHSA-rhx6-c78j-4q9w.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1720,9 +1720,9 @@
         "modified": "2026-07-08T06:53:11.583483075Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-5crp-9r3c-p9vr/GHSA-5crp-9r3c-p9vr.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1796,9 +1796,9 @@
         "modified": "2025-03-07T14:20:24.439259Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/03/GHSA-2cmq-823j-5qj8/GHSA-2cmq-823j-5qj8.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1888,9 +1888,9 @@
         "modified": "2026-10-26T14:30:04.741453788Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-j3p4-wp97-rph4/GHSA-j3p4-wp97-rph4.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -1986,9 +1986,9 @@
         "modified": "2026-10-26T14:30:04.601435209Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-j9gm-c75j-xc9q/GHSA-j9gm-c75j-xc9q.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2084,9 +2084,9 @@
         "modified": "2026-10-26T14:30:04.335599612Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-jjfr-hcj7-qf5w/GHSA-jjfr-hcj7-qf5w.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2182,9 +2182,9 @@
         "modified": "2026-10-26T16:15:54.080946183Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-v76p-62qx-wwq2/GHSA-v76p-62qx-wwq2.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2284,9 +2284,9 @@
         "modified": "2026-09-10T03:50:34.100599628Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/02/GHSA-43fc-jf86-j433/GHSA-43fc-jf86-j433.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2370,9 +2370,9 @@
         "modified": "2026-09-10T03:50:45.703789635Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-62hf-57xw-28j9/GHSA-62hf-57xw-28j9.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2452,9 +2452,9 @@
         "modified": "2026-09-10T03:50:49.732285826Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-hfxv-24rg-xrqf/GHSA-hfxv-24rg-xrqf.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2546,9 +2546,9 @@
         "modified": "2026-09-10T03:50:50.017253448Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-j5f8-grm9-p9fc/GHSA-j5f8-grm9-p9fc.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2654,9 +2654,9 @@
         "modified": "2026-10-23T21:00:06.131613693Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-27r3-jxmh-p828/GHSA-27r3-jxmh-p828.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2760,9 +2760,9 @@
         "modified": "2026-09-10T03:50:36.768786245Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/03/GHSA-37ch-88jc-xwx2/GHSA-37ch-88jc-xwx2.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -2894,9 +2894,9 @@
         "modified": "2025-04-29T15:41:43Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/11/GHSA-hrpp-h998-j3pp/GHSA-hrpp-h998-j3pp.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3027,9 +3027,9 @@
         "modified": "2026-09-10T03:51:03.663336650Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-w5hq-g745-h8pq/GHSA-w5hq-g745-h8pq.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3111,9 +3111,9 @@
         "modified": "2026-09-10T03:51:04.772235088Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-6chq-wfr3-2hj9/GHSA-6chq-wfr3-2hj9.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3189,9 +3189,9 @@
         "modified": "2026-09-10T03:51:06.658921258Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-pf86-5x62-jrwf/GHSA-pf86-5x62-jrwf.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3303,9 +3303,9 @@
         "modified": "2025-08-12T21:56:17.174859Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/07/GHSA-p6mc-m468-83gw/GHSA-p6mc-m468-83gw.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3375,9 +3375,9 @@
         "modified": "2026-09-10T03:51:06.691311805Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-pmwg-cvhr-8vh7/GHSA-pmwg-cvhr-8vh7.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3509,9 +3509,9 @@
         "modified": "2026-10-17T02:55:38.085813876Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2021/05/GHSA-35jh-r3h4-6jhm/GHSA-35jh-r3h4-6jhm.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3581,9 +3581,9 @@
         "modified": "2026-09-10T03:50:10.447396758Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/03/GHSA-65x7-c272-7g7r/GHSA-65x7-c272-7g7r.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3653,9 +3653,9 @@
         "modified": "2026-09-10T03:51:04.440180855Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-3g43-6gmg-66jw/GHSA-3g43-6gmg-66jw.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "high",
@@ -3759,9 +3759,9 @@
         "modified": "2026-09-10T03:50:17.073699244Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/07/GHSA-qxrv-gp6x-rc23/GHSA-qxrv-gp6x-rc23.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -3847,9 +3847,9 @@
         "modified": "2026-09-30T15:30:03.718390401Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/09/GHSA-9fr6-4gfg-395g/GHSA-9fr6-4gfg-395g.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4285,9 +4285,9 @@
         "modified": "2026-11-04T03:15:10.832238351Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/01/GHSA-xxjr-mmjv-4gpg/GHSA-xxjr-mmjv-4gpg.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4392,9 +4392,9 @@
         "modified": "2026-09-10T03:50:17.839035905Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/06/GHSA-m5vv-6r4h-3vj9/GHSA-m5vv-6r4h-3vj9.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4505,9 +4505,9 @@
         "modified": "2026-09-10T03:50:17.839035905Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/06/GHSA-m5vv-6r4h-3vj9/GHSA-m5vv-6r4h-3vj9.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4608,9 +4608,9 @@
         "modified": "2026-08-07T08:12:11.636462454Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/01/GHSA-59j7-ghrg-fj52/GHSA-59j7-ghrg-fj52.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4705,9 +4705,9 @@
         "modified": "2026-08-07T08:12:11.636462454Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/01/GHSA-59j7-ghrg-fj52/GHSA-59j7-ghrg-fj52.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4783,9 +4783,9 @@
         "modified": "2026-09-10T03:51:06.293033204Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-m7pr-hjqh-92cm/GHSA-m7pr-hjqh-92cm.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -4897,9 +4897,9 @@
         "modified": "2026-09-10T03:49:47.742398623Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/11/GHSA-wf5p-g6vw-rhxx/GHSA-wf5p-g6vw-rhxx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5013,9 +5013,9 @@
         "modified": "2026-09-10T03:49:54.440029030Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/07/GHSA-72xf-g2v4-qvf3/GHSA-72xf-g2v4-qvf3.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5093,9 +5093,9 @@
         "modified": "2025-02-13T18:33:13Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/12/GHSA-qwph-4952-7xr6/GHSA-qwph-4952-7xr6.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5197,9 +5197,9 @@
         "modified": "2026-09-10T03:50:42.452672741Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-3p68-rc4w-qgx5/GHSA-3p68-rc4w-qgx5.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5307,9 +5307,9 @@
         "modified": "2026-09-10T03:51:10.872027953Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-7q8q-rj6j-mhjq/GHSA-7q8q-rj6j-mhjq.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5417,9 +5417,9 @@
         "modified": "2026-09-10T03:50:52.753640421Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-mmx7-hfxf-jppx/GHSA-mmx7-hfxf-jppx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5509,9 +5509,9 @@
         "modified": "2026-09-10T03:51:14.991984096Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/09/GHSA-4mjr-xmp4-gh2g/GHSA-4mjr-xmp4-gh2g.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5595,9 +5595,9 @@
         "modified": "2026-09-10T03:50:31.670581449Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/12/GHSA-6rw7-vpxm-498p/GHSA-6rw7-vpxm-498p.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5681,9 +5681,9 @@
         "modified": "2026-09-10T03:51:14.991984096Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/09/GHSA-4mjr-xmp4-gh2g/GHSA-4mjr-xmp4-gh2g.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5771,9 +5771,9 @@
         "modified": "2026-10-27T16:15:05.324423680Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-6pq8-jhm2-2vcw/GHSA-6pq8-jhm2-2vcw.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5857,9 +5857,9 @@
         "modified": "2026-09-10T03:50:31.670581449Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/12/GHSA-6rw7-vpxm-498p/GHSA-6rw7-vpxm-498p.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -5949,9 +5949,9 @@
         "modified": "2026-09-10T03:50:10.750068508Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/03/GHSA-rv95-896h-c2vc/GHSA-rv95-896h-c2vc.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6063,9 +6063,9 @@
         "modified": "2026-09-10T03:49:52.915755034Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2023/03/GHSA-p8p7-x288-28g6/GHSA-p8p7-x288-28g6.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6150,9 +6150,9 @@
         "modified": "2024-04-11T20:11:43.329610Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/04/GHSA-wvxc-855f-jvrv/GHSA-wvxc-855f-jvrv.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6222,9 +6222,9 @@
         "modified": "2026-09-10T03:51:07.425895085Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-xx6v-rp6x-q39c/GHSA-xx6v-rp6x-q39c.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6304,9 +6304,9 @@
         "modified": "2026-09-10T03:49:19.056608969Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/04/GHSA-5x7m-6737-26cr/GHSA-5x7m-6737-26cr.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6388,9 +6388,9 @@
         "modified": "2026-09-10T03:50:11.374394412Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/04/GHSA-g85r-6x2q-45w7/GHSA-g85r-6x2q-45w7.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6480,9 +6480,9 @@
         "modified": "2026-10-26T14:30:04.689217117Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-gwg2-r3hj-4w44/GHSA-gwg2-r3hj-4w44.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6566,9 +6566,9 @@
         "modified": "2025-07-31T11:33:29.786975Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2025/07/GHSA-rxmq-m78w-7wmc/GHSA-rxmq-m78w-7wmc.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6658,9 +6658,9 @@
         "modified": "2026-10-26T14:30:04.784179440Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/10/GHSA-wmxv-xphr-5c9g/GHSA-wmxv-xphr-5c9g.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6736,9 +6736,9 @@
         "modified": "2026-09-10T03:50:45.707956373Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-5c9x-8gcm-mpgx/GHSA-5c9x-8gcm-mpgx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6814,9 +6814,9 @@
         "modified": "2026-09-10T03:50:47.671121168Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-vf2m-468p-8v99/GHSA-vf2m-468p-8v99.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -6960,9 +6960,9 @@
         "modified": "2025-09-29T21:12:31.102523Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/01/GHSA-29mw-wpgm-hmr9/GHSA-29mw-wpgm-hmr9.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7036,9 +7036,9 @@
         "modified": "2026-09-10T03:50:18.298562940Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/09/GHSA-qw6h-vgh9-j6wx/GHSA-qw6h-vgh9-j6wx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7126,9 +7126,9 @@
         "modified": "2024-06-24T21:24:06Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/12/GHSA-hjrf-2m68-5959/GHSA-hjrf-2m68-5959.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7216,9 +7216,9 @@
         "modified": "2026-09-10T03:50:18.939403414Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/09/GHSA-m6fv-jmcg-4jfg/GHSA-m6fv-jmcg-4jfg.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7306,9 +7306,9 @@
         "modified": "2026-09-10T03:50:18.868190591Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/09/GHSA-cm22-4g7w-348p/GHSA-cm22-4g7w-348p.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7388,9 +7388,9 @@
         "modified": "2026-09-10T03:51:04.811379218Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-898c-q2cr-xwhg/GHSA-898c-q2cr-xwhg.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7498,9 +7498,9 @@
         "modified": "2026-09-10T03:50:44.273401032Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/04/GHSA-fvcv-3m26-pcqx/GHSA-fvcv-3m26-pcqx.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7576,9 +7576,9 @@
         "modified": "2026-09-10T03:50:47.772907977Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-w9j2-pvgh-6h63/GHSA-w9j2-pvgh-6h63.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "medium",
@@ -7685,9 +7685,9 @@
         "modified": "2026-09-10T03:50:13.576933407Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/04/GHSA-x674-v45j-fwxw/GHSA-x674-v45j-fwxw.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",
@@ -7763,9 +7763,9 @@
         "modified": "2026-09-10T03:50:48.032269033Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/05/GHSA-xhjh-pmcv-23jw/GHSA-xhjh-pmcv-23jw.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",
@@ -7879,9 +7879,9 @@
         "modified": "2026-09-10T03:50:53.014509971Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-v422-hmwv-36x6/GHSA-v422-hmwv-36x6.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",
@@ -7971,9 +7971,9 @@
         "modified": "2026-09-10T03:50:35.973235487Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/02/GHSA-w7fw-mjwx-w883/GHSA-w7fw-mjwx-w883.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",
@@ -8051,9 +8051,9 @@
         "modified": "2026-07-08T06:00:29.567074454Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2020/09/GHSA-w7rc-rwvf-8q5r/GHSA-w7rc-rwvf-8q5r.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",
@@ -8143,9 +8143,9 @@
         "modified": "2026-09-10T03:50:19.898971417Z",
         "sources": [
           "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2024/10/GHSA-pxg6-pf52-xh8x/GHSA-pxg6-pf52-xh8x.json",
-          "local:/src/advisories"
+          "local:/tmp/demo/osv-snapshot"
         ],
-        "retrievedAt": "2026-12-13T00:35:18Z"
+        "retrievedAt": "2026-12-13T01:08:10Z"
       },
       "severity": {
         "normalized": "low",

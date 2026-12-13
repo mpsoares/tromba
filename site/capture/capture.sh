@@ -3,16 +3,16 @@
 # Needs: .NET 10 SDK, Node 20+, Python 3, Playwright with Chromium (npm i -g playwright && npx playwright install chromium),
 # and network access to api.nuget.org, registry.npmjs.org and fonts.googleapis.com (restore + screenshot font).
 # Advisories come from the committed OSV snapshot in site/demo/advisories, so scans are offline and repeatable.
-# usage: site/capture/capture.sh            (WORK=/tmp/tromba-demo by default; it is wiped)
+# usage: site/capture/capture.sh            (WORK=/tmp/demo by default; it is wiped)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SITE="$(dirname "$HERE")"
 REPO="$(dirname "$SITE")"
-WORK="${WORK:-/tmp/tromba-demo}"
+WORK="${WORK:-/tmp/demo}"
 OUT="$SITE/assets/screens"
 SAMPLES="$SITE/samples"
-export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 TROMBA_NO_CACHE=1 NO_COLOR=
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 TROMBA_NO_CACHE=1
 unset NO_COLOR
 
 rm -rf "$WORK" && mkdir -p "$WORK/bin" "$WORK/vt" "$WORK/repos"
@@ -21,7 +21,7 @@ rm -rf "$WORK" && mkdir -p "$WORK/bin" "$WORK/vt" "$WORK/repos"
 echo "== build tromba"
 dotnet publish "$REPO/src/Tromba.Cli" -c Release -o "$WORK/bin" --nologo -v quiet -p:PublishAot=false >/dev/null
 T="$WORK/bin/tromba"
-ADV="$WORK/advisories"
+ADV="$WORK/osv-snapshot"
 cp -r "$SITE/demo/advisories" "$ADV"
 
 echo "== demo workspace"
@@ -56,7 +56,7 @@ drive tui 120 36 '[
 
 cat > "$WORK/vt/jobs.json" <<JSON
 [
-  {"vt":"$WORK/vt/cli-table.vt","cols":118,"rows":60,"showRows":38,"out":"$OUT/cli-table.png","title":"tromba scan . --view compact"},
+  {"vt":"$WORK/vt/cli-table.vt","cols":118,"rows":60,"showRows":40,"out":"$OUT/cli-table.png","title":"tromba scan . --view compact"},
   {"vt":"$WORK/vt/fix-dry-run.vt","cols":118,"rows":120,"showRows":44,"out":"$OUT/fix-dry-run.png","title":"tromba fix ."},
   {"vt":"$WORK/vt/tui-config.vt","cols":120,"rows":36,"out":"$OUT/tui-config.png","title":"tromba"},
   {"vt":"$WORK/vt/tui-results.vt","cols":120,"rows":36,"out":"$OUT/tui-results.png","title":"tromba"},
@@ -71,8 +71,13 @@ node "$HERE/render-vt.js" "$WORK/vt/jobs.json"
 echo "== reports"
 rm -rf "$SAMPLES" && mkdir -p "$SAMPLES"
 (cd "$SHOP" && "$T" scan . --no-tui --source "local:$ADV" --licenses --format html --output "$SAMPLES/report.html" \
-  --emit pr-comment="$SAMPLES/pr-comment.md" --emit action-md="$SAMPLES/action-plan.md" --emit sarif="$SAMPLES/report.sarif" \
+  --emit action-md="$SAMPLES/action-plan.md" --emit sarif="$SAMPLES/report.sarif" \
   --emit json="$SAMPLES/report.json" || [ $? -eq 1 ])
+
+echo "== PR comment against a baseline (a branch that upgrades lodash and express)"
+cp -r "$SHOP" "$WORK/repos-pr-shop"
+(cd "$WORK/repos-pr-shop/web" && npm pkg set dependencies.lodash=4.18.0 dependencies.express=4.21.2 && npm install --package-lock-only --ignore-scripts --no-audit --no-fund --silent)
+(cd "$WORK/repos-pr-shop" && "$T" scan . --no-tui --source "local:$ADV" --baseline "$SAMPLES/report.json" --format pr-comment --output "$SAMPLES/pr-comment.md" || [ $? -eq 1 ])
 
 echo "== org dashboard (three runs so the trend has history)"
 ORG="$WORK/org-report"
@@ -94,6 +99,4 @@ cat > "$WORK/pages.json" <<JSON
 ]
 JSON
 node "$HERE/shoot-pages.js" "$WORK/pages.json"
-# Reports embed the absolute scan path; make the published samples path-neutral.
-grep -rl "$WORK" "$SAMPLES" | xargs -r sed -i "s#$WORK/repos#/src#g; s#$WORK#/src#g"
 echo "done: $OUT, $SAMPLES"

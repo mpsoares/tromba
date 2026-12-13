@@ -5,6 +5,8 @@
   </picture>
 </h1>
 
+**Website, tutorial and docs: <https://mpsoares.github.io/tromba>**
+
 Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn) on Windows and Linux. Use it as a CLI gate in CI or as an interactive terminal UI for triage.
 
 - Reads committed lockfiles and restore outputs only: no build, no package-manager execution, nothing written into the repository.
@@ -236,6 +238,7 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](http
 
 | Topic | Doc |
 | --- | --- |
+| Step-by-step walkthrough: first scan, triage, config, CI gate, fix | [docs/tutorial.md](https://github.com/mpsoares/tromba/blob/main/docs/tutorial.md) |
 | Config file, suppressions, baselines, licenses, cache, environment variables | [docs/configuration.md](https://github.com/mpsoares/tromba/blob/main/docs/configuration.md) |
 | Report formats, split reports, SARIF, JSON schema | [docs/output-formats.md](https://github.com/mpsoares/tromba/blob/main/docs/output-formats.md) |
 | Azure DevOps template and PR comments | [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md) |

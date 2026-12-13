@@ -1,7 +1,7 @@
 # Security Remediation Plan — shop
 
-- **Scope:** `/src/shop`
-- **Scanned (UTC):** `2026-12-13T00:35:18Z` | **Source:** Local (/src/advisories)
+- **Scope:** `/tmp/demo/repos/shop`
+- **Scanned (UTC):** `2026-12-13T01:08:10Z` | **Source:** Local (/tmp/demo/osv-snapshot)
 - **Coverage:** `4/4` projects assessed (`100.0%`)
 - **Action Summary:** `25` packages: `20` quick wins (patch/minor), `4` major upgrades, `1` without a published fix; `12` of the fixable ones are transitive (pin or upgrade the parent) — across `3` prod and `1` test projects
 
@@ -464,7 +464,7 @@ cd "web" && npm update cookie
 - [ ] Re-run verification and confirm policy passes (exit code `0`):
 
 ```powershell
-tromba scan "/src/shop" --fail-on high --no-tui
+tromba scan "/tmp/demo/repos/shop" --fail-on high --no-tui
 ```
 
 ## License Inventory (171 packages)

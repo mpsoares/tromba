@@ -1398,7 +1398,7 @@
             "uri": "src/Shop.Api/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "d40a2cab5c983ce7084e3a3fbc67d60e00d44982512a6ef259f4aa71db95b701"
+            "sha-256": "ddcc1fb2a4354413b0cfa02a501eaaf385bbac0e33c72595a7f2cb081827a925"
           }
         },
         {
@@ -1406,7 +1406,7 @@
             "uri": "src/Shop.Worker/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "0adaf4b394281f75b4e5e53c02036fd5d116f4200eabd5d1f6eb6d76c2306960"
+            "sha-256": "d3da42823b7e21725b360a5e05ce372936cfe1b57e8706c6a9ad4381ba1bae38"
           }
         },
         {
@@ -1414,7 +1414,7 @@
             "uri": "tests/Shop.Api.Tests/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "027f4c4a0785e59787f52866e441c5ca07995016d1ecb2f2c5c25d90fa746809"
+            "sha-256": "3aa50146226b8c5f1e593b00e189b9e0fe1e4de6fb74e6b67fb2afa021aa3199"
           }
         },
         {
@@ -3979,9 +3979,9 @@
       "properties": {
         "assessmentStatus": "complete",
         "policyStatus": "fail",
-        "scanTimestamp": "2026-12-13T00:35:18Z",
-        "targetPath": "/src/shop",
-        "advisorySource": "Local (/src/advisories)",
+        "scanTimestamp": "2026-12-13T01:08:10Z",
+        "targetPath": "/tmp/demo/repos/shop",
+        "advisorySource": "Local (/tmp/demo/osv-snapshot)",
         "coveragePercent": 100,
         "operationalErrors": 0
       }
