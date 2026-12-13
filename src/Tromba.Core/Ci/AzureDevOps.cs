@@ -11,8 +11,11 @@ namespace Tromba.Ci;
 /// <summary>Usage or environment problem for the Azure DevOps commands (exit 2, message only).</summary>
 public sealed class AdoException(string message) : Exception(message);
 
-/// <summary>Where a pull request lives: collection URI (origin the token may be sent to), project, repository and PR id.</summary>
-public sealed record AdoPullRequest(Uri Collection, string Project, string RepositoryId, int PullRequestId, string? BuildUrl)
+/// <summary>
+/// Where a pull request lives: collection URI (origin the token may be sent to), project, repository and PR id; plus the
+/// source commit the build scanned (<c>SYSTEM_PULLREQUEST_SOURCECOMMITID</c>), which picks the iteration a status belongs to.
+/// </summary>
+public sealed record AdoPullRequest(Uri Collection, string Project, string RepositoryId, int PullRequestId, string? BuildUrl, string? SourceCommit = null)
 {
     /// <summary><c>{collection}/{project}/_apis/git/repositories/{repo}/pullRequests/{id}</c>, every segment escaped.</summary>
     public string ApiBase =>
@@ -101,7 +104,7 @@ public static class AdoEnvironment
             buildUrl = $"{collection.AbsoluteUri.TrimEnd('/')}/{Uri.EscapeDataString(project)}/_build/results?buildId={bid.ToString(CultureInfo.InvariantCulture)}";
         }
 
-        return new AdoResolution(new AdoPullRequest(collection, project, repo, prId, buildUrl), null);
+        return new AdoResolution(new AdoPullRequest(collection, project, repo, prId, buildUrl, Env("SYSTEM_PULLREQUEST_SOURCECOMMITID")), null);
     }
 }
 
@@ -233,12 +236,18 @@ public sealed partial class AdoPullRequestPublisher(HttpClient client, HttpPolic
         return new PrCommentResult(changed ? PrCommentAction.Updated : PrCommentAction.Unchanged, threadId, status);
     }
 
-    /// <summary>POST a PR status with context <c>{genre}/{name}</c>; the description is capped and sanitized.</summary>
+    /// <summary>
+    /// POST a PR status with context <c>{genre}/{name}</c> on the scanned iteration (the one whose source commit the build
+    /// scanned, else the latest), so a new push leaves the status behind instead of inheriting it. The description is capped
+    /// and sanitized.
+    /// </summary>
     public async Task PostStatusAsync(string state, string description, string genre, string name, CancellationToken ct)
     {
         var desc = Text.SingleLine(description, 400);
+        var iteration = await IterationIdAsync(ct).ConfigureAwait(false);
         await SendAsync(HttpMethod.Post, Url("/statuses"), w =>
         {
+            w.WriteNumber("iterationId", iteration);
             w.WriteString("state", state);
             w.WriteString("description", desc);
             w.WriteStartObject("context");
@@ -250,7 +259,33 @@ public sealed partial class AdoPullRequestPublisher(HttpClient client, HttpPolic
                 w.WriteString("targetUrl", u);
             }
         }, retry: false, ct).ConfigureAwait(false);
-        verbose($"posted PR status {genre}/{name} = {state}");
+        verbose($"posted PR status {genre}/{name} = {state} on iteration {iteration.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    private async Task<int> IterationIdAsync(CancellationToken ct)
+    {
+        var r = await SendAsync(HttpMethod.Get, Url("/iterations"), null, retry: true, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(r.Body);
+        int latest = 0, scanned = 0;
+        if (doc.RootElement.TryGetProperty("value", out var its) && its.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var it in its.EnumerateArray())
+            {
+                if (!it.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id))
+                {
+                    continue;
+                }
+
+                latest = Math.Max(latest, id);
+                if (pr.SourceCommit is { } sha && it.TryGetProperty("sourceRefCommit", out var c) && c.TryGetProperty("commitId", out var cid)
+                    && string.Equals(cid.GetString(), sha, StringComparison.OrdinalIgnoreCase))
+                {
+                    scanned = Math.Max(scanned, id);
+                }
+            }
+        }
+
+        return scanned > 0 ? scanned : latest > 0 ? latest : throw new AdoException($"pull request {pr.PullRequestId.ToString(CultureInfo.InvariantCulture)} has no iterations");
     }
 
     /// <summary>

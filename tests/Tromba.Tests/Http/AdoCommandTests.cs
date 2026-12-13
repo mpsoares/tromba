@@ -69,6 +69,11 @@ public sealed class AdoCommandTests
                 return MockHttpHandler.Json(thread.ToJsonString());
             }
 
+            if (path == Base + "/iterations" && r.Method == HttpMethod.Get)
+            {
+                return MockHttpHandler.Json("""{"value":[{"id":1,"sourceRefCommit":{"commitId":"aaa"}},{"id":3,"sourceRefCommit":{"commitId":"ccc"}},{"id":2,"sourceRefCommit":{"commitId":"bbb"}}],"count":3}""");
+            }
+
             if (path == Base + "/statuses" && r.Method == HttpMethod.Post)
             {
                 Statuses.Add(JsonNode.Parse(r.Body)!.AsObject());
@@ -187,8 +192,22 @@ public sealed class AdoCommandTests
         Assert.Equal("tromba", s["context"]!["genre"]!.GetValue<string>());
         Assert.Equal("nuget", s["context"]!["name"]!.GetValue<string>());
         Assert.Equal("https://dev.azure.com/org/proj-id/_build/results?buildId=7", s["targetUrl"]!.GetValue<string>());
+        Assert.Equal(3, s["iterationId"]!.GetValue<int>());
         // A partial assessment never closes the thread.
         Assert.Equal(policy == "pass" && assessment == "complete" ? "closed" : "active", ado.Threads[0]!["status"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("BBB", 2)] // the scanned commit's iteration, even after a newer push
+    [InlineData("unknown", 3)] // otherwise the latest
+    public async Task Status_is_posted_on_the_scanned_iteration(string sourceCommit, int expected)
+    {
+        var ado = new FakeAdo();
+        var env = PipelineEnv();
+        env["SYSTEM_PULLREQUEST_SOURCECOMMITID"] = sourceCommit;
+        var r = await Run(ado.Handler(), env, "pr-comment", "--body", Write("x"), "--report", Report("pass"), "--status");
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(expected, Assert.Single(ado.Statuses)["iterationId"]!.GetValue<int>());
     }
 
     [Fact]
