@@ -16,6 +16,28 @@ public sealed class ScanOutcome
     public IReadOnlyList<string> Warnings { get; init; } = [];
     /// <summary>All active findings before display filters (for interactive triage).</summary>
     public List<Finding> AllActiveFindings { get; init; } = [];
+    internal Action? RefreshBaseline { get; init; }
+
+    public AssessmentReport FullReport() => ReportViews.Project(Report,
+        FindingSorter.Sort(AllActiveFindings, Report.Metadata.EffectiveOptions.Sort), AllActiveFindings.Count, []);
+
+    public void ApplySuppressions(List<Finding> remaining, IReadOnlyList<SuppressedFinding> suppressed)
+    {
+        if (suppressed.Count == 0) return;
+        Report.SuppressedFindings = [.. Report.SuppressedFindings ?? [], .. suppressed];
+        if (!ReferenceEquals(remaining, AllActiveFindings))
+        {
+            AllActiveFindings.Clear();
+            AllActiveFindings.AddRange(remaining);
+        }
+        RefreshBaseline?.Invoke();
+        if (Report.Health is { } health && health.Checks.Contains(HealthKinds.Malicious))
+        {
+            Report.Health = Health.PackageHealth.Refresh(health, Health.HealthOptions.From(Report.Metadata.EffectiveOptions), AllActiveFindings);
+        }
+        ReportViews.Evaluate(Report, AllActiveFindings);
+    }
+
     public List<PackageOccurrence> Occurrences { get; init; } = [];
     public List<Inventory.ContextGraph> Graphs { get; init; } = [];
     /// <summary>Fatal pre-scan error (target/config/baseline): caller fails fast with exit 2 and never writes --output.</summary>
@@ -64,6 +86,17 @@ public static class ScanPipeline
     public static string BoundaryFor(ScanOptions opts) => opts.Reachability ? AssessmentBoundaryWithReachability : AssessmentBoundary;
 
     public static string FormatTimestamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    private static string? SourceRevision(string target, Func<string, string?> env)
+    {
+        foreach (var (root, revision) in new[] { ("GITHUB_WORKSPACE", "GITHUB_SHA"), ("BUILD_SOURCESDIRECTORY", "BUILD_SOURCEVERSION"), ("CI_PROJECT_DIR", "CI_COMMIT_SHA") })
+        {
+            if (env(root) is { Length: > 0 } dir && Path.IsPathFullyQualified(dir) && DiskCache.IsWithin(target, dir)
+                && env(revision) is { Length: 40 or 64 } sha && sha.All(char.IsAsciiHexDigit)) return sha;
+        }
+
+        return null;
+    }
 
     public static async Task<ScanOutcome> ExecuteAsync(ScanOptions opts, ScanDependencies deps, Action<string> verbose, CancellationToken ct)
     {
@@ -224,6 +257,8 @@ public static class ScanPipeline
         }
 
         report.Metadata.AssessedFiles = disc.AssessedFiles;
+        report.Metadata.SourceRevision = SourceRevision(displayTarget, deps.GetEnvironmentVariable);
+        report.Metadata.AssessmentId = ReportViews.Identity(report.Metadata);
         report.Coverage = disc.Coverage;
         report.OperationalErrors.AddRange(disc.OperationalErrors);
 
@@ -244,12 +279,15 @@ public static class ScanPipeline
         if (report.Coverage.Assessed == 0)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
+            ReportViews.Evaluate(report, []);
+            report.Metadata.Providers.AddRange(new QueryResult().Evidence(provider.Name, 0).Select(p => p with { CheckedAt = scanTs }));
             return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
         }
 
         var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
         verbose($"querying {provider.Name} for {coords.Count} unique package coordinates");
         var query = await provider.QueryAsync(coords, ct).ConfigureAwait(false);
+        report.Metadata.Providers.AddRange(query.Evidence(provider.Name, coords.Count).Select(p => p with { CheckedAt = scanTs }));
         report.Metadata.WithdrawnFiltered = query.WithdrawnFiltered;
         report.OperationalErrors.AddRange(query.OperationalErrors);
 
@@ -273,7 +311,12 @@ public static class ScanPipeline
         foreach (var enricher in enrichers)
         {
             (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
-            report.OperationalErrors.AddRange(await enricher.EnrichAsync(active, ct).ConfigureAwait(false));
+            var errors = await enricher.EnrichAsync(active, ct).ConfigureAwait(false);
+            report.OperationalErrors.AddRange(errors);
+            var reads = enricher switch { CachedEnricher cached => cached.Reads, KevEnricher kev => kev.Reads, _ => null };
+            var status = errors.Count > 0 ? AssessmentStatuses.Partial
+                : active.Any(f => EnrichmentKinds.Cves(f).Any()) ? AssessmentStatuses.Complete : "not-queried";
+            report.Metadata.Providers.Add(new ProviderEvidence(enricher.Name, "enrichment", status, scanTs, reads?.Hits ?? 0, reads?.Oldest));
         }
 
         if (opts.Reachability)
@@ -300,15 +343,17 @@ public static class ScanPipeline
                 (report.Metadata.EnrichmentSources ??= []).Add(registry.Name);
             }
 
-            var (health, healthErrors) = await Health.PackageHealth.RunAsync(queryable, active, new Health.HealthOptions
-            {
-                Checks = opts.Health,
-                AbandonedAfterDays = opts.AbandonedAfterDays,
-                FailOn = opts.FailOnHealth,
-                IgnoreDevInPolicy = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly),
-            }, registry, deps.Clock(), ct).ConfigureAwait(false);
+            var (health, healthErrors) = await Health.PackageHealth.RunAsync(queryable, active,
+                Health.HealthOptions.From(report.Metadata.EffectiveOptions), registry, deps.Clock(), ct).ConfigureAwait(false);
             report.Health = health;
             report.OperationalErrors.AddRange(healthErrors);
+            if (registry is not null)
+            {
+                var reads = (registry as Health.RegistryMetadataClient)?.Reads;
+                report.Metadata.Providers.Add(new ProviderEvidence(registry.Name, "registry",
+                    healthErrors.Count > 0 ? AssessmentStatuses.Partial : queryable.Count > 0 ? AssessmentStatuses.Complete : "not-queried",
+                    scanTs, reads?.Hits ?? 0, reads?.Oldest));
+            }
         }
 
         report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
@@ -317,65 +362,35 @@ public static class ScanPipeline
 
         // After enrichment and assessment status, so existing findings that newly entered CISA KEV are detected
         // and incomplete/failed scans never claim missing baseline findings were resolved.
+        Action? refreshBaseline = null;
         if (baseline is not null)
         {
+            var advisoryIncomplete = query.Failed || query.Partial;
+            var baselinePath = opts.Baseline!;
             var assessedProjects = report.Coverage.Items
                 .Where(i => i.Status == CoverageStatuses.Assessed)
                 .Select(i => i.ProjectPath.Trim().Replace('\\', '/'))
                 .ToHashSet(StringComparer.Ordinal);
-            report.BaselineSummary = Baseline.Apply(
+            refreshBaseline = () => report.BaselineSummary = Baseline.Apply(
                 active,
                 baseline,
-                opts.Baseline!,
+                baselinePath,
                 report.AssessmentStatus,
-                advisoryIncomplete: query.Failed || query.Partial,
+                advisoryIncomplete: advisoryIncomplete,
                 assessedProjects: assessedProjects,
                 suppressed: report.SuppressedFindings?.Select(s => s.Finding).ToList(),
                 excluded: excludedFindings,
                 excludedPackages: report.Coverage.ExcludedPackages);
+            refreshBaseline();
         }
 
-        var filtered = FindingFilter.Apply(active, new FilterOptions
-        {
-            Severities = opts.Severities,
-            MinSeverity = opts.MinSeverity,
-            FixableOnly = opts.FixableOnly,
-            UnfixableOnly = opts.UnfixableOnly,
-            ProdOnly = opts.ProdOnly,
-            ExcludeOptional = opts.ExcludeOptional,
-            ExcludeTestProjects = opts.ExcludeTestProjects,
-            QuickWinsOnly = opts.QuickWinsOnly,
-            DirectOnly = opts.DirectOnly,
-            KevOnly = opts.KevOnly,
-            MinEpss = opts.MinEpss,
-            HideUnreachable = opts.HideUnreachable,
-        });
-        report.Findings = FindingSorter.Sort(filtered, opts.Sort);
-        report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count, opts.Reachability);
-
-        report.PolicyStatus = PolicyEvaluator.Evaluate(report.AssessmentStatus, opts.FilterAffectsPolicy ? report.Findings : active, report.Coverage, new PolicyOptions
-        {
-            FailOn = opts.FailOn,
-            FailOnUnknown = opts.FailOnUnknown,
-            FailOnFixableOnly = opts.FailOnFixableOnly,
-            IgnoreDevInPolicy = opts.IgnoreDevInPolicy,
-            FailOnUnassessed = opts.FailOnUnassessed,
-            MinCoverage = opts.MinCoverage,
-            FailOnKev = opts.FailOnKev,
-            FailOnEpss = opts.FailOnEpss,
-            FailOnNewOnly = opts.FailOnNewOnly,
-            IgnoreUnreachableInPolicy = opts.IgnoreUnreachableInPolicy,
-        });
-        if ((report.Licenses?.PolicyViolations is { Count: > 0 } || report.Health?.PolicyViolations is { Count: > 0 }) && report.AssessmentStatus != AssessmentStatuses.Failed)
-        {
-            report.PolicyStatus = PolicyStatuses.Fail;
-        }
+        ReportViews.Evaluate(report, active);
 
         report.OperationalErrors = report.OperationalErrors
             .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)
             .ThenBy(x => x.e.Message, StringComparer.Ordinal).ThenBy(x => x.i).Select(x => x.e).ToList();
 
-        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
+        return new ScanOutcome { Report = report, AllActiveFindings = active, RefreshBaseline = refreshBaseline, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
     }
 
     /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>

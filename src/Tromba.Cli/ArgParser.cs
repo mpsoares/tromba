@@ -43,6 +43,7 @@ public static class ArgParser
 
     private static readonly HashSet<string> CliOutputFlags = new(StringComparer.Ordinal)
     {
+        "--report-scope",
         "--format", "--output", "--emit", "--output-dir", "--split-by", "--view", "--limit", "--show-coverage", "--group-by", "--max-width",
     };
 
@@ -185,6 +186,10 @@ public static class ArgParser
                     break;
                 }
 
+                case "--report-scope":
+                    Single(flag);
+                    o.ReportScope = OneOf(flag, Value().ToLowerInvariant(), "current", "full");
+                    break;
                 case "--output":
                     Single(flag);
                     o.Output = NonEmpty(flag, Value());
@@ -199,8 +204,10 @@ public static class ArgParser
                         throw new UsageException($"invalid --emit \"{v}\" (expected <format>=<file>, e.g. sarif=tromba.sarif)");
                     }
 
-                    var ef = ReportFormats.Normalize(v[..sep].Trim()) ?? throw new UsageException($"invalid --emit format \"{v[..sep]}\" (expected one of: {string.Join(", ", ReportFormats.Accepted)})");
-                    o.Emits.Add(new ReportEmit(ef, v[(sep + 1)..]));
+                    var format = v[..sep].Trim();
+                    var full = format.StartsWith("full:", StringComparison.OrdinalIgnoreCase);
+                    var ef = ReportFormats.Normalize(full ? format[5..] : format) ?? throw new UsageException($"invalid --emit format \"{format}\" (expected one of: {string.Join(", ", ReportFormats.Accepted)})");
+                    o.Emits.Add(new ReportEmit(ef, v[(sep + 1)..], full));
                     break;
                 }
 

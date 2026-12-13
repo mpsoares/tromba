@@ -101,7 +101,7 @@ tromba init
 | One work-item report per service | `tromba scan . --split-by service --output-dir reports` |
 | SBOM + VEX | `tromba scan . --format cyclonedx-json --output sbom.cdx.json` |
 | Why is a package installed? (all dependency paths, offline) | `tromba why System.Text.Encodings.Web .` |
-| Save a baseline, then gate only on new findings | `tromba scan . --format json --output base.json` then `tromba scan . --baseline base.json --fail-on-new-only` |
+| Save a baseline, then gate only on new findings | `tromba scan . --report-scope full --format json --output base.json` then `tromba scan . --baseline base.json --fail-on-new-only` |
 | License gate | `tromba scan . --fail-on-license strong-copyleft,unknown --deny-license AGPL-3.0-only` |
 | Dedicated license audit + `THIRD-PARTY-NOTICES` | `tromba licenses . --prod-only --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt` |
 | Supply-chain signals | `tromba scan . --health all --fail-on-health malicious,deprecated` |
@@ -219,7 +219,7 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](http
 
 ## Interactive UI
 
-`tromba`, `tromba tui` or `tromba scan` on a terminal. The configuration screen exposes every scan option with the same validation as the CLI and can save to the repository config (comments preserved). The results explorer filters, groups, sorts and searches instantly, shows Findings / Coverage / Licenses tabs, adds suppressions to the config, and exports the filtered view in any format. Press `?` or `F1` for keys; `Ctrl+C` quits. The UI enables the per-user disk cache unless `--no-cache` or `TROMBA_NO_CACHE=1`.
+Run `tromba`, `tromba tui` or `tromba scan` on a terminal. The configuration screen validates scan options and can save them to the repository config while preserving comments. The results explorer supports filtering, grouping, sorting, search and suppressions. Press `i` to see policy reasons and provider status. Press `e` to export, then `Tab` to switch between the current view and the full assessment. Press `?` or `F1` for keys. `Ctrl+C` quits. The UI enables the per-user disk cache unless you set `--no-cache` or `TROMBA_NO_CACHE=1`.
 
 ## Privacy and network
 

@@ -63,14 +63,14 @@ After `expires`, the finding reappears and the suppression is reported as expire
 ## Baselines
 
 ```
-tromba scan . --format json --output base.json
+tromba scan . --report-scope full --format json --output base.json
 ```
 
 ```
 tromba scan . --baseline base.json --fail-on-new-only
 ```
 
-- Any Tromba JSON report is a valid baseline.
+- A baseline must have `assessmentStatus: complete` and contain the full view. Tromba rejects filtered and split views even when a filter leaves every finding visible. Older complete reports remain readable unless their metadata or counts identify a restricted view. See [report scope](output-formats.md#report-scope).
 - Findings are matched by ecosystem + package + version + project, and the same advisory: the advisory id or any of its aliases overlap, so switching `--source` or an upstream primary-id change does not churn new/resolved. Reports classify each finding as new or existing and list resolved ones.
 - When an assessment fails, advisory matching is partial, or a project/finding from the baseline was not reassessed or was excluded from scope, missing baseline findings are counted as `unconfirmed` (with `unconfirmedReason`) rather than `resolved`. Newly suppressed baseline findings are counted separately under `suppressed`. Organization runs preserve `last-complete-report.json` separately (migrating an existing complete `report.json` before overwriting) so failed or partial runs do not poison subsequent baselines.
 - `--fail-on-new-only` applies every policy gate only to new findings. Existing findings that entered CISA KEV since the baseline are flagged as newly KEV.

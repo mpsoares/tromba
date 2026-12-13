@@ -17,7 +17,7 @@ public sealed class HealthTests
     /// but not reported), evil-pkg (MAL- advisory). NuGet packages.config: Contoso.Old (unlisted), Contoso.Legacy (deprecated,
     /// out-of-line registration page, alternate package).
     /// </summary>
-    private static string Repo()
+    internal static string Repo()
     {
         var dir = TestSupport.NewTempDir();
         File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"app","dependencies":{"left-pda":"1.0.0","request":"2.88.2","old-lib":"1.0.0"},"devDependencies":{"evil-pkg":"1.0.0"}}""");

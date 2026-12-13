@@ -29,6 +29,7 @@ public static class MarkdownRenderer
         b.L($"- **Advisory Source:** {Md(m.AdvisorySource)}");
         if (m.EnrichmentSources is { Count: > 0 } es) b.L($"- **Threat Intel Enrichment:** {Md(string.Join(", ", es))}");
         b.L($"- **Assessment Status:** `{r.AssessmentStatus}` | **Policy Status:** `{r.PolicyStatus}` (`--fail-on {MdCode(m.EffectiveOptions.FailOn)}`)");
+        foreach (var line in AssessmentLines(m)) b.L("- " + Md(line));
         if (r.BaselineSummary is { } bs)
         {
             b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** New: `{bs.NewCount}` | Existing: `{bs.ExistingCount}` | Resolved: `{bs.ResolvedCount}`"
@@ -162,6 +163,7 @@ public static class MarkdownRenderer
         var title = ScopeTitle(m.TargetPath);
         b.L(title.Length > 0 ? $"# Security Remediation Plan — {Md(title)}" : "# Security Remediation Plan").L();
         b.L($"- **Scope:** `{MdCode(m.TargetPath)}`");
+        foreach (var line in AssessmentLines(m)) b.L("- " + Md(line));
         b.Append(CultureInfo.InvariantCulture, $"- **Scanned (UTC):** `{MdCode(m.ScanTimestamp)}` | **Source:** {Md(m.AdvisorySource)}");
         if (m.EnrichmentSources is { Count: > 0 } es) b.Append(" + ").Append(Md(string.Join(", ", es)));
         b.L();
@@ -199,7 +201,7 @@ public static class MarkdownRenderer
         var s = r.Metrics.BySeverity;
         b.L("| Findings | Critical | High | Medium | Low | Unknown | CISA KEV |");
         b.L("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
-        b.L($"| {r.Metrics.TotalFindings} | {s.Critical} | {s.High} | {s.Medium} | {s.Low} | {s.Unknown} | {r.Metrics.KnownExploitedFindings} |").L();
+        b.L($"| {r.Metrics.DisplayedFindings} | {s.Critical} | {s.High} | {s.Medium} | {s.Low} | {s.Unknown} | {r.Metrics.KnownExploitedFindings} |").L();
 
         b.L("## Remediation Queue (highest risk first)").L();
         b.L("Work top to bottom. Rank is global: KEV, then severity, CVSS score, EPSS, advisory count.").L();
@@ -243,6 +245,8 @@ public static class MarkdownRenderer
             _ => "NOT EVALUATED",
         };
         b.L($"### {ToolInfo.Name}: policy **{verdict}** (fail-on `{MdCode(o.FailOn)}`) · assessment `{MdCode(r.AssessmentStatus)}`").L();
+        foreach (var line in AssessmentLines(m)) b.L("- " + Md(line));
+        b.L();
 
         var s = r.Metrics.BySeverity;
         var sev = new List<string>();
@@ -261,7 +265,7 @@ public static class MarkdownRenderer
                     : r.Metrics.FilteredOutFindings > 0
                         ? $"**No findings matched the active filters** ({r.Metrics.FilteredOutFindings} active finding(s) hidden).  "
                         : "**No vulnerable package versions** in the assessed scope.  "
-            : $"**{Plural(r.Metrics.TotalFindings, "finding", "findings")}** in {Plural(plan.TotalPackages, "package", "packages")}: {string.Join(" · ", sev)}  ");
+            : $"**{Plural(r.Metrics.DisplayedFindings, "finding", "findings")}** in {Plural(plan.TotalPackages, "package", "packages")}: {string.Join(" · ", sev)}  ");
 
         if (r.BaselineSummary is { } bs)
         {
@@ -357,7 +361,8 @@ public static class MarkdownRenderer
             b.L(ChangeLegend).L();
         }
 
-        b.L($"<sub>{ToolInfo.Name} {MdCode(m.ToolVersion)} · {MdCode(m.ScanTimestamp)} · {Md(m.AdvisorySource)} · exact-version advisory matches; reachability not evaluated</sub>");
+        var reach = o.Reachability ? "static reachability evaluated" : "reachability not evaluated";
+        b.L($"<sub>{ToolInfo.Name} {MdCode(m.ToolVersion)} · {MdCode(m.ScanTimestamp)} · {Md(m.AdvisorySource)} · exact-version advisory matches · {reach}</sub>");
         return b.ToString();
     }
 

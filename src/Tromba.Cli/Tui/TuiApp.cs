@@ -125,6 +125,8 @@ public sealed partial class TuiApp
     public int SuppressFocus { get; private set; }
     public string? SuppressError { get; private set; }
     public int ExportFormatIndex { get; private set; }
+    public bool ExportFull { get; private set; }
+    private string? _overwritePath;
     public string ExportPath { get; private set; } = "tromba-report.md";
     public string? ExportError { get; private set; }
     private bool _exportPathEdited;
@@ -265,6 +267,8 @@ public sealed partial class TuiApp
 
     private void InitTriage(ScanOptions o)
     {
+        ExportFull = o.ReportScope == "full";
+        Search = "";
         SeverityIndex = Math.Max(0, Array.IndexOf(SeverityThresholds, o.MinSeverity ?? ""));
         SeveritiesFilter = [.. o.Severities];
         MinEpss = o.MinEpss;
@@ -281,24 +285,33 @@ public sealed partial class TuiApp
         Sort = Array.IndexOf(SortModes, o.Sort) >= 0 ? o.Sort : "cvss";
     }
 
+    private FilterOptions CurrentFilters() => new()
+    {
+        Severities = SeveritiesFilter,
+        MinSeverity = SeverityThresholds[SeverityIndex] is { Length: > 0 } s ? s : null,
+        MinEpss = MinEpss,
+        FixableOnly = FixableOnly,
+        UnfixableOnly = UnfixableOnly,
+        QuickWinsOnly = QuickWinsOnly,
+        ProdOnly = ProdOnly,
+        ExcludeTestProjects = ExcludeTestProjects,
+        DirectOnly = DirectOnly,
+        KevOnly = KevOnly,
+        ExcludeOptional = ExcludeOptional,
+        HideUnreachable = HideUnreachable,
+    };
+
+    private List<string> ViewPredicates()
+    {
+        var filters = CurrentFilters().Predicates();
+        if (Search.Trim() is { Length: > 0 } q) filters.Add("search=" + q);
+        return filters;
+    }
+
     /// <summary>Re-apply triage toggles, search and sort to the active findings (instant; no network).</summary>
     public void Recompute()
     {
-        var list = FindingFilter.Apply(_active, new FilterOptions
-        {
-            Severities = SeveritiesFilter,
-            MinSeverity = SeverityThresholds[SeverityIndex] is { Length: > 0 } s ? s : null,
-            MinEpss = MinEpss,
-            FixableOnly = FixableOnly,
-            UnfixableOnly = UnfixableOnly,
-            QuickWinsOnly = QuickWinsOnly,
-            ProdOnly = ProdOnly,
-            ExcludeTestProjects = ExcludeTestProjects,
-            DirectOnly = DirectOnly,
-            KevOnly = KevOnly,
-            ExcludeOptional = ExcludeOptional,
-            HideUnreachable = HideUnreachable,
-        });
+        var list = FindingFilter.Apply(_active, CurrentFilters());
         var q = Search.Trim();
         if (q.Length > 0)
         {
@@ -623,6 +636,11 @@ public sealed partial class TuiApp
         switch (k.KeyChar)
         {
             case 'q': Quit = true; return;
+            case 'i':
+                DetailItem = ViewReport().Metadata;
+                DetailScroll = 0;
+                Screen = TuiScreen.Detail;
+                return;
             case '?': ShowHelp = true; return;
             case '1': SwitchTab(ResultsTab.Findings); return;
             case '2': SwitchTab(ResultsTab.Coverage); return;
@@ -941,8 +959,7 @@ public sealed partial class TuiApp
         Form.LoadedConfigPath = dest;
         var result = Suppressions.Apply(_active, [rule], _clock());
         _active = result.Active;
-        var report = Outcome!.Report;
-        report.SuppressedFindings = [.. report.SuppressedFindings ?? [], .. result.Suppressed];
+        Outcome!.ApplySuppressions(result.Active, result.Suppressed);
         Recompute();
         SuppressError = null;
         Screen = TuiScreen.Results;
@@ -952,6 +969,7 @@ public sealed partial class TuiApp
     private void OpenExport(TuiScreen returnTo)
     {
         _exportReturn = returnTo;
+        _overwritePath = null;
         ExportError = null;
         if (!_exportPathEdited)
         {
@@ -963,6 +981,12 @@ public sealed partial class TuiApp
 
     private void ExportKey(ConsoleKeyInfo k)
     {
+        if (!IsSave(k) && k.Key != ConsoleKey.Enter)
+        {
+            _overwritePath = null;
+            ExportError = null;
+        }
+
         if (IsSave(k))
         {
             PerformExport();
@@ -973,6 +997,9 @@ public sealed partial class TuiApp
         {
             case ConsoleKey.Escape:
                 Screen = _exportReturn;
+                return;
+            case ConsoleKey.Tab:
+                ExportFull = !ExportFull;
                 return;
             case ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow:
             {
@@ -1012,13 +1039,7 @@ public sealed partial class TuiApp
     }
 
     /// <summary>The report as currently triaged: filtered findings and their metrics (export and on-screen KPIs).</summary>
-    public AssessmentReport ViewReport()
-    {
-        var r = Outcome!.Report.ShallowClone();
-        r.Findings = Filtered;
-        r.Metrics = MetricsCalculator.Compute(Filtered, _active.Count, HasReachability);
-        return r;
-    }
+    public AssessmentReport ViewReport() => ReportViews.Project(Outcome!.Report, Filtered, _active.Count, ViewPredicates());
 
     public void PerformExport()
     {
@@ -1040,10 +1061,19 @@ public sealed partial class TuiApp
             }
 
             var settings = new RenderSettings { GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140, Manifests = FileManifestLocator.ForTarget(Outcome!.Report.Metadata.TargetPath) };
-            AtomicFile.Write(full, ReportFormats.Render(ViewReport(), fmt, settings, Outcome!.Occurrences));
+            if (File.Exists(full) && _overwritePath != full)
+            {
+                _overwritePath = full;
+                ExportError = "File exists. Press Enter again to overwrite or edit the path.";
+                return;
+            }
+
+            var report = ExportFull ? Outcome.FullReport() : ViewReport();
+            AtomicFile.Write(full, ReportFormats.Render(report, fmt, settings, Outcome.Occurrences));
+            _overwritePath = null;
             ExportError = null;
             Screen = _exportReturn;
-            SetToast($"Exported {Filtered.Count} finding(s) as {fmt} to {full}", error: false);
+            SetToast($"Exported {report.Findings.Count} finding(s) as {fmt} to {full}", error: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

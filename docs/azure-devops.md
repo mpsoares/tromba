@@ -2,7 +2,7 @@
 
 Tromba runs in Azure Pipelines through a **YAML steps template** ([`ci/azure-pipelines/tromba-scan.yml`](../ci/azure-pipelines/tromba-scan.yml)) plus two CLI features built for CI:
 
-- `--emit <format>=<file>` (repeatable): every report comes from **one** scan, so the JSON gate, SARIF, PR comment and HTML never disagree and the advisory APIs are queried once.
+- `--emit <format>=<file>` (repeatable) produces every report from **one** scan. All reports share the same policy decision. Use the template and CLI from the same release so that both support `--emit full:json=…`.
 - `tromba ado pr-comment`: upserts one PR comment thread and, optionally, a PR status via the Azure DevOps Git REST API (7.1).
 
 ## Quick start
@@ -66,9 +66,9 @@ One-time setup:
 | Restore | `DotNetCoreCLI@2 restore` per `restoreProjects` item. NuGet inventories need `obj/project.assets.json` or `packages.lock.json`; npm needs a committed lockfile (no `npm ci` required) |
 | `preScanSteps` | Anything else: download a baseline, generate lockfiles, etc. |
 | `Cache@2` | Advisory/KEV/EPSS disk cache under `$(Pipeline.Workspace)/.tromba-cache`; key rotates per build, restores the newest; entries still expire after `--cache-ttl` (6 h) |
-| Scan | `--format json --output tromba.json --emit sarif=… --emit <commentFormat>=comment.md --emit html=…`; exit code stored in `TROMBA_EXIT_CODE`; the step itself succeeds unless no report was written (usage/target error) |
+| Scan | `--format html --output tromba.html --emit sarif=… --emit <commentFormat>=comment.md --emit full:json=tromba.json` keeps display filters on HTML, SARIF and the comment. The step stores the exit code in `TROMBA_EXIT_CODE` and fails immediately if no JSON was written. |
 | Build summary | `comment.md` on the run's *Extensions* tab |
-| Reports artifact | `tromba` pipeline artifact (`tromba.json`, `sarif/`, `tromba.html`, `comment.md`); the JSON doubles as the next baseline |
+| Reports artifact | The `tromba` pipeline artifact contains `tromba.json`, `sarif/`, `tromba.html` and `comment.md`. The JSON includes all active findings. Only promote it to the next baseline when `assessmentStatus` is `complete`. |
 | SARIF | `artifact` → `CodeAnalysisLogs` build artifact (SARIF SAST Scans Tab extension); `advancedSecurity` → `AdvancedSecurity-Publish@1` |
 | PR comment | PR builds on Azure Repos only, `continueOnError: true` so a missing permission never hides the gate |
 | Gate | Last step: `fail` (exit 1/2 fail the job), `warn` (`SucceededWithIssues`), `none` |

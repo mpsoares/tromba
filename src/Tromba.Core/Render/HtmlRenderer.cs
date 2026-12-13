@@ -22,6 +22,7 @@ public static class HtmlRenderer
         var m = r.Metadata;
         var title = $"{ToolInfo.Name} Security Remediation Plan" + (ScopeTitle(m.TargetPath) is { Length: > 0 } t ? " — " + t : "");
         b.A("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+            .A("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
             .A($"<title>{Html(title)}</title>\n").A(Brand.FaviconLink).A("</head>\n")
             .A("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
             .A("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
@@ -36,6 +37,9 @@ public static class HtmlRenderer
 
         b.A($"<div style=\"font-size:12px;color:#94a3b8;margin-top:4px;\">Assessment: <strong>{Html(r.AssessmentStatus)}</strong> &nbsp;|&nbsp; Policy: <strong>{Html(r.PolicyStatus)}</strong> (fail-on {Html(m.EffectiveOptions.FailOn)})</div>");
         b.A("</div><div style=\"padding:20px 24px;\">");
+        b.A("<div style=\"border-left:3px solid #64748b;padding:4px 12px;color:#334155;line-height:1.55;overflow-wrap:anywhere;margin-bottom:16px;\">");
+        foreach (var line in AssessmentLines(m)) b.A($"<div>{Html(line)}</div>");
+        b.A("</div>");
 
         var c = r.Coverage;
         var eligible = Eligible(c);

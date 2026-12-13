@@ -8,6 +8,22 @@ using Tromba.Model;
 
 namespace Tromba.Cache;
 
+/// <summary>Per-provider cache evidence. Older envelopes have no write timestamp.</summary>
+internal sealed class CacheReads
+{
+    private readonly object _sync = new();
+    public int Hits { get; private set; }
+    public string? Oldest { get; private set; }
+
+    public void Hit(string? storedAt)
+    {
+        lock (_sync)
+        {
+            if (Hits++ == 0 || string.CompareOrdinal(storedAt, Oldest) < 0) Oldest = storedAt;
+        }
+    }
+}
+
 /// <summary>An auto-resolved cache directory would lie inside the scanned target (zero-mutation guarantee).</summary>
 public sealed class CacheInsideTargetException(string message) : Exception(message);
 
@@ -130,7 +146,9 @@ public sealed class DiskCache
         return Path.Combine(Dir, hex[..2], hex + ".json");
     }
 
-    public bool TryGet<T>(string ns, string key, JsonTypeInfo<T> type, out T value)
+    public bool TryGet<T>(string ns, string key, JsonTypeInfo<T> type, out T value) => TryGet(ns, key, type, out value, null);
+
+    internal bool TryGet<T>(string ns, string key, JsonTypeInfo<T> type, out T value, CacheReads? reads)
     {
         value = default!;
         if (Dir.Length == 0)
@@ -141,7 +159,7 @@ public sealed class DiskCache
         try
         {
             var raw = ReadShared(EntryPath(ns, key));
-            if (raw is null || !TryReadEnvelope(raw, out var expires, out var payload) || Now > expires)
+            if (raw is null || !TryReadEnvelope(raw, out var expires, out var payload, out var storedAt) || Now > expires)
             {
                 return false;
             }
@@ -153,6 +171,7 @@ public sealed class DiskCache
             }
 
             value = v;
+            reads?.Hit(storedAt);
             return true;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -178,7 +197,9 @@ public sealed class DiskCache
             {
                 w.WriteStartObject();
                 w.WriteNumber("version", SchemaVersion);
-                w.WriteString("expiresAt", (Now + Ttl).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture));
+                var now = Now;
+                w.WriteString("expiresAt", (now + Ttl).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture));
+                w.WriteString("storedAt", Scanning.ScanPipeline.FormatTimestamp(now));
                 w.WritePropertyName("payload");
                 JsonSerializer.Serialize(w, value, type);
                 w.WriteEndObject();
@@ -208,8 +229,9 @@ public sealed class DiskCache
         }
     }
 
-    private static bool TryReadEnvelope(byte[] raw, out DateTimeOffset expires, out JsonElement payload)
+    private static bool TryReadEnvelope(byte[] raw, out DateTimeOffset expires, out JsonElement payload, out string? storedAt)
     {
+        storedAt = null;
         expires = default;
         payload = default;
         try
@@ -225,6 +247,8 @@ public sealed class DiskCache
                 return false;
             }
 
+            if (root.TryGetProperty("storedAt", out var ts) && ts.ValueKind == JsonValueKind.String && ts.TryGetDateTimeOffset(out var time))
+                storedAt = Scanning.ScanPipeline.FormatTimestamp(time);
             payload = p.Clone();
             return true;
         }
@@ -240,7 +264,7 @@ public sealed class DiskCache
         try
         {
             var raw = ReadShared(path);
-            return raw is not null && TryReadEnvelope(raw, out var exp, out _) ? Now > exp : null;
+            return raw is not null && TryReadEnvelope(raw, out var exp, out _, out _) ? Now > exp : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

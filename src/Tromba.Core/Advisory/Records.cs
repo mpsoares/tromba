@@ -47,6 +47,16 @@ public sealed class AdvisoryRecord
 
 public sealed class QueryResult
 {
+    internal Cache.CacheReads CacheReads { get; } = new();
+    internal List<ProviderEvidence> Providers { get; } = [];
+
+    internal IEnumerable<ProviderEvidence> Evidence(string name, int requested)
+    {
+        if (Providers.Count > 0) return Providers;
+        var status = Failed ? AssessmentStatuses.Failed : Partial || OperationalErrors.Count > 0 ? AssessmentStatuses.Partial
+            : requested == 0 ? "not-queried" : AssessmentStatuses.Complete;
+        return [new ProviderEvidence(name, "advisory", status, "", CacheReads.Hits, CacheReads.Oldest)];
+    }
     /// <summary>Queried coordinate → sorted active advisory ids.</summary>
     public Dictionary<PackageCoordinate, List<string>> Matches { get; } = [];
     /// <summary>Active advisory id → record.</summary>

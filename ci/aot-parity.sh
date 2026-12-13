@@ -89,6 +89,8 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   done
   run scan . --source "$src" --format json --output "$out/report.json" --emit sarif="$out/report.sarif" --emit html="$out/report.html"
   run scan . --source "$src" --format pr-comment --baseline "$out/report.json"
+  run scan web --source "$src" --severity critical --format pr-comment --emit full:json="$out/baseline.json"
+  run scan web --source "$src" --format json --baseline "$out/baseline.json" --fail-on-new-only
   run scan . --source "$src" --split-by service --output-dir "$out/split-md"
   run scan . --source "$src" --format html --split-by package --output-dir "$out/split-html"
   run scan . --source "$src" --group-by package --sort severity --min-severity medium --prod-only --no-color

@@ -13,6 +13,14 @@ public sealed class HealthOptions
     public IReadOnlyCollection<string> FailOn { get; init; } = [];
     /// <summary>Dev-only packages never violate the health policy (<c>--ignore-dev-in-policy</c>).</summary>
     public bool IgnoreDevInPolicy { get; init; }
+
+    internal static HealthOptions From(EffectiveOptions opts) => new()
+    {
+        Checks = opts.Health ?? [],
+        AbandonedAfterDays = opts.AbandonedAfterDays,
+        FailOn = opts.FailOnHealth ?? [],
+        IgnoreDevInPolicy = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly),
+    };
 }
 
 /// <summary>
@@ -28,7 +36,6 @@ public static class PackageHealth
         IReadOnlyList<PackageOccurrence> occurrences, IReadOnlyList<Finding> findings, HealthOptions opts, IRegistryMetadataSource? registry, DateTimeOffset now, CancellationToken ct)
     {
         var checks = HealthKinds.All.Where(opts.Checks.Contains).ToList();
-        var summary = new HealthSummary { Checks = checks, AbandonedAfterDays = checks.Contains(HealthKinds.Abandoned) ? opts.AbandonedAfterDays : 0 };
         var errors = new List<OperationalError>();
         var signals = new List<HealthSignal>();
 
@@ -41,27 +48,6 @@ public static class PackageHealth
                 Direct: g.Any(o => o.DependencyContext == DependencyRelationships.Direct)))
             .OrderBy(g => g.Ecosystem, StringComparer.Ordinal).ThenBy(g => g.Name, StringComparer.Ordinal).ThenBy(g => g.Version, StringComparer.Ordinal)
             .ToList();
-
-        if (checks.Contains(HealthKinds.Malicious))
-        {
-            foreach (var f in findings)
-            {
-                var ids = new[] { f.Advisory.Id }.Concat(f.Advisory.Aliases).Where(SeverityNormalizer.IsMalicious).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
-                if (ids.Count == 0)
-                {
-                    continue;
-                }
-
-                var projects = f.Locations.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-                signals.Add(new HealthSignal
-                {
-                    Kind = HealthKinds.Malicious, Ecosystem = f.Package.Ecosystem, Package = f.Package.Name, ResolvedVersion = f.Package.ResolvedVersion,
-                    Severity = Severities.Critical, Source = string.Join(", ", ids),
-                    Message = $"known malicious package ({string.Join(", ", ids)}): remove it, rotate any credentials reachable from machines that installed it",
-                    Projects = projects, DevOnly = f.Locations.All(l => l.IsDev == true),
-                });
-            }
-        }
 
         if (checks.Contains(HealthKinds.Typosquat))
         {
@@ -132,6 +118,37 @@ public static class PackageHealth
             }
         }
 
+        return (Summarize(checks, opts, signals, findings), errors);
+    }
+
+    // Only malicious signals depend on active findings. Retain the inventory and registry evidence from the scan.
+    internal static HealthSummary Refresh(HealthSummary prior, HealthOptions opts, IReadOnlyList<Finding> findings) =>
+        Summarize(prior.Checks, opts, prior.Signals.Where(s => s.Kind != HealthKinds.Malicious).ToList(), findings);
+
+    private static HealthSummary Summarize(List<string> checks, HealthOptions opts, List<HealthSignal> signals, IReadOnlyList<Finding> findings)
+    {
+        if (checks.Contains(HealthKinds.Malicious))
+        {
+            foreach (var f in findings)
+            {
+                var ids = new[] { f.Advisory.Id }.Concat(f.Advisory.Aliases).Where(SeverityNormalizer.IsMalicious).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+                if (ids.Count == 0)
+                {
+                    continue;
+                }
+
+                var projects = f.Locations.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                signals.Add(new HealthSignal
+                {
+                    Kind = HealthKinds.Malicious, Ecosystem = f.Package.Ecosystem, Package = f.Package.Name, ResolvedVersion = f.Package.ResolvedVersion,
+                    Severity = Severities.Critical, Source = string.Join(", ", ids),
+                    Message = $"known malicious package ({string.Join(", ", ids)}): remove it, rotate any credentials reachable from machines that installed it",
+                    Projects = projects, DevOnly = f.Locations.All(l => l.IsDev == true),
+                });
+            }
+        }
+
+        var summary = new HealthSummary { Checks = checks, AbandonedAfterDays = checks.Contains(HealthKinds.Abandoned) ? opts.AbandonedAfterDays : 0 };
         summary.Signals = signals
             .OrderBy(s => -Severities.Rank(s.Severity)).ThenBy(s => HealthKinds.All.ToList().IndexOf(s.Kind))
             .ThenBy(s => s.Ecosystem, StringComparer.Ordinal).ThenBy(s => s.Package, StringComparer.Ordinal).ThenBy(s => s.ResolvedVersion, StringComparer.Ordinal)
@@ -150,7 +167,7 @@ public static class PackageHealth
 
         var violations = summary.Signals.Where(s => opts.FailOn.Contains(s.Kind) && !(opts.IgnoreDevInPolicy && s.DevOnly)).ToList();
         summary.PolicyViolations = violations.Count > 0 ? violations : null;
-        return (summary, errors);
+        return summary;
     }
 
     /// <summary>Parses "all", "none" or a comma list of kinds; unknown kinds produce an error message.</summary>

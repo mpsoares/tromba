@@ -89,7 +89,7 @@ public sealed partial class TuiApp
             TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  y: why  s: suppress  e/Ctrl+S: export  Esc: back  ?: help",
             TuiScreen.Why => " ↑↓/PgUp/PgDn: scroll  m: tree/paths  a: all versions  e/Ctrl+S: export  Esc: back  ?: help",
             TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S/F2: save  Esc: cancel",
-            _ => " ←→: format  type: path  Enter/Ctrl+S: export  Esc: cancel",
+            _ => " Tab: scope  ←→: format  type: path  Enter/Ctrl+S: export  Esc: cancel",
         };
     }
 
@@ -114,6 +114,7 @@ public sealed partial class TuiApp
         "  /                    live search (package, version, advisory id/alias, summary, project); x resets all",
         "  a / l                coverage: gaps only   ·   licenses: cycle tier filter",
         "  e  r  c  q           export, re-run scan, re-configure, quit",
+        "  i                    assessment details, policy rules and provider freshness",
         "  y                    why: show all dependency paths introducing the selected package",
         "",
         _theme.Accent("Detail & Why"),
@@ -230,7 +231,13 @@ public sealed partial class TuiApp
         body.Add($" Findings {m.DisplayedFindings}/{_active.Count}   "
                  + $"{_theme.Severity(Severities.Critical, $" C {m.BySeverity.Critical} ")} {_theme.Severity(Severities.High, $"H {m.BySeverity.High}")} "
                  + $"{_theme.Severity(Severities.Medium, $"M {m.BySeverity.Medium}")} {_theme.Severity(Severities.Low, $"L {m.BySeverity.Low}")} {_theme.Dim($"U {m.BySeverity.Unknown}")}   "
-                 + $"KEV {m.KnownExploitedFindings}   Fixable {m.FixableFindings}   Assessment {S(r.AssessmentStatus)}   Policy {policy} (fail-on {S(r.Metadata.EffectiveOptions.FailOn)})");
+                 + $"KEV {m.KnownExploitedFindings}   Fixable {m.FixableFindings}");
+        body.Add($" Assessment {S(r.AssessmentStatus)}   Policy {policy}   [i] Policy and sources");
+        if (r.Metadata.PolicyDecision is { } gate)
+        {
+            var scope = gate.Scope == "all-active" ? "all active findings" : "scan filters";
+            body.Add($" {gate.BlockingFindings} blocking out of {gate.InputFindings} findings evaluated · {scope}");
+        }
 
         var second = new StringBuilder();
         second.Append(CultureInfo.InvariantCulture, $" Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})");
@@ -476,6 +483,10 @@ public sealed partial class TuiApp
         var raw = new List<string>();
         switch (item)
         {
+            case ReportMetadata metadata:
+                raw.Add(_theme.Bold("Assessment details"));
+                raw.AddRange(ReportText.AssessmentLines(metadata).Select(S));
+                break;
             case Finding f:
                 FindingDetail(raw, f);
                 break;
@@ -671,7 +682,13 @@ public sealed partial class TuiApp
     private void RenderExport(List<string> body)
     {
         body.Add("");
-        body.Add(_theme.Bold($"  Export the current view ({Filtered.Count} finding(s) after filters)"));
+        string Option(string text, bool selected) => selected ? _theme.Reverse($" {text} ") : $" {text} ";
+        body.Add("  Scope   " + Option($"Current view ({Filtered.Count})", !ExportFull)
+            + Option($"Full assessment ({_active.Count})", ExportFull) + "   Tab to switch");
+        var filters = ViewPredicates();
+        body.Add("  Filters " + (ExportFull || filters.Count == 0 ? "none" : S(string.Join(", ", filters))));
+        if (Outcome!.Report.Metadata.PolicyDecision is { } gate)
+            body.Add($"  Policy  {gate.Status} · {gate.Scope} · {gate.InputFindings} findings evaluated");
         body.Add("");
         var formats = string.Join(" ", ExportFormats.Select((f, i) => i == ExportFormatIndex ? _theme.Reverse($" {f} ") : $" {f} "));
         body.Add($"  Format: {formats}");

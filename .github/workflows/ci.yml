@@ -33,10 +33,13 @@ jobs:
           rid=$([ "$RUNNER_OS" = "Windows" ] && echo win-x64 || echo linux-x64)
           dotnet publish src/Tromba.Cli -c Release -r "$rid" --self-contained true -p:PublishSingleFile=true -o publish
           ./publish/tromba --version
+      - name: Test Azure scan and baseline reuse offline
+        shell: pwsh
+        run: ./ci/azure-pipelines/test-scan.ps1 -Executable ./publish/tromba
       - run: dotnet pack src/Tromba.Cli -c Release -o artifacts
 
   # NativeAOT + trimmed publishes for every release RID. TreatWarningsAsErrors (Directory.Build.props) also covers ILLink/ILC,
-  # so any new trim/AOT warning fails the publish; the parity script then runs 27 offline scenarios (all formats, config,
+  # so any new trim/AOT warning fails the publish; the parity script then runs offline scenarios (all formats, config,
   # baseline, split, fix, org, reachability over a real built app) and requires byte-identical output to the JIT build.
   aot:
     strategy:

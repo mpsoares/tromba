@@ -65,8 +65,10 @@ internal static class HelpText
                                        sarif | csv | cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
                                        pr-comment: compact gate + baseline delta + top actions for a PR comment.
           --output <file>              Write atomically to <file> instead of stdout.
+          --report-scope <scope>       current (default) | full. Export all active findings with full, keeping the scan policy.
           --emit <format>=<file>       Also write <format> to <file> from the same scan (repeatable), e.g.
-                                       --format json --output r.json --emit sarif=r.sarif --emit markdown=r.md
+                                       --format html --output r.html --emit sarif=r.sarif --emit full:json=base.json
+                                       Prefix a format with full: to export all active findings to that file.
           --split-by service|package   One work-item report per service or package version, plus an index
           --output-dir <dir>           (index.md, or index.html for html); both flags required together.
                                        Default format with --split-by: action-md. Not with --output, cyclonedx-json or pr-comment.
@@ -89,7 +91,7 @@ internal static class HelpText
           --fail-on low|medium|high|critical|none (default high)   --fail-on-unknown   --fail-on-fixable-only
           --ignore-dev-in-policy   --fail-on-unassessed   --min-coverage <0-100>   --filter-affects-policy
           --fail-on-kev   --fail-on-epss <0.0-1.0>
-          --baseline <report.json>     Diff against a previous JSON report (new / existing / resolved / newly KEV).
+          --baseline <report.json>     Compare with a full JSON report from a complete assessment.
           --fail-on-new-only           Policy gates consider only findings new since --baseline (requires --baseline).
 
         REACHABILITY (opt-in, zero network, reads existing build output and sources only)
