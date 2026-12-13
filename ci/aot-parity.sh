@@ -21,6 +21,23 @@ fixtures="$repo/tests/Tromba.Tests/Fixtures"
 trap 'if [ -n "${PARITY_KEEP:-}" ]; then mkdir -p "$PARITY_KEEP" && cp -r "$root"/. "$PARITY_KEEP"/; fi; rm -rf "$root"' EXIT
 export NO_COLOR=1 TROMBA_NO_CACHE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
+# Scenarios run from a scratch directory, so make every existing relative path in the commands absolute
+# ("dotnet out/jit/tromba.dll" -> "dotnet /abs/out/jit/tromba.dll").
+absolutize() {
+  local w out=()
+  for w in $1; do
+    if [ -e "$w" ] && [ "${w#/}" = "$w" ]; then
+      w="$(cd "$(dirname "$w")" && pwd)/$(basename "$w")"
+      command -v cygpath >/dev/null && w=$(cygpath -m "$w")
+    fi
+    out+=("$w")
+  done
+  echo "${out[*]}"
+}
+cmds=()
+for c in "$@"; do cmds+=("$(absolutize "$c")"); done
+set -- "${cmds[@]}"
+
 # --- reachability sample: a real built app over a real NuGet package, plus an npm source tree -------------------
 sample="$root/sample"
 mkdir -p "$sample/app" "$sample/advisories" "$sample/web/src"
