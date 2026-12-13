@@ -108,3 +108,20 @@ jobs:
         run: |
           docker buildx build --platform linux/arm64 --build-arg VERSION=0.0.0-ci -t tromba:ci-arm64 --load .
           test "$(docker image inspect tromba:ci-arm64 --format '{{.Architecture}}')" = arm64
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package-manager manifests from a synthetic SHA256SUMS
+        run: |
+          v=9.8.7
+          for a in linux-x64.tar.gz linux-arm64.tar.gz win-x64.zip win-arm64.zip osx-arm64.tar.gz; do
+            printf '%064d  bin/tromba-%s-%s\n' 1 "$v" "$a"
+          done > /tmp/SHA256SUMS
+          ci/package-manifests.sh "$v" /tmp/SHA256SUMS /tmp/pkg /tmp/pkg/winget
+          jq -e --arg v "$v" '.version == $v and (.architecture | has("64bit") and has("arm64"))' /tmp/pkg/bucket/tromba.json
+          ruby -c /tmp/pkg/Formula/tromba.rb
+          grep -q 'osx-arm64' /tmp/pkg/Formula/tromba.rb && ! grep -q 'osx-x64' /tmp/pkg/Formula/tromba.rb
+          for f in /tmp/pkg/winget/*.yaml; do ruby -rdate -ryaml -e 'YAML.safe_load(File.read(ARGV[0]), permitted_classes: [Date])' "$f"; done
+          ci/package-manifests.sh "$v" /tmp/SHA256SUMS /tmp/pkg2 2>&1 && diff -r /tmp/pkg/bucket /tmp/pkg2/bucket
