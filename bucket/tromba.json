@@ -1,16 +1,16 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Dependency vulnerability scanner for NuGet and npm: CLI gate and terminal UI",
   "homepage": "https://github.com/mpsoares/tromba",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/mpsoares/tromba/releases/download/v0.4.0/tromba-0.4.0-win-x64.zip",
-      "hash": "3de65aed318dd6f7a80a18f0b9ea43dc9d0382e4ecb93e0c359e5948e94d7e65"
+      "url": "https://github.com/mpsoares/tromba/releases/download/v0.4.1/tromba-0.4.1-win-x64.zip",
+      "hash": "c844ad33c98402a95a6d9705bac63a3f28441e8383b994ea293de6f2ef85cd09"
     },
     "arm64": {
-      "url": "https://github.com/mpsoares/tromba/releases/download/v0.4.0/tromba-0.4.0-win-arm64.zip",
-      "hash": "08b18428f5e4bf91ea6fe40a9a9e58cbaed3362aa61e026afe72aafca0bef0c0"
+      "url": "https://github.com/mpsoares/tromba/releases/download/v0.4.1/tromba-0.4.1-win-arm64.zip",
+      "hash": "7e9adac433973e7045fe0cdf369f2ec8d519da47db06f7b47423b21bc79fcbfb"
     }
   },
   "bin": "tromba.exe",
@@ -28,7 +28,7 @@
     },
     "hash": {
       "url": "https://github.com/mpsoares/tromba/releases/download/v$version/SHA256SUMS",
-      "regex": "$sha256\\s+\\*?bin/$basename"
+      "regex": "$sha256\\s+\\*?$basename"
     }
   }
 }
