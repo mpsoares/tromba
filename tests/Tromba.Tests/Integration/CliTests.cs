@@ -156,7 +156,9 @@ public class CliTests
         Assert.Equal(0, h.ExitCode);
         Assert.Contains("PRIVACY & NETWORK", h.Stdout, StringComparison.Ordinal);
         var v = await TestSupport.RunCli("--version");
-        Assert.Equal("tromba 0.1.0\n", v.Stdout);
+        // The release workflow builds with -p:Version=<tag>, so compare with the built version instead of a literal.
+        Assert.Equal($"tromba {Tromba.Model.ToolInfo.Version}\n", v.Stdout);
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", Tromba.Model.ToolInfo.Version);
     }
 
     [Fact]
