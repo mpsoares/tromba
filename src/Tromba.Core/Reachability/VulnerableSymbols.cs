@@ -83,7 +83,7 @@ public static class VulnerableSymbols
 
     /// <summary>
     /// Load a user symbol map. Shape: a JSON object keyed by advisory id or alias; each value is either an
-    /// array of symbols or <c>{ "package": "name", "symbols": [ ... ] }</c>.
+    /// array of symbols or <c>{ "package": "name", "symbols": [ ... ] }</c>. Keys starting with '$' are metadata.
     /// </summary>
     public static List<UserSymbolEntry> LoadUserFile(string path)
     {
@@ -97,62 +97,89 @@ public static class VulnerableSymbols
             throw new ReachabilitySymbolsException($"cannot read reachability symbols file \"{path}\": {ex.Message}", ex);
         }
 
+        return Parse(text, $"reachability symbols file \"{path}\"").Entries;
+    }
+
+    /// <summary>
+    /// Built-in curated .NET symbol map (embedded <c>dotnet-vulnerable-symbols.json</c>, same shape as a user file).
+    /// Callers may only use it to raise a verdict to reachable, never to lower one.
+    /// </summary>
+    public static (string Version, IReadOnlyList<UserSymbolEntry> Entries) BuiltInDotNet => BuiltIn.Value;
+
+    private static readonly Lazy<(string, IReadOnlyList<UserSymbolEntry>)> BuiltIn = new(() =>
+    {
+        using var stream = typeof(VulnerableSymbols).Assembly.GetManifestResourceStream("Tromba.Reachability.dotnet-vulnerable-symbols.json")
+            ?? throw new InvalidOperationException("built-in symbol map is not embedded");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var (version, entries) = Parse(reader.ReadToEnd(), "built-in symbol map");
+        return (version ?? "", entries);
+    });
+
+    private static (string? Version, List<UserSymbolEntry> Entries) Parse(string text, string label)
+    {
         try
         {
             using var doc = JsonDocument.Parse(text, JsonUtil.DocOptions);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": expected a JSON object keyed by advisory id");
+                throw new ReachabilitySymbolsException($"{label}: expected a JSON object keyed by advisory id");
             }
 
+            string? version = null;
             var result = new List<UserSymbolEntry>();
             foreach (var p in doc.RootElement.EnumerateObject())
             {
                 var id = p.Name.Trim();
                 if (id.Length == 0)
                 {
-                    throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": empty advisory id");
+                    throw new ReachabilitySymbolsException($"{label}: empty advisory id");
+                }
+
+                if (id.StartsWith('$'))
+                {
+                    version = id == "$version" && p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : version;
+                    continue;
                 }
 
                 switch (p.Value.ValueKind)
                 {
                     case JsonValueKind.Array:
-                        result.Add(new UserSymbolEntry(id, null, Normalize(StringItems(p.Value, path, id))));
+                        result.Add(new UserSymbolEntry(id, null, Normalize(StringItems(p.Value, label, id))));
                         break;
                     case JsonValueKind.Object:
                         string? pkg = null;
                         if (p.Value.TryGetProperty("package", out var pv))
                         {
-                            pkg = pv.ValueKind == JsonValueKind.String ? pv.GetString()?.Trim() : throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": \"{id}\".package must be a string");
+                            pkg = pv.ValueKind == JsonValueKind.String ? pv.GetString()?.Trim() : throw new ReachabilitySymbolsException($"{label}: \"{id}\".package must be a string");
                         }
 
                         if (!p.Value.TryGetProperty("symbols", out var sv) || sv.ValueKind != JsonValueKind.Array)
                         {
-                            throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": \"{id}\".symbols must be an array of strings");
+                            throw new ReachabilitySymbolsException($"{label}: \"{id}\".symbols must be an array of strings");
                         }
 
-                        result.Add(new UserSymbolEntry(id, string.IsNullOrEmpty(pkg) ? null : pkg, Normalize(StringItems(sv, path, id))));
+                        result.Add(new UserSymbolEntry(id, string.IsNullOrEmpty(pkg) ? null : pkg, Normalize(StringItems(sv, label, id))));
                         break;
                     default:
-                        throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": \"{id}\" must be an array of symbols or an object with \"symbols\"");
+                        throw new ReachabilitySymbolsException($"{label}: \"{id}\" must be an array of symbols or an object with \"symbols\"");
                 }
             }
 
-            return result;
+            return (version, result);
         }
         catch (JsonException ex)
         {
-            throw new ReachabilitySymbolsException($"malformed reachability symbols file \"{path}\": {ex.Message}", ex);
+            throw new ReachabilitySymbolsException($"malformed {label}: {ex.Message}", ex);
         }
     }
 
-    private static IEnumerable<string> StringItems(JsonElement arr, string path, string id)
+    private static IEnumerable<string> StringItems(JsonElement arr, string label, string id)
     {
         foreach (var item in arr.EnumerateArray())
         {
             yield return item.ValueKind == JsonValueKind.String
                 ? item.GetString() ?? ""
-                : throw new ReachabilitySymbolsException($"reachability symbols file \"{path}\": \"{id}\" symbols must be strings");
+                : throw new ReachabilitySymbolsException($"{label}: \"{id}\" symbols must be strings");
         }
     }
 

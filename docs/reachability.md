@@ -33,7 +33,18 @@ Each of the last four implies `--reachability`. In the interactive UI, `n` hides
 
 - **NuGet:** IL call graph of the project's built assembly (newest under `bin/`, else `obj/`; `artifacts/` layout supported) and first-party assemblies in its output folder, into package assemblies resolved from `project.assets.json` in the NuGet global packages folder. Covers direct calls, virtual / interface dispatch (rapid type analysis), compiler-generated state machines and closures, attribute constructors, static constructors, and types passed as generic arguments or via `typeof` (DI / `Activator`).
 - **npm:** import graph of your sources: ESM `import` / `export … from`, dynamic `import()`, CommonJS `require()`, TypeScript `import x = require()`; type-only imports ignored. Named imports and member accesses give the used exports. Packages referenced from `package.json` scripts or by string literal (plugin conventions) count as used. The lockfile closure of used packages is `package-reachable`; code inside `node_modules` is not analyzed.
-- **Symbol data:** OSV and GHSA vulnerable-function data where published. It is rare for NuGet and npm, so most verdicts are package-level.
+- **Symbol data:** OSV and GHSA vulnerable-function data where published, your own symbol file, and for NuGet the built-in .NET symbol map (below). Advisories without any symbol data get package-level verdicts.
+
+## Built-in .NET symbol map
+
+OSV and GHSA almost never list affected .NET methods, so Tromba ships a curated map from common NuGet advisories (System.\*, Microsoft.\*, Newtonsoft.Json and others) to the vulnerable types and methods named in each advisory. Each entry records its source advisory and the advisory text the symbols come from: [`src/Tromba.Core/Reachability/dotnet-vulnerable-symbols.json`](../src/Tromba.Core/Reachability/dotnet-vulnerable-symbols.json). The map's version appears in the verdict reason.
+
+The map can only raise a verdict:
+
+- a mapped symbol reached from your code makes the finding `reachable` (symbol level), with the call chain as evidence;
+- a mapped symbol that is not reached leaves the finding `package-reachable`, with a note in the reason. It never makes a finding `unreachable`.
+
+A type in the map matches any of its members; a method matches its overloads. Symbol data from the advisory record or your own file takes precedence; the built-in map is consulted only when they produce no hit.
 
 ## Custom symbol file
 

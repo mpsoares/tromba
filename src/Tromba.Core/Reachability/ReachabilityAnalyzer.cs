@@ -37,6 +37,7 @@ public static class ReachabilityAnalyzer
         {
             ct.ThrowIfCancellationRequested();
             var symbols = SymbolsFor(f, input);
+            var builtIn = BuiltInSymbolsFor(f);
             foreach (var loc in f.Locations)
             {
                 var occs = occByProject.GetValueOrDefault((f.Package.Ecosystem, loc.ProjectPath, loc.InventoryPath)) ?? [];
@@ -48,7 +49,7 @@ public static class ReachabilityAnalyzer
                         nuget[key] = a = NuGetProjectAnalysis.Run(input.RootDir, loc.ProjectPath, key.Item2, occs.Where(o => BaseTfm(o.Context) == key.Item2).ToList(), input.Verbose, ct);
                     }
 
-                    loc.Reachability = a.Verdict(f.Package.Name, symbols);
+                    loc.Reachability = a.Verdict(f.Package.Name, symbols, builtIn);
                 }
                 else if (f.Package.Ecosystem == Ecosystems.Npm)
                 {
@@ -66,7 +67,7 @@ public static class ReachabilityAnalyzer
                 }
             }
 
-            f.Reachability = Rollup(f.Locations, symbols);
+            f.Reachability = Rollup(f.Locations, builtIn.Count == 0 ? symbols : VulnerableSymbols.Normalize(symbols.Concat(builtIn)));
         }
     }
 
@@ -128,6 +129,20 @@ public static class ReachabilityAnalyzer
         }
 
         return VulnerableSymbols.Normalize(list);
+    }
+
+    /// <summary>Built-in curated symbols for a NuGet finding, by advisory id or alias. Only ever used to raise a verdict.</summary>
+    public static IReadOnlyList<string> BuiltInSymbolsFor(Finding f)
+    {
+        if (f.Package.Ecosystem != Ecosystems.NuGet)
+        {
+            return [];
+        }
+
+        var ids = new HashSet<string>(f.Advisory.Aliases.Prepend(f.Advisory.Id), StringComparer.OrdinalIgnoreCase);
+        return VulnerableSymbols.Normalize(VulnerableSymbols.BuiltInDotNet.Entries
+            .Where(e => ids.Contains(e.AdvisoryId) && (e.Package is null || string.Equals(e.Package, f.Package.Name, StringComparison.OrdinalIgnoreCase)))
+            .SelectMany(e => e.Symbols));
     }
 
     internal static string BaseTfm(string context)
@@ -239,7 +254,8 @@ public static class ReachabilityAnalyzer
             return a;
         }
 
-        public ReachabilityInfo Verdict(string package, IReadOnlyList<string> symbols)
+        /// <param name="builtIn">Built-in curated symbols: a hit raises the verdict to reachable; a miss never lowers it.</param>
+        public ReachabilityInfo Verdict(string package, IReadOnlyList<string> symbols, IReadOnlyList<string> builtIn)
         {
             if (_il is null)
             {
@@ -269,6 +285,19 @@ public static class ReachabilityAnalyzer
             }
 
             var entry = used.Select(n => _il.EntryChain(n.ToLowerInvariant())).FirstOrDefault(c => c is not null);
+            var hits = Hits(used, symbols);
+            string? reason = null;
+            if (hits.Count == 0 && builtIn.Count > 0)
+            {
+                hits = Hits(used, builtIn);
+                reason = $"vulnerable symbols from the built-in .NET symbol map {VulnerableSymbols.BuiltInDotNet.Version}";
+            }
+
+            if (hits.Count > 0)
+            {
+                return new ReachabilityInfo { Status = ReachabilityStatuses.Reachable, Level = ReachabilityLevels.Symbol, Evidence = hits, Reason = reason };
+            }
+
             if (symbols.Count == 0)
             {
                 return new ReachabilityInfo
@@ -276,16 +305,33 @@ public static class ReachabilityAnalyzer
                     Status = ReachabilityStatuses.PackageReachable,
                     Level = ReachabilityLevels.Package,
                     Evidence = entry is null ? null : [entry],
-                    Reason = "no vulnerable-symbol data for this advisory; package code is referenced",
+                    Reason = builtIn.Count == 0
+                        ? "no vulnerable-symbol data for this advisory; package code is referenced"
+                        : $"package code is referenced; none of {builtIn.Count} vulnerable symbol(s) from the built-in .NET symbol map is reached (built-in data never lowers a verdict)",
                 };
             }
 
-            var canon = symbols.Select(VulnerableSymbols.CanonicalDotNet).Where(s => s.Length > 0).ToList();
+            return new ReachabilityInfo
+            {
+                Status = ReachabilityStatuses.Unreachable,
+                Level = ReachabilityLevels.Symbol,
+                Evidence = entry is null ? [$"package is referenced, but none of {symbols.Count} vulnerable symbol(s) is reached"] : [$"package is referenced ({entry}), but none of {symbols.Count} vulnerable symbol(s) is reached"],
+            };
+        }
+
+        private List<string> Hits(List<string> usedAssemblies, IReadOnlyList<string> symbols)
+        {
             var hits = new List<string>();
-            foreach (var n in used)
+            var canon = symbols.Select(VulnerableSymbols.CanonicalDotNet).Where(s => s.Length > 0).ToList();
+            if (canon.Count == 0)
+            {
+                return hits;
+            }
+
+            foreach (var n in usedAssemblies)
             {
                 var lower = n.ToLowerInvariant();
-                if (!_il.ReachedMembers.TryGetValue(lower, out var members))
+                if (!_il!.ReachedMembers.TryGetValue(lower, out var members))
                 {
                     continue;
                 }
@@ -303,17 +349,7 @@ public static class ReachabilityAnalyzer
                 }
             }
 
-            if (hits.Count > 0)
-            {
-                return new ReachabilityInfo { Status = ReachabilityStatuses.Reachable, Level = ReachabilityLevels.Symbol, Evidence = hits };
-            }
-
-            return new ReachabilityInfo
-            {
-                Status = ReachabilityStatuses.Unreachable,
-                Level = ReachabilityLevels.Symbol,
-                Evidence = entry is null ? [$"package is referenced, but none of {symbols.Count} vulnerable symbol(s) is reached"] : [$"package is referenced ({entry}), but none of {symbols.Count} vulnerable symbol(s) is reached"],
-            };
+            return hits;
         }
 
         private static bool IsPlatformName(string n) =>

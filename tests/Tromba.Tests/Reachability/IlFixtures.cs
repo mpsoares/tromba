@@ -8,7 +8,8 @@ namespace Tromba.Tests.Reachability;
 /// Builds small real assemblies with PersistedAssemblyBuilder (no compiler, no network) so the IL walker is tested
 /// against genuine metadata:
 ///   FixtureDeep:   Deep.Sink.Run()
-///   FixtureLib:    Lib.Vuln.Parse() → Deep.Sink.Run();  Lib.Vuln.Other();  Lib.Safe.Run();  Lib.Safe.RunVuln() → Vuln.Parse();
+///   FixtureLib:    Lib.Vuln.Parse() → Deep.Sink.Run();  Lib.Vuln.Other() → System.Formats.Nrbf.NrbfDecoder.Decode() (a name from
+///                  the built-in symbol map);  Lib.Safe.Run();  Lib.Safe.RunVuln() → Vuln.Parse();
 ///                  Lib.Safe.RunAsync() touches a field of compiler-generated Lib.Safe/&lt;RunAsync&gt;d__1 whose MoveNext → Vuln.Other();
 ///                  interface Lib.IStep.Do(); Lib.A : IStep (Do → Vuln.Parse); Lib.B : IStep (Do → nothing)
 ///   FixtureUnused: Unused.Thing.Go()
@@ -48,9 +49,13 @@ internal static class IlFixtures
 
         var libPath = Save(dir, "FixtureLib", mb =>
         {
+            var nrbf = mb.DefineType("System.Formats.Nrbf.NrbfDecoder", StaticClass);
+            var decode = Static(nrbf, "Decode", _ => { });
+            nrbf.CreateType();
+
             var vuln = mb.DefineType("Lib.Vuln", StaticClass);
             var parse = Static(vuln, "Parse", il => il.Emit(OpCodes.Call, sinkRun));
-            var other = Static(vuln, "Other", _ => { });
+            var other = Static(vuln, "Other", il => il.Emit(OpCodes.Call, decode));
             vuln.CreateType();
 
             var safe = mb.DefineType("Lib.Safe", StaticClass);
