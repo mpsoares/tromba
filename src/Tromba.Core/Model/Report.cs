@@ -8,6 +8,9 @@ namespace Tromba.Model;
 
 public sealed record PackageCoordinate(string Ecosystem, string Name, string ResolvedVersion);
 
+/// <summary>Validated cryptographic digest extracted from a lockfile (CycloneDX algorithm name + lowercase hex).</summary>
+public sealed record ComponentHash(string Algorithm, string Content);
+
 public sealed class PackageOccurrence
 {
     public required string Ecosystem { get; set; }
@@ -31,6 +34,8 @@ public sealed class PackageOccurrence
     /// no runtime assembly for the target ("_._" / build-only); null = unknown (packages.lock.json inventories).
     /// </summary>
     [JsonIgnore] public IReadOnlyList<string>? AssemblyCandidates { get; set; }
+    /// <summary>Validated package digests from the lockfile/assets file (emitted into CycloneDX SBOM components).</summary>
+    [JsonIgnore] public List<ComponentHash>? Hashes { get; set; }
     public bool? IsDev { get; set; }
     public bool? IsOptional { get; set; }
     public bool IsTestProject { get; set; }

@@ -19,7 +19,7 @@ tromba scan . --format <fmt> [--output <file>] [--emit <fmt>=<file> ...]
 | `html` | The remediation plan as one self-contained page (inline CSS, no scripts). |
 | `sarif` | SARIF 2.1.0. Rules carry `security-severity` from CVSS; results have stable fingerprints and point at the line to edit (see below). License violations are rules `tromba/license/*`, health signals `tromba/health/*`. |
 | `csv` | One row per finding (locations joined), RFC 4180, CRLF. Cells starting with `= + - @` are prefixed with `'` (formula-injection guard). |
-| `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved component with dependency edges, scope and licenses. Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`. |
+| `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved component with dependency edges, scope, licenses, validated lockfile hashes (`SHA-512` / `SHA-384` / `SHA-256` / `SHA-1`), and embedded VEX `vulnerabilities` (active and suppressed findings, CVSS ratings, recommendations, and VEX `analysis` statements from `--reachability` and repository `suppressions`). Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`, `tromba:kev`, `tromba:epss`, `tromba:reachability`, `tromba:suppressed`. |
 
 ## Fix commands
 

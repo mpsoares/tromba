@@ -517,8 +517,17 @@ public static class CycloneDxRenderer
         public bool HasDev { get; set; }
         public string? License { get; set; }
         public string? Tier { get; set; }
+        public HashSet<ComponentHash> Hashes { get; } = [];
         public SortedSet<string> Children { get; } = new(StringComparer.Ordinal);
     }
+
+    private sealed record VexAnalysis(string State, string? Justification, string? Detail);
+
+    private sealed record VulnEntry(
+        Finding Representative,
+        SuppressedFinding? Suppressed,
+        VexAnalysis? Analysis,
+        List<(string Purl, string Version)> Affects);
 
     public static string Render(AssessmentReport r, IReadOnlyList<PackageOccurrence> occurrences)
     {
@@ -540,6 +549,7 @@ public static class CycloneDxRenderer
             if (a.License is null && !string.IsNullOrEmpty(lic)) a.License = lic;
             if (a.Tier is null && !string.IsNullOrEmpty(o.LicenseTier)) a.Tier = o.LicenseTier;
             lookup[Key(o.Ecosystem, o.Name, o.ResolvedVersion)] = purl;
+            foreach (var h in o.Hashes ?? []) a.Hashes.Add(h);
             foreach (var d in o.Dependencies ?? []) a.Children.Add(d);
         }
 
@@ -563,6 +573,7 @@ public static class CycloneDxRenderer
         }
 
         var root = ReportText.ScopeTitle(r.Metadata.TargetPath) is { Length: > 0 } t ? t : "project";
+        var vulnerabilities = BuildVulnerabilities(r, byRef);
 
         // serialNumber is optional in CycloneDX but required by SBOM consumers such as actions/attest. It is derived from the
         // BOM's own content (UUID-formatted SHA-256 of the serial-less document), so identical inputs keep byte-identical output.
@@ -605,6 +616,20 @@ public static class CycloneDxRenderer
                 w.WriteString("version", a.Version);
                 w.WriteString("purl", purl);
                 w.WriteString("scope", a.HasOptional && a.AllOptional ? "optional" : "required");
+                if (a.Hashes.Count > 0)
+                {
+                    w.WriteStartArray("hashes");
+                    foreach (var h in a.Hashes.OrderBy(x => x.Algorithm, StringComparer.Ordinal).ThenBy(x => x.Content, StringComparer.Ordinal))
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("alg", h.Algorithm);
+                        w.WriteString("content", h.Content);
+                        w.WriteEndObject();
+                    }
+
+                    w.WriteEndArray();
+                }
+
                 WriteLicense(w, a.License);
                 w.WriteStartArray("properties");
                 Prop(w, ToolInfo.Name + ":ecosystem", a.Eco);
@@ -646,8 +671,254 @@ public static class CycloneDxRenderer
             }
 
             w.WriteEndArray();
+            if (vulnerabilities.Count > 0)
+            {
+                w.WriteStartArray("vulnerabilities");
+                foreach (var v in vulnerabilities)
+                {
+                    WriteVulnerability(w, v);
+                }
+
+                w.WriteEndArray();
+            }
+
             w.WriteEndObject();
         });
+    }
+
+    private static List<VulnEntry> BuildVulnerabilities(AssessmentReport r, SortedDictionary<string, Agg> components)
+    {
+        var items = new List<(Finding Finding, SuppressedFinding? Suppressed, string Purl, VexAnalysis? Analysis)>();
+
+        void Add(Finding f, SuppressedFinding? sup)
+        {
+            var purl = Purl(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion);
+            if (!components.ContainsKey(purl))
+            {
+                return;
+            }
+
+            items.Add((f, sup, purl, ComputeVex(f, sup)));
+        }
+
+        foreach (var f in r.Findings) Add(f, null);
+        foreach (var sup in r.SuppressedFindings ?? []) Add(sup.Finding, sup);
+
+        if (items.Count == 0)
+        {
+            return [];
+        }
+
+        // Group by advisory id + VEX disposition + suppression metadata so distinct per-component VEX states stay exact
+        // while identical advisory/VEX entries merge cleanly across components.
+        var grouped = items
+            .GroupBy(x => (
+                Id: x.Finding.Advisory.Id,
+                Suppressed: x.Suppressed is not null,
+                Expires: x.Suppressed?.Expires ?? "",
+                Author: x.Suppressed?.Author ?? "",
+                State: x.Analysis?.State ?? "",
+                Justification: x.Analysis?.Justification ?? "",
+                Detail: x.Analysis?.Detail ?? ""))
+            .Select(g =>
+            {
+                var ordered = g.OrderBy(x => x.Purl, StringComparer.Ordinal).ToList();
+                var rep = ordered[0];
+                var affects = ordered
+                    .Select(x => (x.Purl, x.Finding.Package.ResolvedVersion))
+                    .Distinct()
+                    .OrderBy(a => a.Purl, StringComparer.Ordinal)
+                    .ToList();
+                return new VulnEntry(rep.Finding, rep.Suppressed, rep.Analysis, affects);
+            })
+            .OrderBy(v => v.Representative.Advisory.Id, StringComparer.Ordinal)
+            .ThenBy(v => v.Suppressed is not null ? 1 : 0)
+            .ThenBy(v => v.Analysis?.State ?? "", StringComparer.Ordinal)
+            .ThenBy(v => v.Affects[0].Purl, StringComparer.Ordinal)
+            .ToList();
+
+        return grouped;
+    }
+
+    private static VexAnalysis? ComputeVex(Finding f, SuppressedFinding? sup)
+    {
+        if (sup is not null)
+        {
+            var justification = f.Reachability?.Status == ReachabilityStatuses.Unreachable ? "code_not_reachable" : null;
+            var author = string.IsNullOrWhiteSpace(sup.Author) ? "" : $" (author: {TerminalText.Sanitize(sup.Author)})";
+            var detail = $"Suppressed in tromba config until {TerminalText.Sanitize(sup.Expires)}{author}: {TerminalText.Sanitize(sup.Reason)}";
+            return new VexAnalysis("not_affected", justification, detail);
+        }
+
+        if (f.Reachability is not { } ra)
+        {
+            return null;
+        }
+
+        var ev = ra.Evidence is { Count: > 0 } ? TerminalText.Sanitize(ra.Evidence[0]) : null;
+        var reason = !string.IsNullOrWhiteSpace(ra.Reason) ? TerminalText.Sanitize(ra.Reason) : null;
+        return ra.Status switch
+        {
+            ReachabilityStatuses.Unreachable when f.ThreatIntel?.KnownExploited == true =>
+                new VexAnalysis("in_triage", null, "Known exploited (CISA KEV); static reachability found no path, manual review required" + (ev is not null ? $": {ev}" : "")),
+            ReachabilityStatuses.Unreachable =>
+                new VexAnalysis("not_affected", "code_not_reachable", ev ?? reason ?? "No static path found from first-party code"),
+            ReachabilityStatuses.Reachable =>
+                new VexAnalysis("exploitable", null, "Vulnerable symbol statically reachable" + (ev is not null ? $": {ev}" : "")),
+            ReachabilityStatuses.PackageReachable =>
+                new VexAnalysis("in_triage", null, "Package code statically reachable (no vulnerable symbol data to narrow further)" + (ev is not null ? $": {ev}" : "")),
+            _ => null,
+        };
+    }
+
+    private static void WriteVulnerability(Utf8JsonWriter w, VulnEntry entry)
+    {
+        var f = entry.Representative;
+        w.WriteStartObject();
+        w.WriteString("id", f.Advisory.Id);
+
+        var srcName = SourceNameForId(f.Advisory.Id, f.Advisory.Sources.FirstOrDefault());
+        var helpUrl = ActionPlan.BestAdvisoryUrl(f.Advisory);
+        if (srcName is not null || helpUrl is not null)
+        {
+            w.WriteStartObject("source");
+            if (srcName is not null) w.WriteString("name", srcName);
+            if (helpUrl is not null) w.WriteString("url", helpUrl);
+            w.WriteEndObject();
+        }
+
+        var aliases = f.Advisory.Aliases.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (aliases.Count > 0)
+        {
+            w.WriteStartArray("references");
+            foreach (var alias in aliases)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", alias);
+                w.WriteStartObject("source");
+                w.WriteString("name", SourceNameForId(alias, null) ?? "OSV");
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+        }
+
+        w.WriteStartArray("ratings");
+        w.WriteStartObject();
+        if (!string.IsNullOrWhiteSpace(f.Severity.Source))
+        {
+            w.WriteStartObject("source");
+            w.WriteString("name", f.Severity.Source);
+            w.WriteEndObject();
+        }
+
+        if (f.Severity.RawScore is { } score) w.WriteNumber("score", Math.Round(score, 1, MidpointRounding.AwayFromZero));
+        w.WriteString("severity", f.Severity.Normalized);
+        if (CvssMethod(f.Severity.Vector, f.Severity.RawScore) is { } method) w.WriteString("method", method);
+        if (!string.IsNullOrWhiteSpace(f.Severity.Vector)) w.WriteString("vector", f.Severity.Vector);
+        w.WriteEndObject();
+        w.WriteEndArray();
+
+        if (TerminalText.Sanitize(f.Advisory.Summary) is { Length: > 0 } desc)
+        {
+            w.WriteString("description", desc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(f.RecommendedFix))
+        {
+            w.WriteString("recommendation", $"Upgrade to >= {TerminalText.Sanitize(f.RecommendedFix)}");
+        }
+
+        var safeRefs = f.Advisory.References
+            .Select(r => (Type: r.Type?.Trim(), Url: ReportText.SafeUrl(r.Url)))
+            .Where(r => r.Url is not null)
+            .DistinctBy(r => r.Url, StringComparer.Ordinal)
+            .OrderBy(r => r.Url, StringComparer.Ordinal)
+            .ToList();
+        if (safeRefs.Count > 0)
+        {
+            w.WriteStartArray("advisories");
+            foreach (var (type, url) in safeRefs)
+            {
+                w.WriteStartObject();
+                if (!string.IsNullOrEmpty(type)) w.WriteString("title", type);
+                w.WriteString("url", url!);
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+        }
+
+        if (!string.IsNullOrWhiteSpace(f.Advisory.Published)) w.WriteString("published", f.Advisory.Published);
+        if (!string.IsNullOrWhiteSpace(f.Advisory.Modified)) w.WriteString("updated", f.Advisory.Modified);
+
+        if (entry.Analysis is { } vex)
+        {
+            w.WriteStartObject("analysis");
+            w.WriteString("state", vex.State);
+            if (vex.Justification is not null) w.WriteString("justification", vex.Justification);
+            if (vex.Detail is not null) w.WriteString("detail", vex.Detail);
+            w.WriteEndObject();
+        }
+
+        w.WriteStartArray("affects");
+        foreach (var (purl, ver) in entry.Affects)
+        {
+            w.WriteStartObject();
+            w.WriteString("ref", purl);
+            w.WriteStartArray("versions");
+            w.WriteStartObject();
+            w.WriteString("version", ver);
+            w.WriteString("status", "affected");
+            w.WriteEndObject();
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        w.WriteEndArray();
+
+        var props = new List<(string Name, string Value)>();
+        if (f.ThreatIntel?.KnownExploited == true) props.Add((ToolInfo.Name + ":kev", "true"));
+        if (f.ThreatIntel?.EpssScore is { } epss) props.Add((ToolInfo.Name + ":epss", epss.ToString("0.#####", CultureInfo.InvariantCulture)));
+        if (f.Reachability is { } ra) props.Add((ToolInfo.Name + ":reachability", ra.Status));
+        if (entry.Suppressed is { } sup)
+        {
+            props.Add((ToolInfo.Name + ":suppressed", "true"));
+            if (!string.IsNullOrWhiteSpace(sup.Expires)) props.Add((ToolInfo.Name + ":suppression-expires", sup.Expires));
+            if (!string.IsNullOrWhiteSpace(sup.Author)) props.Add((ToolInfo.Name + ":suppression-author", sup.Author));
+        }
+
+        if (props.Count > 0)
+        {
+            w.WriteStartArray("properties");
+            foreach (var (name, value) in props) Prop(w, name, value);
+            w.WriteEndArray();
+        }
+
+        w.WriteEndObject();
+    }
+
+    private static string? SourceNameForId(string id, string? fallback)
+    {
+        if (id.StartsWith("GHSA-", StringComparison.OrdinalIgnoreCase)) return "GitHub Advisories";
+        if (id.StartsWith("CVE-", StringComparison.OrdinalIgnoreCase)) return "NVD";
+        if (id.StartsWith("MAL-", StringComparison.OrdinalIgnoreCase)) return "OpenSSF Malicious Packages";
+        return !string.IsNullOrWhiteSpace(fallback) ? fallback : "OSV";
+    }
+
+    private static string? CvssMethod(string? vector, double? score)
+    {
+        if (!string.IsNullOrWhiteSpace(vector))
+        {
+            var v = vector.Trim();
+            if (v.StartsWith("CVSS:4", StringComparison.OrdinalIgnoreCase)) return "CVSSv4";
+            if (v.StartsWith("CVSS:3.1", StringComparison.OrdinalIgnoreCase)) return "CVSSv31";
+            if (v.StartsWith("CVSS:3", StringComparison.OrdinalIgnoreCase)) return "CVSSv3";
+            if (v.StartsWith("CVSS:2", StringComparison.OrdinalIgnoreCase) || v.StartsWith("AV:", StringComparison.OrdinalIgnoreCase)) return "CVSSv2";
+        }
+
+        return score is not null ? "other" : null;
     }
 
     private static void Prop(Utf8JsonWriter w, string name, string value)

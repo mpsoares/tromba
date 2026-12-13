@@ -11,6 +11,7 @@ public sealed class InventoryParseResult
     public List<PackageOccurrence> Occurrences { get; } = [];
     public List<UnresolvedItem> Unresolved { get; } = [];
     public List<string> WorkspaceDirs { get; } = [];
+    public List<ContextGraph> Graphs { get; } = [];
 }
 
 public static class ProjectAssetsParser
@@ -43,10 +44,15 @@ public static class ProjectAssetsParser
 
             var libraryTypes = new Dictionary<string, string>(StringComparer.Ordinal);
             var libraryPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+            var libraryHashes = new Dictionary<string, List<ComponentHash>>(StringComparer.Ordinal);
             foreach (var lib in JsonUtil.ObjectProps(root, "libraries"))
             {
                 libraryTypes[lib.Name] = JsonUtil.Str(lib.Value, "type").Trim().ToLowerInvariant();
                 libraryPaths[lib.Name] = JsonUtil.Str(lib.Value, "path").Trim();
+                if (PackageHashes.FromNuGetSha512(JsonUtil.Str(lib.Value, "sha512")) is { } h)
+                {
+                    libraryHashes[lib.Name] = h;
+                }
             }
 
             var packageFolders = JsonUtil.ObjectProps(root, "packageFolders").Select(f => f.Name.Trim()).Where(f => f.Length > 0).Order(StringComparer.Ordinal).ToList();
@@ -223,8 +229,10 @@ public static class ProjectAssetsParser
 
                 var seeds = graph.Nodes
                     .Where(n => IsDirect(n.Key, targetKey, baseTfm, baseAlias, displayContext) || (n.IsProject && graph.InDegree(n.Key) == 0))
-                    .Select(n => n.Key);
+                    .Select(n => n.Key)
+                    .ToList();
                 var paths = graph.ShortestPaths(rootLabel, seeds);
+                res.Graphs.Add(graph.ToContextGraph(Ecosystems.NuGet, projectDisplayPath, displayContext, inventoryDisplayPath, rootLabel, seeds));
 
                 foreach (var p in entries)
                 {
@@ -272,6 +280,7 @@ public static class ProjectAssetsParser
                         Dependencies = graph.ResolvedChildren(lower),
                         NuspecCandidates = packageFolders.Count > 0 ? Nuspecs(p.Name, name, version) : null,
                         AssemblyCandidates = Assemblies(p.Name, name, version, p.Value),
+                        Hashes = libraryHashes.GetValueOrDefault(p.Name),
                     });
                 }
             }
@@ -346,8 +355,9 @@ public static class PackagesLockParser
                     }
                 }
 
-                var seeds = directKeys.Concat(graph.Nodes.Where(n => n.IsProject && graph.InDegree(n.Key) == 0).Select(n => n.Key));
+                var seeds = directKeys.Concat(graph.Nodes.Where(n => n.IsProject && graph.InDegree(n.Key) == 0).Select(n => n.Key)).ToList();
                 var paths = graph.ShortestPaths(rootLabel, seeds);
+                res.Graphs.Add(graph.ToContextGraph(Ecosystems.NuGet, projectDisplayPath, tfm.Name, inventoryDisplayPath, rootLabel, seeds));
 
                 foreach (var e in entries)
                 {
@@ -386,6 +396,7 @@ public static class PackagesLockParser
                         DependencyContext = rel,
                         DependencyPath = rel == DependencyRelationships.Transitive && paths.TryGetValue(lower, out var path) ? [.. path] : null,
                         Dependencies = graph.ResolvedChildren(lower),
+                        Hashes = PackageHashes.FromNuGetSha512(JsonUtil.Str(e.Value, "contentHash")),
                     });
                 }
             }

@@ -83,6 +83,32 @@ public static class PackagesConfigParser
             });
         }
 
+        var rootLabel = FileUtil.BaseName(projectDisplayPath);
+        foreach (var grp in res.Occurrences.GroupBy(o => o.Context, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var graph = new ContextGraph
+            {
+                Ecosystem = Ecosystems.NuGet,
+                ProjectPath = projectDisplayPath,
+                Context = grp.Key,
+                InventoryPath = inventoryDisplayPath,
+                RootLabel = rootLabel,
+                IsTestProject = isTestProject,
+            };
+            foreach (var o in grp.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var key = o.Name.ToLowerInvariant();
+                if (!graph.Nodes.ContainsKey(key))
+                {
+                    graph.Nodes[key] = new GraphNode(key, o.Name, o.ResolvedVersion, null, false, o.IsDev, o.IsOptional, []);
+                    graph.Roots.Add(key);
+                }
+            }
+
+            graph.Roots.Sort(StringComparer.Ordinal);
+            res.Graphs.Add(graph);
+        }
+
         return res;
     }
 

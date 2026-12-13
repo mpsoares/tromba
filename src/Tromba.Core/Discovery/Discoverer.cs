@@ -26,6 +26,7 @@ public sealed class DiscoveryResult
     public List<InventoryFile> AssessedFiles { get; } = [];
     public CoverageSummary Coverage { get; } = new();
     public List<OperationalError> OperationalErrors { get; } = [];
+    public List<ContextGraph> Graphs { get; } = [];
 }
 
 /// <summary>Target validation failure (inaccessible path, unrecognized file type): exit code 2, fail fast.</summary>
@@ -301,10 +302,16 @@ public static class Discoverer
         if (info.IsTestProject)
         {
             parsed.Occurrences.ForEach(o => o.IsTestProject = true);
+            parsed.Graphs.ForEach(g => g.IsTestProject = true);
+        }
+        else if (Engine.TestProjectDetector.IsTestPath(relProj))
+        {
+            parsed.Graphs.ForEach(g => g.IsTestProject = true);
         }
 
         res.AssessedFiles.Add(parsed.InventoryFile);
         res.Occurrences.AddRange(parsed.Occurrences);
+        res.Graphs.AddRange(parsed.Graphs);
         res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
         res.Coverage.Add(new CoverageItem
         {
@@ -394,8 +401,14 @@ public static class Discoverer
             coveredWorkspaceDirs.Add(ws);
         }
 
+        if (Engine.TestProjectDetector.IsTestPath(relProj))
+        {
+            parsed.Graphs.ForEach(g => g.IsTestProject = true);
+        }
+
         res.AssessedFiles.Add(parsed.InventoryFile);
         res.Occurrences.AddRange(parsed.Occurrences);
+        res.Graphs.AddRange(parsed.Graphs);
         res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
         res.Coverage.Add(new CoverageItem { ProjectPath = relProj, InventoryPath = relLock, Ecosystem = Ecosystems.Npm, Status = CoverageStatuses.Assessed });
     }
@@ -441,8 +454,14 @@ public static class Discoverer
             return;
         }
 
+        if (isTest || Engine.TestProjectDetector.IsTestPath(relProj))
+        {
+            parsed.Graphs.ForEach(g => g.IsTestProject = true);
+        }
+
         res.AssessedFiles.Add(parsed.InventoryFile);
         res.Occurrences.AddRange(parsed.Occurrences);
+        res.Graphs.AddRange(parsed.Graphs);
         res.Coverage.UnresolvedItems.AddRange(parsed.Unresolved);
         res.Coverage.Add(new CoverageItem
         {
@@ -473,5 +492,13 @@ public static class Discoverer
             .ToList();
         res.Occurrences.Clear();
         res.Occurrences.AddRange(ordered);
+        var orderedGraphs = res.Graphs
+            .OrderBy(g => g.Ecosystem, StringComparer.Ordinal)
+            .ThenBy(g => g.ProjectPath, StringComparer.Ordinal)
+            .ThenBy(g => g.Context, StringComparer.Ordinal)
+            .ThenBy(g => g.InventoryPath, StringComparer.Ordinal)
+            .ToList();
+        res.Graphs.Clear();
+        res.Graphs.AddRange(orderedGraphs);
     }
 }

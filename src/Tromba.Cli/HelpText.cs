@@ -14,6 +14,9 @@ internal static class HelpText
                                              scan many repositories: aggregate index.html, history trend,
                                              per-repo new/resolved (see 'tromba org --help')
           tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
+          tromba why <package[@version]> [target] [options]
+                                             show every dependency path introducing a package (zero network;
+                                             see 'tromba why --help')
           tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
           tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,
                                              with --no-tui, or with explicit output flags (--format, --output, ...)

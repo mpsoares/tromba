@@ -81,4 +81,28 @@ internal sealed class DependencyGraph
 
         return list.Count > 0 ? list : null;
     }
+
+    public ContextGraph ToContextGraph(string ecosystem, string projectPath, string context, string inventoryPath, string rootLabel, IEnumerable<string> seeds)
+    {
+        var g = new ContextGraph
+        {
+            Ecosystem = ecosystem,
+            ProjectPath = projectPath,
+            Context = context,
+            InventoryPath = inventoryPath,
+            RootLabel = rootLabel,
+        };
+        foreach (var s in seeds.Where(_nodes.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            g.Roots.Add(s);
+        }
+
+        foreach (var (k, n) in _nodes)
+        {
+            var children = n.Deps.Where(_nodes.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            g.Nodes[k] = new GraphNode(k, n.Name, n.ResolvedVersion, null, n.IsProject, null, null, children);
+        }
+
+        return g;
+    }
 }
