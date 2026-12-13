@@ -94,15 +94,15 @@ gh workflow run release.yml -R mpsoares/tromba
 ## Verify artifacts
 
 ```
-gh attestation verify tromba-0.2.0-win-x64.zip --repo mpsoares/tromba
+gh attestation verify tromba-X.Y.Z-win-x64.zip --repo mpsoares/tromba
 ```
 
 ```
-gh attestation verify oci://ghcr.io/mpsoares/tromba:0.2.0 --repo mpsoares/tromba
+gh attestation verify oci://ghcr.io/mpsoares/tromba:X.Y.Z --repo mpsoares/tromba
 ```
 
 ```
-docker buildx imagetools inspect ghcr.io/mpsoares/tromba:0.2.0 --format "{{ json .SBOM }}"
+docker buildx imagetools inspect ghcr.io/mpsoares/tromba:X.Y.Z --format "{{ json .SBOM }}"
 ```
 
 ## SBOM scope

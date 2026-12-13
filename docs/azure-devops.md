@@ -7,6 +7,10 @@ Tromba runs in Azure Pipelines through a **YAML steps template** ([`ci/azure-pip
 
 ## Quick start
 
+Every merge to Tromba's `main` is released ([latest release](https://github.com/mpsoares/tromba/releases/latest)), so pin one version: the template `ref` and the tool you install should name the same release. Replace `X.Y.Z` below with it.
+
+The Tromba package is not on NuGet.org yet, so the simplest install is the release's native binary (no .NET runtime, checksum-verified), downloaded in a step **before** the template (the template's install step runs `tromba --version` before `preScanSteps`) and passed as `toolPath`:
+
 ```yaml
 resources:
   repositories:
@@ -14,34 +18,34 @@ resources:
       type: github
       endpoint: <GitHub service connection>
       name: mpsoares/tromba
-      ref: refs/tags/v0.1.0
-steps:
-  - checkout: self
-  - template: ci/azure-pipelines/tromba-scan.yml@tromba
-    parameters:
-      toolVersion: 0.1.0
-      toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
-      restoreProjects: ['**/*.sln']
-```
-
-The Tromba package is not on NuGet.org yet. Install it from your own feed (`toolFeed`, e.g. Azure Artifacts populated by [`publish-to-azure-artifacts.yml`](../ci/azure-pipelines/publish-to-azure-artifacts.yml) or by pushing the release's `Tromba.<version>.nupkg`), or download a single-file release binary in a step **before** the template (the template's install step runs `tromba --version` before `preScanSteps`) and pass `toolPath`:
-
-```yaml
+      ref: refs/tags/vX.Y.Z
+variables:
+  trombaVersion: X.Y.Z
 steps:
   - checkout: self
   - bash: |
       set -euo pipefail
       cd "$(Agent.TempDirectory)"
-      v=0.1.0; asset=tromba-$v-linux-x64.tar.gz
+      v="$(trombaVersion)"; asset="tromba-$v-linux-x64.tar.gz"
       curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/$asset"
       curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/SHA256SUMS"
       echo "$(awk -v f="bin/$asset" '$2 == f { print $1 }' SHA256SUMS)  $asset" | sha256sum -c -
       mkdir -p tromba-bin && tar -xzf "$asset" -C tromba-bin
-    displayName: Download Tromba 0.1.0
+    displayName: Download Tromba $(trombaVersion)
   - template: ci/azure-pipelines/tromba-scan.yml@tromba
     parameters:
       toolPath: $(Agent.TempDirectory)/tromba-bin/tromba
-      installDotnet: false               # the single-file binary needs no .NET runtime; keep true if restoreProjects is set
+      installDotnet: false               # the native binary needs no .NET runtime; keep true if restoreProjects is set
+      restoreProjects: ['**/*.sln']
+```
+
+Alternatively install the .NET tool package from your own feed: push the release's `Tromba.X.Y.Z.nupkg` (or let [`publish-to-azure-artifacts.yml`](../ci/azure-pipelines/publish-to-azure-artifacts.yml) build it) to Azure Artifacts and pass `toolVersion` + `toolFeed` instead of `toolPath`:
+
+```yaml
+  - template: ci/azure-pipelines/tromba-scan.yml@tromba
+    parameters:
+      toolVersion: X.Y.Z
+      toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
       restoreProjects: ['**/*.sln']
 ```
 
@@ -58,7 +62,7 @@ One-time setup:
 | Step | Notes |
 | --- | --- |
 | `UseDotNet@2` (10.0.x) | `installDotnet: false` to skip (self-hosted agents) |
-| Install | `dotnet tool install Tromba --version <toolVersion> --tool-path $(Agent.TempDirectory)` from NuGet.org or `toolFeed` (Azure Artifacts, authenticated by `NuGetAuthenticate@1`); or `toolPath` for a single-file binary |
+| Install | `dotnet tool install Tromba --version <toolVersion> --tool-path $(Agent.TempDirectory)/tromba-tool` from NuGet.org or `toolFeed` (Azure Artifacts, authenticated by `NuGetAuthenticate@1`); or `toolPath` for a single-file binary |
 | Restore | `DotNetCoreCLI@2 restore` per `restoreProjects` item. NuGet inventories need `obj/project.assets.json` or `packages.lock.json`; npm needs a committed lockfile (no `npm ci` required) |
 | `preScanSteps` | Anything else: download a baseline, generate lockfiles, etc. |
 | `Cache@2` | Advisory/KEV/EPSS disk cache under `$(Pipeline.Workspace)/.tromba-cache`; key rotates per build, restores the newest; entries still expire after `--cache-ttl` (6 h) |
@@ -108,10 +112,10 @@ Exit 2 (partial/failed assessment: advisory API down, unreadable inventory) fail
 
 ## Container image
 
-Build the image from the repository root and push it to your registry (`docker build -t <registry>/tromba:0.1.0 .`; NativeAOT binary, chiseled, non-root, no shell, about 42 MB, linux/amd64 and arm64). Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image with `docker run`:
+Build the image from the repository root and push it to your registry (`docker build -t <registry>/tromba:X.Y.Z .`; NativeAOT binary, chiseled, non-root, no shell, about 42 MB, linux/amd64 and arm64). Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image with `docker run`:
 
 ```yaml
-- script: docker run --rm -v "$(Build.SourcesDirectory):/src:ro" -v "$(Agent.TempDirectory):/out" <registry>/tromba:0.1.0 scan /src --no-tui --format json --output /out/tromba.json --emit sarif=/out/tromba.sarif
+- script: docker run --rm -v "$(Build.SourcesDirectory):/src:ro" -v "$(Agent.TempDirectory):/out" <registry>/tromba:X.Y.Z scan /src --no-tui --format json --output /out/tromba.json --emit sarif=/out/tromba.sarif
 ```
 
 The image runs as UID 1654: `/out` must be writable by it.

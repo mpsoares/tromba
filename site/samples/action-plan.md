@@ -1,7 +1,7 @@
 # Security Remediation Plan — shop
 
 - **Scope:** `/tmp/demo/repos/shop`
-- **Scanned (UTC):** `2026-12-13T01:08:10Z` | **Source:** Local (/tmp/demo/osv-snapshot)
+- **Scanned (UTC):** `2026-12-13T16:55:11Z` | **Source:** Local (/tmp/demo/osv-snapshot)
 - **Coverage:** `4/4` projects assessed (`100.0%`)
 - **Action Summary:** `25` packages: `20` quick wins (patch/minor), `4` major upgrades, `1` without a published fix; `12` of the fixable ones are transitive (pin or upgrade the parent) — across `3` prod and `1` test projects
 

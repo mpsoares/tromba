@@ -17,7 +17,10 @@ resources:
       type: github
       endpoint: github-tromba          # GitHub service connection name (adjust)
       name: mpsoares/tromba
-      ref: refs/tags/v0.1.0            # pin a release tag; bump deliberately
+      ref: refs/tags/vX.Y.Z            # pin a release tag (same version as trombaVersion); bump deliberately
+
+variables:
+  trombaVersion: X.Y.Z               # https://github.com/mpsoares/tromba/releases
 
 pool:
   vmImage: ubuntu-latest
@@ -26,11 +29,21 @@ steps:
   - checkout: self
     fetchDepth: 1
 
+  # Native release binary, checksum-verified. The package is not on NuGet.org yet; to use the .NET tool instead,
+  # drop this step and toolPath, and set toolVersion + toolFeed (Azure Artifacts, see publish-to-azure-artifacts.yml).
+  - bash: |
+      set -euo pipefail
+      cd "$(Agent.TempDirectory)"
+      v="$(trombaVersion)"; asset="tromba-$v-linux-x64.tar.gz"
+      curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/$asset"
+      curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/SHA256SUMS"
+      echo "$(awk -v f="bin/$asset" '$2 == f { print $1 }' SHA256SUMS)  $asset" | sha256sum -c -
+      mkdir -p tromba-bin && tar -xzf "$asset" -C tromba-bin
+    displayName: Download Tromba $(trombaVersion)
+
   - template: ci/azure-pipelines/tromba-scan.yml@tromba
     parameters:
-      toolVersion: 0.1.0
-      # Until the package is on NuGet.org, install from an Azure Artifacts feed (see publish-to-azure-artifacts.yml):
-      # toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
+      toolPath: $(Agent.TempDirectory)/tromba-bin/tromba
       restoreProjects:
         - '**/*.sln'
       preScanSteps:

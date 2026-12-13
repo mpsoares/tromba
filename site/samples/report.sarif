@@ -6,8 +6,8 @@
       "tool": {
         "driver": {
           "name": "tromba",
-          "version": "0.1.0",
-          "semanticVersion": "0.1.0",
+          "version": "0.3.2",
+          "semanticVersion": "0.3.2",
           "informationUri": "https://github.com/mpsoares/tromba",
           "rules": [
             {
@@ -3979,7 +3979,7 @@
       "properties": {
         "assessmentStatus": "complete",
         "policyStatus": "fail",
-        "scanTimestamp": "2026-12-13T01:08:10Z",
+        "scanTimestamp": "2026-12-13T16:55:11Z",
         "targetPath": "/tmp/demo/repos/shop",
         "advisorySource": "Local (/tmp/demo/osv-snapshot)",
         "coveragePercent": 100,

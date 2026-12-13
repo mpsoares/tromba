@@ -64,6 +64,8 @@ function rewriteHref(href, srcFile) {
   const sampleMd = file.match(/^site\/samples\/(pr-comment|action-plan)\.md$/);
   if (sampleMd) return `${sampleMd[1]}.html`;
   if (/^site\/(assets|samples)\//.test(file)) return '../' + file.slice('site/'.length) + (hash ? '#' + hash : '');
+  // Any other repository path becomes a GitHub link, which the site link check cannot see: verify it here.
+  if (file && !fs.existsSync(path.join(REPO, file))) throw new Error(`${srcFile}: link ${href} -> ${file} does not exist in the repository`);
   return BLOB + file + (hash ? '#' + hash : '');
 }
 
@@ -87,7 +89,10 @@ function makeMarked(srcFile, headings) {
         return `<a href="${esc(h)}"${title ? ` title="${esc(title)}"` : ''}${ext}>${text}</a>`;
       },
       image({ href, title, text }) {
-        return `<img src="${esc(rewriteHref(href, srcFile))}" alt="${esc(text)}"${title ? ` title="${esc(title)}"` : ''} loading="lazy">`;
+        const src = rewriteHref(href, srcFile);
+        // Images must be served by the site: a GitHub blob URL is an HTML page, not an image.
+        if (src.startsWith(BLOB)) throw new Error(`${srcFile}: image ${href} is not under site/assets (resolved to ${src})`);
+        return `<img src="${esc(src)}" alt="${esc(text)}"${title ? ` title="${esc(title)}"` : ''} loading="lazy">`;
       },
     },
   });
@@ -216,37 +221,37 @@ Every report here was produced by Tromba from the demo workspace in [site/demo](
 
 ### Terminal UI: results explorer
 
-![Results explorer grouped by package](../assets/screens/tui-results.png)
+![Results explorer grouped by package](../site/assets/screens/tui-results.png)
 
 ### Terminal UI: finding detail
 
-![Detail view of one advisory](../assets/screens/tui-detail.png)
+![Detail view of one advisory](../site/assets/screens/tui-detail.png)
 
 ### Terminal UI: search and licenses
 
-![Searching findings](../assets/screens/tui-search.png)
+![Searching findings](../site/assets/screens/tui-search.png)
 
-![Licenses tab](../assets/screens/tui-licenses.png)
+![Licenses tab](../site/assets/screens/tui-licenses.png)
 
 ### Terminal UI: configuration and keys
 
-![Configuration screen](../assets/screens/tui-config.png)
+![Configuration screen](../site/assets/screens/tui-config.png)
 
-![Help overlay](../assets/screens/tui-help.png)
+![Help overlay](../site/assets/screens/tui-help.png)
 
 ### CLI table
 
-![CLI table output](../assets/screens/cli-table.png)
+![CLI table output](../site/assets/screens/cli-table.png)
 
 ### tromba fix
 
-![Dry-run diff](../assets/screens/fix-dry-run.png)
+![Dry-run diff](../site/assets/screens/fix-dry-run.png)
 
 ### HTML report and organization dashboard
 
-![HTML remediation plan](../assets/screens/html-report.png)
+![HTML remediation plan](../site/assets/screens/html-report.png)
 
-![Organization dashboard](../assets/screens/org-dashboard.png)
+![Organization dashboard](../site/assets/screens/org-dashboard.png)
 `;
   return docPage(page, m.parse(md), headings);
 }

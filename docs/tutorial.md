@@ -153,7 +153,7 @@ tromba fix . --source local:../advisories
 
 ![tromba fix dry run](../site/assets/screens/fix-dry-run.png)
 
-In the demo it edits `Directory.Packages.props` (the projects use Central Package Management), adds central pins for vulnerable transitive NuGet packages, bumps direct npm dependencies and adds `overrides` for transitive ones. Major upgrades are skipped by default (`--max-upgrade minor`), and packages with no published fix are listed for manual follow-up.
+In the demo it edits `Directory.Packages.props` (the projects use Central Package Management), adds central pins for vulnerable transitive NuGet packages, bumps direct npm dependencies and adds `overrides` for transitive ones. Major upgrades are skipped by default (`--max-upgrade minor`), and packages with no published fix are listed for manual follow-up. The `note:` lines explain why the test project gets no pins of its own: it reaches those packages only through its `ProjectReference` to `Shop.Api`, which the plan fixes, so the pin flows to it (it is still restored and re-scanned by `--verify`).
 
 When the plan looks right:
 
@@ -161,7 +161,7 @@ When the plan looks right:
 tromba fix . --verify
 ```
 
-`--verify` applies the edits, restores and builds (or refreshes the npm lockfile), re-scans, and rolls everything back if any step fails. Details: [tromba fix](fix.md).
+`--verify` applies the edits, restores and builds (or refreshes the npm lockfile), re-scans, and rolls everything back if any step fails or if any fixed package version is still resolved anywhere in the repository. Details: [tromba fix](fix.md).
 
 ## 6. Go further
 
