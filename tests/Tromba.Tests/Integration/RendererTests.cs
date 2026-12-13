@@ -301,6 +301,7 @@ public sealed class RendererTests
         findings.Remove(findings.Single(f => f!["advisory"]!["id"]!.GetValue<string>() == "GHSA-35jh-r3h4-6jhm"));
         var gone = System.Text.Json.Nodes.JsonNode.Parse(findings[0]!.ToJsonString())!;
         gone["advisory"]!["id"] = "GHSA-gone-0000-0000";
+        gone["advisory"]!["aliases"] = new System.Text.Json.Nodes.JsonArray();
         findings.Add(gone);
         var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
         File.WriteAllText(basePath, baseline.ToJsonString());

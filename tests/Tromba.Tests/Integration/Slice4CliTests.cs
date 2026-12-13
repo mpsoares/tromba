@@ -121,6 +121,7 @@ public sealed class Slice4CliTests
         findings.Remove(lodash);
         var gone = JsonNode.Parse(findings[0]!.ToJsonString())!;
         gone["advisory"]!["id"] = "GHSA-gone-0000-0000";
+        gone["advisory"]!["aliases"] = new JsonArray();
         findings.Add(gone);
         var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
         File.WriteAllText(basePath, baseline.ToJsonString());
@@ -148,6 +149,33 @@ public sealed class Slice4CliTests
         Assert.Contains("Baseline: new 1  existing 7  resolved 1", table.Stdout, StringComparison.Ordinal);
         Assert.Contains("BASELINE", table.Stdout, StringComparison.Ordinal);
         Assert.Contains("Resolved since baseline (1):", table.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Baseline_matches_on_aliases_when_the_primary_id_changes()
+    {
+        var repo = CleanRepo();
+        var first = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json", "--fail-on", "none");
+        var baseline = JsonNode.Parse(first.Stdout)!.AsObject();
+        var findings = baseline["findings"]!.AsArray();
+
+        // Simulate another source that keys every finding by a different primary ID and lists the current one as an alias.
+        foreach (var f in findings)
+        {
+            var adv = f!["advisory"]!;
+            var id = adv["id"]!.GetValue<string>();
+            adv["id"] = "ALT-" + id;
+            adv["aliases"] = new JsonArray(id);
+        }
+
+        var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
+        File.WriteAllText(basePath, baseline.ToJsonString());
+
+        var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json", "--baseline", basePath, "--fail-on", "none");
+        var bs = Root(r.Stdout).GetProperty("baselineSummary");
+        Assert.Equal(0, bs.GetProperty("new").GetInt32());
+        Assert.Equal(findings.Count, bs.GetProperty("existing").GetInt32());
+        Assert.Equal(0, bs.GetProperty("resolved").GetInt32());
     }
 
     [Theory]

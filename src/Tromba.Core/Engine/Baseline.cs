@@ -21,7 +21,8 @@ public sealed class BaselineException : Exception
 }
 
 /// <summary>The fields of a prior report that baseline comparison needs (tolerant of extra/missing optional fields).</summary>
-public sealed record BaselineFinding(string AdvisoryId, string Ecosystem, string Package, string ResolvedVersion, string Severity, IReadOnlyList<string> Projects, bool KnownExploited);
+public sealed record BaselineFinding(string AdvisoryId, string Ecosystem, string Package, string ResolvedVersion, string Severity, IReadOnlyList<string> Projects, bool KnownExploited,
+    IReadOnlyList<string>? Aliases = null);
 
 public static class Baseline
 {
@@ -85,7 +86,7 @@ public static class Baseline
                 }
 
                 list.Add(new BaselineFinding(id, JsonUtil.Str(pkg, "ecosystem"), JsonUtil.Str(pkg, "name"), JsonUtil.Str(pkg, "resolvedVersion"),
-                    JsonUtil.Str(sev, "normalized"), projects, JsonUtil.Bool(ti, "knownExploited")));
+                    JsonUtil.Str(sev, "normalized"), projects, JsonUtil.Bool(ti, "knownExploited"), JsonUtil.StringArray(adv, "aliases").ToList()));
             }
 
             return list;
@@ -93,33 +94,37 @@ public static class Baseline
     }
 
     /// <summary>
-    /// Classifies findings as new/existing by composite keys (advisoryId, ecosystem, package, version, projectPath), flags
-    /// existing findings that newly entered CISA KEV, and lists baseline findings that are gone.
+    /// Classifies findings as new/existing by location keys (ecosystem, package, version, projectPath) where the advisory IDs
+    /// overlap (primary ID or any alias, so a primary-ID switch between sources is not churn), flags existing findings that
+    /// newly entered CISA KEV, and lists baseline findings that are gone.
     /// </summary>
     public static BaselineSummary Apply(IReadOnlyList<Finding> current, IReadOnlyList<BaselineFinding> baseline, string baselinePath)
     {
-        var baseKeys = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var baseByKey = new Dictionary<string, List<(HashSet<string> Ids, bool Kev)>>(StringComparer.Ordinal);
         foreach (var bf in baseline)
         {
-            foreach (var k in Keys(bf.AdvisoryId, bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects))
+            var ids = Ids(bf.AdvisoryId, bf.Aliases ?? []);
+            foreach (var k in Keys(bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects))
             {
-                baseKeys[k] = (baseKeys.TryGetValue(k, out var prev) && prev) || bf.KnownExploited;
+                (baseByKey.TryGetValue(k, out var l) ? l : baseByKey[k] = []).Add((ids, bf.KnownExploited));
             }
         }
 
         var summary = new BaselineSummary { BaselinePath = baselinePath };
-        var currentKeys = new HashSet<string>(StringComparer.Ordinal);
+        var currentByKey = new Dictionary<string, List<HashSet<string>>>(StringComparer.Ordinal);
         foreach (var f in current)
         {
-            var keys = Keys(f.Advisory.Id, f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, f.Locations.Select(l => l.ProjectPath).ToList());
+            var ids = Ids(f.Advisory.Id, f.Advisory.Aliases);
+            var keys = Keys(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, f.Locations.Select(l => l.ProjectPath).ToList());
             var allExisting = keys.Count > 0;
             var wasKev = false;
             foreach (var k in keys)
             {
-                currentKeys.Add(k);
-                if (baseKeys.TryGetValue(k, out var kev))
+                (currentByKey.TryGetValue(k, out var l) ? l : currentByKey[k] = []).Add(ids);
+                var matches = baseByKey.TryGetValue(k, out var b) ? b.Where(e => e.Ids.Overlaps(ids)).ToList() : [];
+                if (matches.Count > 0)
                 {
-                    wasKev |= kev;
+                    wasKev |= matches.Any(e => e.Kev);
                 }
                 else
                 {
@@ -145,7 +150,12 @@ public static class Baseline
         }
 
         var resolved = baseline
-            .Where(bf => !Keys(bf.AdvisoryId, bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects).Any(currentKeys.Contains))
+            .Where(bf =>
+            {
+                var ids = Ids(bf.AdvisoryId, bf.Aliases ?? []);
+                return !Keys(bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects)
+                    .Any(k => currentByKey.TryGetValue(k, out var c) && c.Any(ids.Overlaps));
+            })
             .Select(bf => new ResolvedFindingSummary
             {
                 AdvisoryId = bf.AdvisoryId,
@@ -163,7 +173,10 @@ public static class Baseline
         return summary;
     }
 
-    internal static List<string> Keys(string advisoryId, string ecosystem, string package, string version, IReadOnlyList<string> projects)
+    private static HashSet<string> Ids(string id, IEnumerable<string> aliases) =>
+        aliases.Prepend(id).Select(a => a.Trim().ToUpperInvariant()).Where(a => a.Length > 0).ToHashSet(StringComparer.Ordinal);
+
+    internal static List<string> Keys(string ecosystem, string package, string version, IReadOnlyList<string> projects)
     {
         var eco = ecosystem.Trim().ToLowerInvariant();
         var name = package.Trim();
@@ -172,7 +185,7 @@ public static class Baseline
             name = name.ToLowerInvariant();
         }
 
-        var prefix = $"{advisoryId.Trim().ToUpperInvariant()}|{eco}|{name}|{version.Trim()}|";
+        var prefix = $"{eco}|{name}|{version.Trim()}|";
         if (projects.Count == 0)
         {
             return [prefix];
