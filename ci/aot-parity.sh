@@ -103,7 +103,14 @@ mask() { # timestamps, durations, temp paths
 
 run_all "$1" "$root/ref"
 mask "$root/ref"
-grep -q '"reachable"' "$root"/ref/*.out || { echo "reference build produced no 'reachable' verdict; sample is broken" >&2; exit 1; }
+if ! grep -q '"reachable"' "$root"/ref/*.out; then
+  echo "reference build produced no 'reachable' verdict; sample is broken. Reachability scenario output:" >&2
+  for f in "$root"/ref/*.code; do grep -q -- '--reachability --format json' "$f" || continue
+    cat "$f" >&2; head -c 4000 "${f%.code}.out" >&2; echo >&2; head -c 2000 "${f%.code}.err" >&2
+  done
+  ls -R "$root/sample" | head -60 >&2
+  exit 1
+fi
 status=0
 shift
 for cand in "$@"; do

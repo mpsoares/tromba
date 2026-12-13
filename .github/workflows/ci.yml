@@ -61,7 +61,7 @@ jobs:
       - name: Linux toolchain and glibc 2.27 sysroots
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q clang lld qemu-user
+          sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm qemu-user   # llvm-objcopy strips arm64 binaries
           ci/aot-sysroot.sh x64
           ci/aot-sysroot.sh arm64
       - name: Publish (AOT + trimmed single-file + JIT reference)

@@ -108,7 +108,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q clang lld
+          sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm   # llvm-objcopy strips arm64 binaries
           mkdir -p dist/bin
           for arch in x64 arm64; do
             ci/aot-sysroot.sh "$arch"
