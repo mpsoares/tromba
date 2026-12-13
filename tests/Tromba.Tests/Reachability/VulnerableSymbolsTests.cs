@@ -76,4 +76,24 @@ public sealed class VulnerableSymbolsTests
     [Fact]
     public void Missing_user_symbol_file_is_an_error() =>
         Assert.Throws<ReachabilitySymbolsException>(() => VulnerableSymbols.LoadUserFile(Path.Combine(TestSupport.NewTempDir(), "missing.json")));
+
+    [Fact]
+    public void Built_in_map_loads_and_every_entry_carries_provenance()
+    {
+        var (version, entries) = VulnerableSymbols.BuiltInDotNet;
+        Assert.Matches(@"^\d{4}\.\d{2}\.\d{2}$", version);
+        Assert.True(entries.Count >= 40);
+        Assert.All(entries, e =>
+        {
+            Assert.StartsWith("GHSA-", e.AdvisoryId, StringComparison.Ordinal);
+            Assert.NotEmpty(e.Symbols);
+        });
+
+        using var raw = JsonDocument.Parse(typeof(VulnerableSymbols).Assembly.GetManifestResourceStream("Tromba.Reachability.dotnet-vulnerable-symbols.json")!);
+        foreach (var p in raw.RootElement.EnumerateObject().Where(p => !p.Name.StartsWith('$')))
+        {
+            Assert.Equal("https://github.com/advisories/" + p.Name, p.Value.GetProperty("source").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(p.Value.GetProperty("basis").GetString()), p.Name);
+        }
+    }
 }

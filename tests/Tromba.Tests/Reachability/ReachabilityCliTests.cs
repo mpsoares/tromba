@@ -221,6 +221,39 @@ public sealed class ReachabilityCliTests
     }
 
     [Fact]
+    public async Task Built_in_symbol_map_raises_to_reachable_and_never_lowers()
+    {
+        // GHSA-v7vf-f5q6-m899 maps to System.Formats.Nrbf.NrbfDecoder; FixtureLib reaches it only via Lib.Vuln.Other (AppAsync).
+        static string Source()
+        {
+            var byAlias = Advisory("ADV-NRBF", "NuGet", "FixtureLib");
+            byAlias["aliases"] = new JsonArray("GHSA-v7vf-f5q6-m899");
+            return WriteAdvisories(Path.Combine(TestSupport.NewTempDir(), "adv"), Advisory("GHSA-v7vf-f5q6-m899", "NuGet", "FixtureLib"), byAlias);
+        }
+
+        var (hitRepo, _) = NuGetRepo("AppAsync");
+        var hit = await TestSupport.RunCli("scan", hitRepo, "--source", Source(), "--reachability", "--format", "json", "--fail-on", "none");
+        AssertSchemaValid(hit.Stdout);
+        foreach (var f in ByAdvisory(Root(hit.Stdout)).Values)
+        {
+            var re = f.GetProperty("reachability");
+            Assert.Equal("reachable", Status(f));
+            Assert.Equal("symbol", re.GetProperty("level").GetString());
+            Assert.EndsWith("Lib.Vuln.Other → System.Formats.Nrbf.NrbfDecoder.Decode", re.GetProperty("evidence")[0].GetString(), StringComparison.Ordinal);
+            Assert.Contains("built-in .NET symbol map", re.GetProperty("reason").GetString(), StringComparison.Ordinal);
+            Assert.Contains("System.Formats.Nrbf.NrbfDecoder", re.GetProperty("symbols").EnumerateArray().Select(e => e.GetString()));
+        }
+
+        var (missRepo, _) = NuGetRepo("AppSafe"); // package referenced, mapped symbol not reached
+        var miss = ByAdvisory(Root((await TestSupport.RunCli("scan", missRepo, "--source", Source(), "--reachability", "--format", "json", "--fail-on", "none")).Stdout));
+        Assert.All(miss.Values, f =>
+        {
+            Assert.Equal("package-reachable", Status(f));
+            Assert.Contains("never lowers", f.GetProperty("reachability").GetProperty("reason").GetString(), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public async Task Hide_filter_policy_gate_sort_and_table()
     {
         var (repo, src) = NuGetRepo();

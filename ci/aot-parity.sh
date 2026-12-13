@@ -68,6 +68,7 @@ osv() { # id package ecosystem symbol...
 osv ADV-NJ-REACHED Newtonsoft.Json NuGet Newtonsoft.Json.JsonConvert.DeserializeObject
 osv ADV-NJ-UNUSED Newtonsoft.Json NuGet Newtonsoft.Json.Linq.JToken.Parse
 osv ADV-NJ-PKG Newtonsoft.Json NuGet
+osv GHSA-5crp-9r3c-p9vr Newtonsoft.Json NuGet # no symbols in the record: exercises the built-in symbol map
 osv ADV-HUMANIZER Humanizer.Core NuGet
 osv ADV-LODASH lodash npm template
 osv ADV-MS ms npm
