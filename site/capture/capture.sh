@@ -4,6 +4,7 @@
 # and network access to api.nuget.org, registry.npmjs.org and fonts.googleapis.com (restore + screenshot font).
 # Advisories come from the committed OSV snapshot in site/demo/advisories, so scans are offline and repeatable.
 # usage: site/capture/capture.sh            (WORK=/tmp/demo by default; it is wiped)
+# The binary is stamped with VERSION (default: the latest vX.Y.Z tag), so samples show a released version.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,8 +19,9 @@ unset NO_COLOR
 rm -rf "$WORK" && mkdir -p "$WORK/bin" "$WORK/vt" "$WORK/repos"
 (cd "$HERE" && npm ci --no-audit --no-fund --silent)
 
-echo "== build tromba"
-dotnet publish "$REPO/src/Tromba.Cli" -c Release -o "$WORK/bin" --nologo -v quiet -p:PublishAot=false >/dev/null
+VERSION="${VERSION:-$(git -C "$REPO" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')}"
+echo "== build tromba ${VERSION:-(no tag found: project default version)}"
+dotnet publish "$REPO/src/Tromba.Cli" -c Release -o "$WORK/bin" --nologo -v quiet -p:PublishAot=false ${VERSION:+-p:Version="$VERSION"} >/dev/null
 T="$WORK/bin/tromba"
 ADV="$WORK/osv-snapshot"
 cp -r "$SITE/demo/advisories" "$ADV"

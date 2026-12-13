@@ -64,4 +64,4 @@ Coverage: 4/4 projects assessed (100.0%)
 
 <sub>Change: <code>upgrade</code> bumps the direct reference; <code>pin</code> is a transitive dependency (upgrade the parent, or pin/override it); patch / minor / major is the size of the version jump.</sub>
 
-<sub>tromba 0.1.0 · 2026-12-13T01:08:11Z · Local (/tmp/demo/osv-snapshot) · exact-version advisory matches; reachability not evaluated</sub>
+<sub>tromba 0.3.2 · 2026-12-13T16:55:12Z · Local (/tmp/demo/osv-snapshot) · exact-version advisory matches; reachability not evaluated</sub>

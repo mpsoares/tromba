@@ -1,7 +1,7 @@
 <section class="hero">
   <div class="inner">
     <div class="copy-col">
-      <span class="eyebrow">v0.1.0 · Windows and Linux · NativeAOT binaries</span>
+      <a class="eyebrow" href="https://github.com/mpsoares/tromba/releases/latest"><span data-latest-release>Latest release</span><span>· Windows and Linux · NativeAOT binaries</span></a>
       <h1>Know which dependencies <em>hurt</em>, and fix them first.</h1>
       <p class="lead">Tromba scans NuGet and npm (pnpm, Yarn) dependencies for known vulnerabilities. A strict CI gate, an interactive terminal UI for triage, risk-ordered remediation plans and a command that applies the upgrades for you.</p>
       <div class="cta">
@@ -121,7 +121,7 @@
     <h2>Three commands to a first report</h2>
     <p class="sub">Native binaries for Windows and Linux (x64, arm64) need no .NET install. A .NET tool package is also published with every release.</p>
     <div class="steps">
-      <div class="card"><h3>Download</h3><p>With Scoop on Windows (Homebrew on Linux, or grab the archive for your platform from the releases page).</p>
+      <div class="card"><h3>Download</h3><p>With Scoop on Windows (or winget, Homebrew on Linux, or the archive for your platform from the releases page).</p>
 <pre><code>scoop bucket add tromba https://github.com/mpsoares/tromba &amp;&amp; scoop install tromba/tromba</code></pre></div>
       <div class="card"><h3>Restore and scan</h3><p>Tromba reads <code>project.assets.json</code> and lockfiles. Run it at the repository root.</p>
 <pre><code>dotnet restore &amp;&amp; tromba scan .</code></pre></div>

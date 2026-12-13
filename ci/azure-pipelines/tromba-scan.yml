@@ -11,19 +11,20 @@
 #         type: github
 #         endpoint: <GitHub service connection>
 #         name: mpsoares/tromba
-#         ref: refs/tags/v0.1.0          # pin a tag; never track main
+#         ref: refs/tags/vX.Y.Z          # pin a release tag; never track main
 #   steps:
 #     - checkout: self
+#     # (download the vX.Y.Z native binary to $(Agent.TempDirectory)/tromba-bin, see docs/azure-devops.md)
 #     - template: ci/azure-pipelines/tromba-scan.yml@tromba
 #       parameters:
-#         toolVersion: 0.1.0
+#         toolPath: $(Agent.TempDirectory)/tromba-bin/tromba   # or toolVersion: X.Y.Z + toolFeed: <your feed>
 #
 # Parameters are passed to scripts through environment variables only (no template expansion inside script bodies),
 # so values containing quotes, $() or ; cannot inject commands.
 
 parameters:
   # --- tool installation ---
-  - name: toolVersion          # Tromba package version (required unless toolPath is set)
+  - name: toolVersion          # Tromba package version (required unless toolPath is set). Not on NuGet.org yet: set toolFeed too.
     type: string
     default: ''
   - name: toolFeed             # NuGet feed URL with the Tromba package. Empty = nuget.org. Azure Artifacts feeds are authenticated via NuGetAuthenticate@1.

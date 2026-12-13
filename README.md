@@ -7,6 +7,8 @@
 
 **Website, tutorial and docs: <https://mpsoares.github.io/tromba>**
 
+[![Latest release](https://img.shields.io/github/v/release/mpsoares/tromba?sort=semver)](https://github.com/mpsoares/tromba/releases/latest)
+
 Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn) on Windows and Linux. Use it as a CLI gate in CI or as an interactive terminal UI for triage.
 
 - Reads committed lockfiles and restore outputs only: no build, no package-manager execution, nothing written into the repository.
@@ -18,7 +20,7 @@ Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn)
 
 ## Install
 
-Releases: <https://github.com/mpsoares/tromba/releases>. Every release ships native (NativeAOT) binaries (no .NET install needed, ~15 MB, millisecond startup) and a .NET tool package.
+Releases: <https://github.com/mpsoares/tromba/releases>. Every merge to `main` is released automatically (SemVer from Conventional Commits), so the latest version moves often: pin an exact version in CI. Every release ships native (NativeAOT) binaries (no .NET install needed, ~15 MB, millisecond startup), a .NET tool package, an SBOM and build-provenance attestations.
 
 | Asset | Platform |
 | --- | --- |
@@ -35,27 +37,27 @@ Releases: <https://github.com/mpsoares/tromba/releases>. Every release ships nat
 | winget (Windows) | `winget install mpsoares.Tromba` (pending its first winget-pkgs review) | `winget upgrade mpsoares.Tromba` |
 | Homebrew (Linux) | `brew tap mpsoares/tromba https://github.com/mpsoares/tromba && brew install mpsoares/tromba/tromba` | `brew upgrade tromba` |
 
-**Single-file binary (Windows, cmd or PowerShell):**
+**Single-file binary** (latest release with the [GitHub CLI](https://cli.github.com); add a tag such as `v<version>` after `download` to pin one, or download the archive from the releases page). Windows, cmd or PowerShell:
 
 ```
-curl.exe -L -o tromba.zip https://github.com/mpsoares/tromba/releases/download/v0.1.0/tromba-0.1.0-win-x64.zip && tar -xf tromba.zip && tromba --version
+gh release download -R mpsoares/tromba -p "tromba-*-win-x64.zip" -O tromba.zip && tar -xf tromba.zip && tromba --version
 ```
 
-Put `tromba.exe` on `PATH`. Linux: `curl -L https://github.com/mpsoares/tromba/releases/download/v0.1.0/tromba-0.1.0-linux-x64.tar.gz | tar -xz && ./tromba --version`.
+Put `tromba.exe` on `PATH`. Linux: `gh release download -R mpsoares/tromba -p "tromba-*-linux-x64.tar.gz" -O - | tar -xz && ./tromba --version`. Without `gh`: `https://github.com/mpsoares/tromba/releases/download/v<version>/tromba-<version>-<rid>.zip` (`.tar.gz` on Linux).
 
-**.NET global tool** (not on NuGet.org yet, install from the release asset):
-
-```
-gh release download v0.1.0 -R mpsoares/tromba -p "Tromba.0.1.0.nupkg" -D tromba-pkg && dotnet tool install -g Tromba --version 0.1.0 --add-source tromba-pkg
-```
-
-**Verify a download:**
+**.NET global tool** (not on NuGet.org yet, install from the release asset; needs the .NET 10 runtime):
 
 ```
-gh attestation verify tromba-0.1.0-win-x64.zip --repo mpsoares/tromba
+gh release download -R mpsoares/tromba -p "Tromba.*.nupkg" -D tromba-pkg && dotnet tool install -g Tromba --add-source tromba-pkg
 ```
 
-**From source:** `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out` (needs the .NET 10 SDK). A container image can be built from the repository `Dockerfile`; see [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md#container-image).
+**Verify a download** (build provenance, signed by the release workflow):
+
+```
+gh attestation verify tromba.zip --repo mpsoares/tromba
+```
+
+**From source:** `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out` (needs the .NET 10 SDK). A container image (NativeAOT binary on chiseled Ubuntu, non-root, about 42 MB) can be built from the repository `Dockerfile`; see [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md#container-image).
 
 ## Quick start
 
@@ -147,24 +149,7 @@ An incomplete scan is never a pass: treat `2` as a failure.
 
 ### Azure DevOps
 
-Use the steps template [`ci/azure-pipelines/tromba-scan.yml`](https://github.com/mpsoares/tromba/blob/main/ci/azure-pipelines/tromba-scan.yml): install, restore, cache, scan, SARIF publishing (build artifact or Advanced Security), one PR comment thread updated in place, optional PR status, gate.
-
-```yaml
-resources:
-  repositories:
-    - repository: tromba
-      type: github
-      endpoint: <GitHub service connection>
-      name: mpsoares/tromba
-      ref: refs/tags/v0.1.0
-steps:
-  - checkout: self
-  - template: ci/azure-pipelines/tromba-scan.yml@tromba
-    parameters:
-      toolVersion: 0.1.0
-      toolFeed: https://pkgs.dev.azure.com/<org>/_packaging/<feed>/nuget/v3/index.json
-      restoreProjects: ['**/*.sln']
-```
+Use the steps template [`ci/azure-pipelines/tromba-scan.yml`](https://github.com/mpsoares/tromba/blob/main/ci/azure-pipelines/tromba-scan.yml): install, restore, cache, scan, SARIF publishing (build artifact or Advanced Security), one PR comment thread updated in place, optional PR status, gate. Pin the template to a release tag (`ref: refs/tags/v<version>`). Until the package is on NuGet.org, download the release's native binary in a step before the template and pass `toolPath`, or install the `.nupkg` from your own feed with `toolVersion` + `toolFeed`; both variants are in [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md#quick-start).
 
 Setup, parameters, baseline-on-main, PR comment permissions and gating patterns: [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md).
 
@@ -196,9 +181,10 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet restore
       - name: Install Tromba
-        run: gh release download v0.1.0 -R mpsoares/tromba -p 'tromba-0.1.0-linux-x64.tar.gz' -D "$RUNNER_TEMP" && tar -xzf "$RUNNER_TEMP/tromba-0.1.0-linux-x64.tar.gz" -C "$RUNNER_TEMP"
+        run: gh release download "v$TROMBA_VERSION" -R mpsoares/tromba -p "tromba-$TROMBA_VERSION-linux-x64.tar.gz" -O - | tar -xz -C "$RUNNER_TEMP"
         env:
           GH_TOKEN: ${{ github.token }}
+          TROMBA_VERSION: X.Y.Z   # pin a release: https://github.com/mpsoares/tromba/releases/latest
       - name: Scan
         run: '"$RUNNER_TEMP/tromba" scan . --no-tui --enrich all --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md'
       - name: Job summary
