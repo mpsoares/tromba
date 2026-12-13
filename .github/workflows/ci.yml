@@ -35,6 +35,63 @@ jobs:
           ./publish/tromba --version
       - run: dotnet pack src/Tromba.Cli -c Release -o artifacts
 
+  # NativeAOT + trimmed publishes for every release RID. TreatWarningsAsErrors (Directory.Build.props) also covers ILLink/ILC,
+  # so any new trim/AOT warning fails the publish; the parity script then runs 27 offline scenarios (all formats, config,
+  # baseline, split, fix, org, reachability over a real built app) and requires byte-identical output to the JIT build.
+  aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            cross: linux-arm64
+          - os: windows-latest
+            rid: win-x64
+            cross: win-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Linux toolchain and glibc 2.27 sysroots
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm qemu-user   # llvm-objcopy strips arm64 binaries
+          ci/aot-sysroot.sh x64
+          ci/aot-sysroot.sh arm64
+      - name: Publish (AOT + trimmed single-file + JIT reference)
+        run: |
+          sysroot() { case "$1" in linux-x64) echo "-p:SysRoot=/crossrootfs/x64 -p:LinkerFlavor=lld" ;; linux-arm64) echo "-p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld" ;; esac; }
+          for rid in ${{ matrix.rid }} ${{ matrix.cross }}; do
+            dotnet publish src/Tromba.Cli -c Release -r "$rid" -p:PublishAot=true $(sysroot "$rid") -o "out/aot-$rid" -warnaserror
+          done
+          dotnet publish src/Tromba.Cli -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o out/trim -warnaserror
+          dotnet build src/Tromba.Cli -c Release -o out/jit
+      - name: glibc floor and arm64 smoke test
+        if: runner.os == 'Linux'
+        run: |
+          for rid in linux-x64 linux-arm64; do
+            floor=$(objdump -T "out/aot-$rid/tromba" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+            echo "$rid requires glibc $floor"
+            [ "$(printf '%s\n2.27\n' "$floor" | sort -V | tail -1)" = "2.27" ] || { echo "::error::$rid needs glibc $floor (> 2.27)"; exit 1; }
+          done
+          qemu-aarch64 -L /crossrootfs/arm64 out/aot-linux-arm64/tromba --version
+      - name: Parity with the JIT build (AOT and trimmed)
+        run: |
+          exe=""; [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+          PARITY_KEEP=out/parity ci/aot-parity.sh "dotnet out/jit/tromba.dll" "out/aot-${{ matrix.rid }}/tromba$exe" "out/trim/tromba$exe"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aot-parity-${{ matrix.rid }}
+          path: out/parity/
+          if-no-files-found: ignore
+
   container:
     runs-on: ubuntu-latest
     steps:

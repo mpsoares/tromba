@@ -11,7 +11,9 @@
     <Description>Offline-capable NuGet and npm dependency vulnerability scanner (CLI/TUI).</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>security;vulnerability;sca;nuget;npm;osv;sbom</PackageTags>
-    <!-- Single-file publish: see CONTRIBUTING.md. -->
+    <!-- Release binaries are NativeAOT (PublishAot=true per RID, see CONTRIBUTING.md); the tool package stays framework-dependent.
+         Report every trim/AOT warning at its call site instead of one per assembly. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- LibraryImport stubs for the Windows console-mode calls (VT processing) -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

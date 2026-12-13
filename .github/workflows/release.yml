@@ -24,22 +24,11 @@ env:
   TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  build:
+  version:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write        # Sigstore signing for attestations
-      attestations: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          global-json-file: global.json
-
       - name: Version from tag
         id: version
         shell: bash
@@ -52,38 +41,92 @@ jobs:
           if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then echo "::error::not a SemVer tag: $REF_NAME"; exit 1; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+  # NativeAOT cannot cross-compile across operating systems, so the Windows binaries are built on Windows
+  # (win-arm64 is cross-compiled with the MSVC ARM64 tools on the x64 runner) and handed to the build job.
+  windows-binaries:
+    needs: version
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: NativeAOT binaries
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force dist/bin | Out-Null
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            dotnet publish src/Tromba.Cli -c Release -r $rid -p:PublishAot=true -p:Version="$env:VERSION" -p:DebugType=none -o "out/$rid" -warnaserror
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Compress-Archive -Path "out/$rid/tromba.exe" -DestinationPath "dist/bin/tromba-$env:VERSION-$rid.zip"
+          }
+          $v = & out/win-x64/tromba.exe --version
+          if ($v -ne "tromba $env:VERSION") { Write-Error "unexpected version output: $v"; exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-binaries
+          path: dist/bin/
+          if-no-files-found: error
+
+  build:
+    needs: [version, windows-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write        # Sigstore signing for attestations
+      attestations: write
+    outputs:
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
       - name: Build and test
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           dotnet build -c Release -p:Version="$VERSION"
           dotnet test -c Release --no-build
 
       - name: Pack dotnet tool
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: dotnet pack src/Tromba.Cli -c Release --no-build -p:Version="$VERSION" -o dist/nuget
 
-      - name: Single-file binaries
+      - name: Linux NativeAOT binaries (glibc 2.27 sysroot, so they run on older distros than the runner)
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm   # llvm-objcopy strips arm64 binaries
           mkdir -p dist/bin
-          for rid in linux-x64 linux-arm64 win-x64 win-arm64; do
-            dotnet publish src/Tromba.Cli -c Release -r "$rid" --self-contained true -p:PublishSingleFile=true \
-              -p:Version="$VERSION" -p:DebugType=none -o "out/$rid"
-            case "$rid" in
-              win-*) (cd "out/$rid" && zip -q -X "../../dist/bin/tromba-$VERSION-$rid.zip" tromba.exe) ;;
-              *)     tar -C "out/$rid" --owner=0 --group=0 --numeric-owner -czf "dist/bin/tromba-$VERSION-$rid.tar.gz" tromba ;;
-            esac
+          for arch in x64 arm64; do
+            ci/aot-sysroot.sh "$arch"
+            dotnet publish src/Tromba.Cli -c Release -r "linux-$arch" -p:PublishAot=true -p:SysRoot="/crossrootfs/$arch" -p:LinkerFlavor=lld \
+              -p:Version="$VERSION" -p:DebugType=none -o "out/linux-$arch" -warnaserror
+            tar -C "out/linux-$arch" --owner=0 --group=0 --numeric-owner -czf "dist/bin/tromba-$VERSION-linux-$arch.tar.gz" tromba
           done
           "out/linux-x64/tromba" --version | grep -qx "tromba $VERSION"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-binaries
+          path: dist/bin
 
       - name: Self-scan gate and SBOM (Tromba scans its own inventory)
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist/sbom
           # Fails the release on high/critical advisories or a partial assessment of Tromba's own dependencies.
@@ -95,7 +138,7 @@ jobs:
       - name: Validate SBOM (attestation consumers require bomFormat, specVersion and serialNumber)
         shell: bash
         env:
-          SBOM: dist/sbom/tromba-${{ steps.version.outputs.version }}.cdx.json
+          SBOM: dist/sbom/tromba-${{ needs.version.outputs.version }}.cdx.json
         run: |
           jq -e '.bomFormat == "CycloneDX" and (.specVersion | type == "string")
             and (.serialNumber | test("^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))' "$SBOM" > /dev/null \
@@ -114,7 +157,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: dist/nuget/*.nupkg
-          sbom-path: dist/sbom/tromba-${{ steps.version.outputs.version }}.cdx.json
+          sbom-path: dist/sbom/tromba-${{ needs.version.outputs.version }}.cdx.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
