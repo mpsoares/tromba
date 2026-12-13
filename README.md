@@ -27,6 +27,14 @@ Releases: <https://github.com/mpsoares/tromba/releases>. Every release ships nat
 | `Tromba.<version>.nupkg` | .NET tool (needs the .NET 10 runtime) |
 | `SHA256SUMS` | checksums for all of the above |
 
+**Package managers** (native binaries, upgraded with the package manager):
+
+| Manager | Install | Upgrade |
+| --- | --- | --- |
+| Scoop (Windows) | `scoop bucket add tromba https://github.com/mpsoares/tromba && scoop install tromba/tromba` | `scoop update tromba` |
+| winget (Windows) | `winget install mpsoares.Tromba` (pending its first winget-pkgs review) | `winget upgrade mpsoares.Tromba` |
+| Homebrew (Linux) | `brew tap mpsoares/tromba https://github.com/mpsoares/tromba && brew install mpsoares/tromba/tromba` | `brew upgrade tromba` |
+
 **Single-file binary (Windows, cmd or PowerShell):**
 
 ```

@@ -121,8 +121,8 @@
     <h2>Three commands to a first report</h2>
     <p class="sub">Native binaries for Windows and Linux (x64, arm64) need no .NET install. A .NET tool package is also published with every release.</p>
     <div class="steps">
-      <div class="card"><h3>Download</h3><p>Grab the archive for your platform from the releases page and put <code>tromba</code> on <code>PATH</code>.</p>
-<pre><code>curl.exe -L -o tromba.zip https://github.com/mpsoares/tromba/releases/download/v0.1.0/tromba-0.1.0-win-x64.zip &amp;&amp; tar -xf tromba.zip</code></pre></div>
+      <div class="card"><h3>Download</h3><p>With Scoop on Windows (Homebrew on Linux, or grab the archive for your platform from the releases page).</p>
+<pre><code>scoop bucket add tromba https://github.com/mpsoares/tromba &amp;&amp; scoop install tromba/tromba</code></pre></div>
       <div class="card"><h3>Restore and scan</h3><p>Tromba reads <code>project.assets.json</code> and lockfiles. Run it at the repository root.</p>
 <pre><code>dotnet restore &amp;&amp; tromba scan .</code></pre></div>
       <div class="card"><h3>Commit a config</h3><p>A commented starter <code>.tromba.yaml</code> with policy, suppressions and license rules.</p>

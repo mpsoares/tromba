@@ -26,6 +26,8 @@ Manual runs (*Actions > release > Run workflow*): `bump: dry-run` (default) buil
 | self-scan | Tromba scans its own `src/` inventory with OSV + KEV, fails on high/critical/KEV, writes `tromba-<v>.self-scan.json` and the CycloneDX SBOM `tromba-<v>.cdx.json` | no |
 | attest | GitHub build-provenance attestation (SLSA v1, Sigstore) for the nupkg and archives; SBOM attestation for the nupkg | attestations only (public transparency log) |
 | github-release | published release `vX.Y.Z` with all assets and generated notes (marked latest; pre-release for `-pre` tags); creates the tag | yes |
+| packages | Scoop manifest `bucket/tromba.json` and Homebrew formula `Formula/tromba.rb` regenerated from `SHA256SUMS` and committed to `main` (stable versions only, never downgraded); winget manifests as an artifact | commit to `main` |
+| winget | `wingetcreate submit` opens a PR on `microsoft/winget-pkgs` | only if `vars.WINGET_PUBLISH == 'true'` |
 | nuget | `dotnet nuget push` via NuGet.org trusted publishing (OIDC, 1 h key, no stored API key) | only if `vars.NUGET_PUBLISH == 'true'` |
 | container | `ghcr.io/mpsoares/tromba:<v>` and `:<major>.<minor>`, linux/amd64+arm64, BuildKit provenance (`mode=max`) and SBOM, plus a GitHub attestation pushed to the registry | only if `vars.CONTAINER_PUBLISH == 'true'` |
 
@@ -38,6 +40,41 @@ The computed version is passed as `-p:Version`, and `tromba --version`, the repo
 3. Secret `NUGET_USER` (NuGet.org profile name, not email) in that environment.
 4. Variables: `NUGET_PUBLISH=true`, `CONTAINER_PUBLISH=true` when each channel should go live.
 5. After the first container push: ghcr package visibility (user-owned packages start private).
+
+## Package managers
+
+[`ci/package-manifests.sh`](../ci/package-manifests.sh) writes every manifest from a release's version and `SHA256SUMS`; a platform appears once the release ships its archive.
+
+| Channel | Source of truth | Update path | Owner setup |
+| --- | --- | --- | --- |
+| Scoop | `bucket/tromba.json` in this repository (the repository is the bucket) | `packages` job commits it on each stable release | none |
+| Homebrew | `Formula/tromba.rb` in this repository (tapped by URL) | `packages` job commits it on each stable release | none |
+| winget | `mpsoares.Tromba` in `microsoft/winget-pkgs` | `winget` job runs `wingetcreate submit` with the generated manifests (`winget-manifests` artifact) | see below |
+
+The `packages` commit is `chore(packaging): ... [skip release]`, pushed with `GITHUB_TOKEN` (no workflow runs on it). If `main` gets branch protection, allow `github-actions[bot]` to push or the job fails after the release is already published; the release itself is unaffected.
+
+### winget one-time setup (owner)
+
+1. Classic PAT with `public_repo` scope on the account that will own the winget-pkgs fork. Fine-grained tokens cannot open the cross-fork PR.
+2. Repository secret `WINGET_TOKEN` = that PAT; repository variable `WINGET_PUBLISH=true`.
+3. The first PR adds a new package: sign the Microsoft CLA when the bot asks, and expect manual moderation (days). Later versions are validated automatically and usually merge within hours.
+4. Set the secret and variable before the next merge to `main`: that release's `winget` job submits the first version. Nothing earlier needs to be submitted.
+
+Validate or install a release's winget manifests locally from its run's artifact (local manifests need `winget settings --enable LocalManifestFiles` once, as administrator):
+
+```
+gh run download <run-id> -R mpsoares/tromba -n winget-manifests -D %TEMP%\tromba-winget && winget validate %TEMP%\tromba-winget && winget install --manifest %TEMP%\tromba-winget
+```
+
+### Verify manifests locally
+
+```
+scoop bucket add tromba https://github.com/mpsoares/tromba && scoop install tromba/tromba && tromba --version
+```
+
+```
+brew tap mpsoares/tromba https://github.com/mpsoares/tromba && brew install mpsoares/tromba/tromba && brew test mpsoares/tromba/tromba
+```
 
 ## Cut a release
 
