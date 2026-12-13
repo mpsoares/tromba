@@ -82,6 +82,7 @@ public sealed class OrgTests
         Assert.Contains("<a href=\"repos/alpha/report.html\">alpha</a>", html, StringComparison.Ordinal);
         Assert.Contains("Vulnerable packages shared across repositories", html, StringComparison.Ordinal);
         Assert.Contains("First run in this output folder", html, StringComparison.Ordinal);
+        Assert.Contains(Tromba.Render.Brand.HeaderIcon(32), html, StringComparison.Ordinal);
         Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
     }
 

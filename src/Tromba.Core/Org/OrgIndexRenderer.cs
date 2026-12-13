@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Tromba.Model;
+using Tromba.Render;
 using static Tromba.Render.ReportText;
 
 namespace Tromba.Org;
@@ -23,10 +24,11 @@ public static class OrgIndexRenderer
         var title = $"{ToolInfo.Name} organization report";
         b.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
             .Append(CultureInfo.InvariantCulture, $"<title>{Html(title)}</title>\n")
+            .Append(Brand.FaviconLink)
             .Append("<style>")
             .Append("body{margin:0;padding:20px;background:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5}")
             .Append(".wrap{max-width:1180px;margin:0 auto;background:#fff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden}")
-            .Append(".hd{background:#0f172a;color:#f8fafc;padding:20px 24px}.hd h1{margin:0 0 6px;font-size:20px}.hd div{font-size:13px;color:#cbd5e1}")
+            .Append(".hd{background:#0f172a;color:#f8fafc;padding:20px 24px}.hd h1{margin:0 0 6px;font-size:20px;display:flex;align-items:center}.hd div{font-size:13px;color:#cbd5e1}")
             .Append(".bd{padding:20px 24px}h2{font-size:16px;margin:24px 0 8px;color:#0f172a}")
             .Append(".kpis{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}.kpi{flex:1 1 130px;border-radius:6px;padding:10px 12px;border:1px solid #e5e7eb}")
             .Append(".kpi .l{font-size:12px;color:#475569}.kpi .v{font-size:22px;font-weight:700}.kpi .d{font-size:12px}")
@@ -38,7 +40,7 @@ public static class OrgIndexRenderer
             .Append("a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}")
             .Append("</style>\n</head>\n<body>\n<div class=\"wrap\">\n");
 
-        b.Append(CultureInfo.InvariantCulture, $"<div class=\"hd\"><h1>{Html(title)}</h1><div>{s.Repos.Count} repositories &nbsp;|&nbsp; Generated {Html(s.GeneratedAt)} &nbsp;|&nbsp; Source {Html(s.Source)} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + ToolInfo.Version)}");
+        b.Append(CultureInfo.InvariantCulture, $"<div class=\"hd\"><h1>{Brand.HeaderIcon(32)}<span>{Html(title)}</span></h1><div>{s.Repos.Count} repositories &nbsp;|&nbsp; Generated {Html(s.GeneratedAt)} &nbsp;|&nbsp; Source {Html(s.Source)} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + ToolInfo.Version)}");
         if (prev is not null)
         {
             b.Append(CultureInfo.InvariantCulture, $" &nbsp;|&nbsp; Compared with run {Html(prev.Timestamp)}");
