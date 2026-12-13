@@ -1,21 +1,32 @@
 name: release
 
-# Tag push vX.Y.Z[-pre] -> build, test, self-scan, package, attest, draft GitHub release.
-# Publishing is opt-in per channel and never happens on workflow_dispatch:
+# Every push to main is released: ci/next-version.sh picks the next SemVer from the latest vX.Y.Z tag and the
+# Conventional Commits since it (feat -> minor, breaking -> minor while 0.x, else patch), then the workflow builds,
+# tests, self-scans, attests, and publishes GitHub release vX.Y.Z (creating the tag with GITHUB_TOKEN).
+# [skip release] in the head commit skips a push. A manually pushed vX.Y.Z[-pre] tag still releases that version.
+# workflow_dispatch: bump=dry-run (default) builds and uploads artifacts only; auto|patch|minor|major releases now.
+# Registry publishing stays opt-in per channel:
 #   NuGet.org  : repository variable NUGET_PUBLISH=true + environment "nuget-org" + secret NUGET_USER (trusted publishing, no API key)
 #   ghcr.io    : repository variable CONTAINER_PUBLISH=true (GITHUB_TOKEN, packages: write)
-# workflow_dispatch = dry run: builds and uploads artifacts only (no attestations, release or pushes).
 
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
   workflow_dispatch:
+    inputs:
+      bump:
+        description: dry-run builds artifacts only; the others publish a release now
+        type: choice
+        options: [dry-run, auto, patch, minor, major]
+        default: dry-run
 
 permissions:
   contents: read
 
+# One release at a time, in push order, so each run sees the tag the previous one created.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -28,18 +39,25 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
     steps:
-      - name: Version from tag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0     # tags and history for the version calculation
+      - name: Next version
         id: version
         shell: bash
         env:
+          EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          BUMP: ${{ inputs.bump }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          if [ "$REF_TYPE" = "tag" ]; then v="${REF_NAME#v}"; else v="0.0.0-ci.${RUN_NUMBER}"; fi
-          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then echo "::error::not a SemVer tag: $REF_NAME"; exit 1; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          ci/next-version.sh | tee -a "$GITHUB_OUTPUT"
+          { echo "### Release decision"; echo; ci/next-version.sh | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 
   # NativeAOT cannot cross-compile across operating systems, so the Windows binaries are built on Windows
   # (win-arm64 is cross-compiled with the MSVC ARM64 tools on the x64 runner) and handed to the build job.
@@ -145,7 +163,7 @@ jobs:
             || { echo "::error::$SBOM is not an attestable CycloneDX document"; exit 1; }
 
       - name: Attest build provenance
-        if: github.ref_type == 'tag'
+        if: needs.version.outputs.release == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
@@ -153,7 +171,7 @@ jobs:
             dist/bin/*
 
       - name: Attest SBOM
-        if: github.ref_type == 'tag'
+        if: needs.version.outputs.release == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: dist/nuget/*.nupkg
@@ -166,29 +184,31 @@ jobs:
           if-no-files-found: error
 
   github-release:
-    needs: build
-    if: github.ref_type == 'tag'
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write        # creates the vX.Y.Z tag (GITHUB_TOKEN tag pushes do not re-trigger workflows)
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
           path: dist
-      - name: Draft GitHub release (published manually after review)
+      - name: Publish GitHub release (creates the tag on this commit unless it was pushed)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          pre=""; case "$VERSION" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $pre --generate-notes --title "Tromba $VERSION" \
-            dist/nuget/* dist/bin/* dist/sbom/* dist/SHA256SUMS
+          flags=(--generate-notes --title "Tromba $VERSION")
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest) ;; esac
+          if [ "$REF_TYPE" = "tag" ]; then flags+=(--verify-tag); else flags+=(--target "$GITHUB_SHA"); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" dist/nuget/* dist/bin/* dist/sbom/* dist/SHA256SUMS
 
   nuget:
-    needs: build
-    if: github.ref_type == 'tag' && vars.NUGET_PUBLISH == 'true'
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true' && vars.NUGET_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment: nuget-org   # add required reviewers to make every push a manual approval
     permissions:
@@ -212,8 +232,8 @@ jobs:
         run: dotnet nuget push "dist/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
   container:
-    needs: build
-    if: github.ref_type == 'tag' && vars.CONTAINER_PUBLISH == 'true'
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true' && vars.CONTAINER_PUBLISH == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -224,7 +244,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -236,8 +255,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.tag }}
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
