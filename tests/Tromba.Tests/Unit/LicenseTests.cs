@@ -162,4 +162,17 @@ public sealed class LicenseTests
         var custom = "Proprietary Commercial License Agreement. All rights reserved by Example Corp. No redistribution permitted.";
         Assert.Null(LicenseTextClassifier.Identify(custom));
     }
+
+    [Theory]
+    [InlineData("MIT/X11", "MIT")]
+    [InlineData("Apache 2.0", "Apache-2.0")]
+    [InlineData("Apache License, Version 2.0", "Apache-2.0")]
+    [InlineData("BSD 3-Clause", "BSD-3-Clause")]
+    [InlineData("Simplified BSD", "BSD-2-Clause")]
+    [InlineData("GPLv3", "GPL-3.0-only")]
+    [InlineData("LGPLv2.1", "LGPL-2.1-only")]
+    [InlineData("MPL 2.0", "MPL-2.0")]
+    [InlineData("BSD", "BSD")] // ambiguous BSD is preserved, not guessed
+    public void Normalizes_legacy_npm_license_strings(string raw, string expected) =>
+        Assert.Equal(expected, LocalPackageMetadataReader.NormalizeLegacyLicense(raw));
 }

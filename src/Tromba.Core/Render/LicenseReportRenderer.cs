@@ -687,6 +687,26 @@ public static class LicenseReportRenderer
             }
         }
 
+        // For packages whose local LICENSE file was not on disk (e.g. lockfile-only / --fetch-metadata scans),
+        // group their canonical SPDX license URLs in an audit reference appendix.
+        var spdxRefs = ordered
+            .Where(p => string.IsNullOrWhiteSpace(p.LicenseText) && CanonicalLicenseUrl(p) is not null)
+            .GroupBy(p => (License: p.License, Url: CanonicalLicenseUrl(p)!))
+            .OrderBy(g => g.Key.License, StringComparer.Ordinal)
+            .ToList();
+        if (spdxRefs.Count > 0)
+        {
+            b.Append("\n============================================\n");
+            b.Append("APPENDIX: STANDARD LICENSE REFERENCES\n");
+            b.Append("============================================\n");
+            b.Append("Full license texts were not present on disk for the following packages (run 'npm install' / 'dotnet restore' before generating notices to embed upstream LICENSE files verbatim):\n\n");
+            foreach (var grp in spdxRefs)
+            {
+                var names = string.Join(", ", grp.Select(p => $"{TerminalText.Sanitize(p.Name)}@{TerminalText.Sanitize(p.ResolvedVersion)}"));
+                b.Append(CultureInfo.InvariantCulture, $"- {TerminalText.Sanitize(grp.Key.License)}: {grp.Key.Url}\n  Packages ({grp.Count()}): {names}\n");
+            }
+        }
+
         return b.ToString();
     }
 

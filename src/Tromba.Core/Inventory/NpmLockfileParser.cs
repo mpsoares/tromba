@@ -371,7 +371,9 @@ public static class NpmLockfileParser
             validNodes[k] = new GraphNode(k, canonical, version, alias, false, isDev, isOptional, [.. childKeys]);
 
             var hashes = PackageHashes.FromSri(entry.Integrity);
-            List<string> pkgDirs = [Path.GetFullPath(Path.Combine(projectDir, k.Replace('/', Path.DirectorySeparatorChar)))];
+            var exactDir = Path.GetFullPath(Path.Combine(projectDir, k.Replace('/', Path.DirectorySeparatorChar)));
+            var hoistedDir = Path.GetFullPath(Path.Combine(projectDir, "node_modules", canonical.Replace('/', Path.DirectorySeparatorChar)));
+            List<string> pkgDirs = string.Equals(exactDir, hoistedDir, StringComparison.Ordinal) ? [exactDir] : [exactDir, hoistedDir];
             if (matchedContexts.Count > 0)
             {
                 foreach (var ctx in matchedContexts)
@@ -606,6 +608,6 @@ public static class NpmLockfileParser
             System.Text.Json.JsonValueKind.Object => JsonUtil.Str(l, "type"),
             _ => null,
         };
-        return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+        return string.IsNullOrWhiteSpace(v) ? null : Engine.LocalPackageMetadataReader.NormalizeLegacyLicense(v);
     }
 }

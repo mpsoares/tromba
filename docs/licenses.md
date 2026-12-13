@@ -22,9 +22,9 @@ Tromba collects license expressions, authors, copyright notices, project/reposit
 1. **Lockfile metadata** (`package-lock.json` `license` fields).
 2. **Local package caches (zero network)**:
    - **NuGet**: `.nuspec` (`<license>`, `<licenseUrl>`, `<authors>`, `<owners>`, `<copyright>`, `<projectUrl>`, `<repository>`) plus packaged `LICENSE*` and `NOTICE*` files from `project.assets.json` package folders or the local NuGet global packages folder (`NUGET_PACKAGES` / `~/.nuget/packages`) for `packages.lock.json`.
-   - **npm / pnpm / Yarn**: `node_modules/<pkg>/package.json` (version-verified against the lockfile) plus packaged `LICENSE*` and `NOTICE*` files when present locally.
+   - **npm / pnpm / Yarn**: `node_modules/<pkg>/package.json` (version-verified against the lockfile, including `pnpm`'s `node_modules/.pnpm/` virtual store and nested Yarn/npm `node_modules`), Yarn Berry PnP archives (`.yarn/cache/*.zip`), plus packaged `LICENSE*` and `NOTICE*` files when present locally. Falls back to `contributors` / `maintainers` when `author` is omitted and normalizes common legacy npm strings (`Apache 2.0`, `MIT/X11`, `BSD 3-Clause`, `GPLv3`, etc.).
    - **License file classification**: When a package uses `<license type="file">` or omits an SPDX ID, Tromba conservatively matches unambiguous standard license texts (MIT, Apache-2.0, BSD-2/3-Clause, ISC, MPL-2.0, Unlicense, CC0-1.0, LGPL/GPL/AGPL) while leaving custom/proprietary texts flagged for manual review.
-3. **Opt-in registry metadata (`--fetch-metadata`)**: Queries `api.nuget.org` and `registry.npmjs.org` (cached with `--cache-dir`) only to fill gaps not resolved locally.
+3. **Opt-in registry metadata (`--fetch-metadata`)**: Queries `api.nuget.org` (V3 registration) and `registry.npmjs.org/<pkg>/<version>` (lightweight per-version endpoint, cached with `--cache-dir`) only to fill gaps not resolved locally.
 
 ## Output formats
 
@@ -34,7 +34,7 @@ Tromba collects license expressions, authors, copyright notices, project/reposit
 | `html` | Self-contained, script-free auditor dashboard: KPI cards, violations, compliance obligations, license distribution bars, approved exceptions sign-off table, complete package inventory, and assessed lockfile SHA-256 digests |
 | `markdown` (`md`) | Compliance audit document for wikis, release notes, or PR reviews |
 | `csv` | Full all-packages RFC 4180 spreadsheet with formula-injection protection (23 columns: license, tier, policy verdict, obligations, scope, authors, copyright, URLs, source, exceptions, projects) |
-| `notices` | `THIRD-PARTY-NOTICES` attribution file listing every component with author/copyright/URL, verbatim upstream `NOTICE` excerpts, and a SHA-256-deduplicated Appendix of full license texts |
+| `notices` | `THIRD-PARTY-NOTICES` attribution file listing every component with author/copyright/URL, verbatim upstream `NOTICE` excerpts, a SHA-256-deduplicated Appendix of local license texts, and a Standard License References appendix for packages without local license files on disk |
 | `json` | Machine-readable `tromba-licenses/1` report (add `--include-license-texts` to embed raw license/notice text) |
 
 ## Compliance obligations

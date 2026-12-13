@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Tromba.Cli;
 using Tromba.Scanning;
@@ -378,5 +379,206 @@ public sealed class LicenseCommandTests
         Assert.Equal(2, (await Run(null, "licenses", "--format", "xml")).ExitCode);
         Assert.Equal(2, (await Run(null, "licenses", Path.Combine(TestSupport.NewTempDir(), "missing"))).ExitCode);
         Assert.Equal(2, (await Run(null, "licenses", TestSupport.NewTempDir())).ExitCode);
+    }
+
+    [Fact]
+    public async Task Pnpm_virtual_store_resolves_transitive_scoped_and_unscoped_packages_offline()
+    {
+        var dir = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"app","dependencies":{"direct-pkg":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "pnpm-lock.yaml"), """
+            lockfileVersion: '9.0'
+            importers:
+              .:
+                dependencies:
+                  direct-pkg: { specifier: 1.0.0, version: 1.0.0 }
+            packages:
+              direct-pkg@1.0.0: {}
+              '@acme/trans@2.0.0': {}
+              leaf@1.5.0: {}
+            snapshots:
+              direct-pkg@1.0.0:
+                dependencies:
+                  '@acme/trans': 2.0.0
+                  leaf: 1.5.0
+              '@acme/trans@2.0.0': {}
+              leaf@1.5.0: {}
+            """);
+
+        // Transitive packages live ONLY in node_modules/.pnpm (not symlinked at top-level node_modules).
+        var scopedStore = Path.Combine(dir, "node_modules", ".pnpm", "@acme+trans@2.0.0_react@18.2.0", "node_modules", "@acme", "trans");
+        Directory.CreateDirectory(scopedStore);
+        File.WriteAllText(Path.Combine(scopedStore, "package.json"), """
+            {
+              "name": "@acme/trans",
+              "version": "2.0.0",
+              "license": "Apache 2.0",
+              "contributors": [{ "name": "Alice" }, { "name": "Bob" }]
+            }
+            """);
+        File.WriteAllText(Path.Combine(scopedStore, "NOTICE"), "Acme Transitive Notice");
+
+        var leafStore = Path.Combine(dir, "node_modules", ".pnpm", "leaf@1.5.0", "node_modules", "leaf");
+        Directory.CreateDirectory(leafStore);
+        File.WriteAllText(Path.Combine(leafStore, "package.json"), """
+            {
+              "name": "leaf",
+              "version": "1.5.0",
+              "license": "MIT/X11",
+              "maintainers": [{ "name": "Leaf Team" }]
+            }
+            """);
+
+        var r = await Run(null, "licenses", dir, "--format", "json", "--include-license-texts");
+        Assert.Equal(0, r.ExitCode);
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var pkgs = doc.RootElement.GetProperty("packages").EnumerateArray().ToDictionary(p => p.GetProperty("name").GetString()!);
+
+        var trans = pkgs["@acme/trans"];
+        Assert.Equal("Apache-2.0", trans.GetProperty("license").GetString());
+        Assert.Equal("node_modules", trans.GetProperty("licenseSource").GetString());
+        Assert.Equal("Alice, Bob", trans.GetProperty("authors").GetString());
+        Assert.Equal("Acme Transitive Notice", trans.GetProperty("noticeText").GetString());
+
+        var leaf = pkgs["leaf"];
+        Assert.Equal("MIT", leaf.GetProperty("license").GetString());
+        Assert.Equal("Leaf Team", leaf.GetProperty("authors").GetString());
+    }
+
+    [Fact]
+    public async Task Yarn_berry_pnp_reads_metadata_and_license_files_from_yarn_cache_zip_offline()
+    {
+        var dir = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"berry-app","dependencies":{"@acme/widget":"^1.4.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "yarn.lock"), """
+            __metadata:
+              version: 8
+
+            "@acme/widget@npm:^1.4.0":
+              version: 1.4.0
+              resolution: "@acme/widget@npm:1.4.0"
+            """);
+
+        var cacheDir = Path.Combine(dir, ".yarn", "cache");
+        Directory.CreateDirectory(cacheDir);
+        var zipPath = Path.Combine(cacheDir, "@acme-widget-npm-1.4.0-abcdef1234-10c0.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            static void AddText(ZipArchive z, string path, string text)
+            {
+                var entry = z.CreateEntry(path);
+                using var w = new StreamWriter(entry.Open());
+                w.Write(text);
+            }
+
+            AddText(zip, "node_modules/@acme/widget/package.json", """
+                {
+                  "name": "@acme/widget",
+                  "version": "1.4.0",
+                  "license": "BSD 3-Clause",
+                  "author": { "name": "Widget Labs" },
+                  "homepage": "https://widget.example"
+                }
+                """);
+            AddText(zip, "node_modules/@acme/widget/LICENSE", MitText);
+            AddText(zip, "node_modules/@acme/widget/NOTICE.txt", "Widget Labs Attribution Notice");
+        }
+
+        var r = await Run(null, "licenses", dir, "--format", "json", "--include-license-texts");
+        Assert.Equal(0, r.ExitCode);
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var pkg = Assert.Single(doc.RootElement.GetProperty("packages").EnumerateArray());
+        Assert.Equal("@acme/widget", pkg.GetProperty("name").GetString());
+        Assert.Equal("BSD-3-Clause", pkg.GetProperty("license").GetString());
+        Assert.Equal("yarn-cache", pkg.GetProperty("licenseSource").GetString());
+        Assert.Equal("Widget Labs", pkg.GetProperty("authors").GetString());
+        Assert.Equal("https://widget.example", pkg.GetProperty("projectUrl").GetString());
+        Assert.Equal("Widget Labs Attribution Notice", pkg.GetProperty("noticeText").GetString());
+    }
+
+    [Fact]
+    public async Task Yarn_classic_nested_node_modules_matches_exact_version()
+    {
+        var dir = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"yarn-app","dependencies":{"parent":"1.0.0","debug":"4.3.1"}}""");
+        File.WriteAllText(Path.Combine(dir, "yarn.lock"), """
+            # yarn lockfile v1
+
+            parent@1.0.0:
+              version "1.0.0"
+              dependencies:
+                debug "3.2.7"
+
+            debug@4.3.1:
+              version "4.3.1"
+
+            debug@3.2.7:
+              version "3.2.7"
+            """);
+
+        // Top-level has debug@4.3.1 (MIT); parent's nested node_modules has debug@3.2.7 (ISC).
+        var topDebug = Path.Combine(dir, "node_modules", "debug");
+        Directory.CreateDirectory(topDebug);
+        File.WriteAllText(Path.Combine(topDebug, "package.json"), """{"name":"debug","version":"4.3.1","license":"MIT"}""");
+
+        var nestedDebug = Path.Combine(dir, "node_modules", "parent", "node_modules", "debug");
+        Directory.CreateDirectory(nestedDebug);
+        File.WriteAllText(Path.Combine(nestedDebug, "package.json"), """{"name":"debug","version":"3.2.7","license":"ISC","author":"Nested Author"}""");
+
+        var r = await Run(null, "licenses", dir, "--format", "json");
+        Assert.Equal(0, r.ExitCode);
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var byVer = doc.RootElement.GetProperty("packages").EnumerateArray()
+            .Where(p => p.GetProperty("name").GetString() == "debug")
+            .ToDictionary(p => p.GetProperty("resolvedVersion").GetString()!);
+
+        Assert.Equal("MIT", byVer["4.3.1"].GetProperty("license").GetString());
+        Assert.Equal("ISC", byVer["3.2.7"].GetProperty("license").GetString());
+        Assert.Equal("Nested Author", byVer["3.2.7"].GetProperty("authors").GetString());
+    }
+
+    [Fact]
+    public async Task Fetch_metadata_uses_lightweight_npm_version_endpoint_and_emits_spdx_reference_appendix()
+    {
+        var dir = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"app","dependencies":{"@babel/core":"7.22.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "pnpm-lock.yaml"), """
+            lockfileVersion: '9.0'
+            importers:
+              .:
+                dependencies:
+                  '@babel/core': { specifier: 7.22.0, version: 7.22.0 }
+            packages:
+              '@babel/core@7.22.0': {}
+            snapshots:
+              '@babel/core@7.22.0': {}
+            """);
+
+        var requestedPaths = new List<string>();
+        var mock = new MockHttpHandler(req =>
+        {
+            requestedPaths.Add(req.Uri.AbsolutePath);
+            if (req.Uri.AbsolutePath == "/@babel/core/7.22.0")
+            {
+                return MockHttpHandler.Json("""
+                    {
+                      "name": "@babel/core",
+                      "version": "7.22.0",
+                      "license": "MIT",
+                      "maintainers": [{ "name": "Babel Team" }],
+                      "homepage": "https://babel.dev"
+                    }
+                    """);
+            }
+
+            throw new InvalidOperationException("unexpected path " + req.Uri.AbsolutePath);
+        });
+
+        var r = await Run(mock, "licenses", dir, "--fetch-metadata", "--format", "notices");
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(["/@babel/core/7.22.0"], requestedPaths);
+        Assert.Contains("Author(s):  Babel Team", r.Stdout, StringComparison.Ordinal);
+        Assert.Contains("APPENDIX: STANDARD LICENSE REFERENCES", r.Stdout, StringComparison.Ordinal);
+        Assert.Contains("https://spdx.org/licenses/MIT.html", r.Stdout, StringComparison.Ordinal);
     }
 }
