@@ -14,6 +14,7 @@ public static class NpmLockfileParser
         public string Name = "";
         public string Version = "";
         public string Resolved = "";
+        public string Integrity = "";
         public bool Link;
         public bool Dev;
         public bool Optional;
@@ -83,6 +84,7 @@ public static class NpmLockfileParser
                     Name = JsonUtil.Str(p.Value, "name"),
                     Version = JsonUtil.Str(p.Value, "version"),
                     Resolved = JsonUtil.Str(p.Value, "resolved"),
+                    Integrity = JsonUtil.Str(p.Value, "integrity"),
                     Link = JsonUtil.Bool(p.Value, "link"),
                     Dev = JsonUtil.Bool(p.Value, "dev"),
                     Optional = JsonUtil.Bool(p.Value, "optional"),
@@ -257,6 +259,7 @@ public static class NpmLockfileParser
             }
         }
 
+        var validNodes = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
         foreach (var k in keys)
         {
             if (k.Length == 0)
@@ -352,7 +355,22 @@ public static class NpmLockfileParser
             var isDev = entry.Dev;
             var isOptional = entry.Optional || entry.DevOptional;
             var version = entry.Version.Trim();
+            var childKeys = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var dep in ChildDepNames(k))
+            {
+                var ck = ResolveChildKey(k, dep, pkgs);
+                if (ck is not null && pkgs.TryGetValue(ck, out var ce) && !ce.Link && ck != k)
+                {
+                    if (!ck.Contains("node_modules/", StringComparison.Ordinal) || ce.Version.Trim().Length > 0)
+                    {
+                        childKeys.Add(ck);
+                    }
+                }
+            }
 
+            validNodes[k] = new GraphNode(k, canonical, version, alias, false, isDev, isOptional, [.. childKeys]);
+
+            var hashes = PackageHashes.FromSri(entry.Integrity);
             if (matchedContexts.Count > 0)
             {
                 foreach (var ctx in matchedContexts)
@@ -366,6 +384,7 @@ public static class NpmLockfileParser
                         IsDev = !prod && isDev, IsOptional = !prod && isOptional,
                         Dependencies = resolvedDeps,
                         RawLicense = entry.License,
+                        Hashes = hashes,
                     });
                 }
             }
@@ -380,7 +399,97 @@ public static class NpmLockfileParser
                     DependencyPath = paths.TryGetValue(k, out var p) ? [.. p] : null,
                     Dependencies = resolvedDeps,
                     RawLicense = entry.License,
+                    Hashes = hashes,
                 });
+            }
+        }
+
+        // Export one ContextGraph per workspace context (root "." + each workspace) for `tromba why` and TUI.
+        var graphRoots = new List<(string Ctx, string Key, string Label)> { (".", "", rootLabel) };
+        foreach (var ws in wsContexts)
+        {
+            graphRoots.Add((ws, ws, ws));
+        }
+
+        var reachedNpm = new HashSet<string>(StringComparer.Ordinal);
+        ContextGraph? npmRootGraph = null;
+        foreach (var (ctx, startKey, label) in graphRoots)
+        {
+            var g = new ContextGraph
+            {
+                Ecosystem = Ecosystems.Npm,
+                ProjectPath = projectDisplayPath,
+                Context = ctx,
+                InventoryPath = inventoryDisplayPath,
+                RootLabel = label,
+            };
+
+            List<string> ResolvedChildrenOf(string parentKey)
+            {
+                var kids = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var dep in ChildDepNames(parentKey))
+                {
+                    var ck = ResolveChildKey(parentKey, dep, pkgs);
+                    if (ck is null || ck == parentKey)
+                    {
+                        continue;
+                    }
+
+                    if (validNodes.ContainsKey(ck) || (ck.Length > 0 && !ck.Contains("node_modules/", StringComparison.Ordinal) && pkgs.TryGetValue(ck, out var we) && !we.Link))
+                    {
+                        kids.Add(ck);
+                    }
+                }
+
+                return [.. kids];
+            }
+
+            var directKids = ResolvedChildrenOf(startKey);
+            g.Roots.AddRange(directKids);
+            var bfs = new Queue<string>(directKids);
+            var visited = new HashSet<string>(directKids, StringComparer.Ordinal);
+            while (bfs.Count > 0)
+            {
+                var cur = bfs.Dequeue();
+                if (validNodes.TryGetValue(cur, out var gn))
+                {
+                    reachedNpm.Add(cur);
+                    var filtered = gn.Children.Where(c => validNodes.ContainsKey(c) || (c.Length > 0 && !c.Contains("node_modules/", StringComparison.Ordinal) && pkgs.ContainsKey(c))).ToList();
+                    g.Nodes[cur] = gn with { Children = filtered };
+                    foreach (var c in filtered)
+                    {
+                        if (visited.Add(c)) bfs.Enqueue(c);
+                    }
+                }
+                else if (cur.Length > 0 && !cur.Contains("node_modules/", StringComparison.Ordinal) && pkgs.ContainsKey(cur))
+                {
+                    var wsName = FileUtil.ToSlash(cur).TrimEnd('/');
+                    var wsKids = ResolvedChildrenOf(cur);
+                    g.Nodes[cur] = new GraphNode(cur, wsName, "", null, true, null, null, wsKids);
+                    foreach (var c in wsKids)
+                    {
+                        if (visited.Add(c)) bfs.Enqueue(c);
+                    }
+                }
+            }
+
+            if (ctx == ".")
+            {
+                npmRootGraph = g;
+            }
+
+            res.Graphs.Add(g);
+        }
+
+        if (npmRootGraph is not null)
+        {
+            foreach (var (k, gn) in validNodes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                if (!reachedNpm.Contains(k))
+                {
+                    var filtered = gn.Children.Where(validNodes.ContainsKey).ToList();
+                    npmRootGraph.Nodes[k] = gn with { Children = filtered };
+                }
             }
         }
 

@@ -23,6 +23,7 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
         public required string Name { get; init; }
         public required string Version { get; init; }
         public string? Alias { get; set; }
+        public List<ComponentHash>? Hashes { get; set; }
         public SortedSet<string> Deps { get; } = new(StringComparer.Ordinal);
         public SortedSet<string> OptionalDeps { get; } = new(StringComparer.Ordinal);
     }
@@ -167,6 +168,7 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
                         IsDev = d.Kind != DepKind.Prod && isDev,
                         IsOptional = d.Kind != DepKind.Prod && (isOptional || (d.Kind == DepKind.Optional && !requiredProd.Contains(p.Key))) && !(d.Kind == DepKind.Dev && required.Contains(p.Key)),
                         Dependencies = resolvedDeps,
+                        Hashes = p.Hashes,
                     });
                 }
 
@@ -182,7 +184,63 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
                 IsDev = isDev, IsOptional = isOptional,
                 DependencyPath = hasPath ? [.. chain.Path] : null,
                 Dependencies = resolvedDeps,
+                Hashes = p.Hashes,
             });
+        }
+
+        // Export one full ContextGraph per workspace context for `tromba why` and TUI dependency-path exploration.
+        var reachedAnywhere = new HashSet<string>(StringComparer.Ordinal);
+        ContextGraph? rootGraph = null;
+        foreach (var (ctx, directs) in _directs)
+        {
+            var roots = directs.Where(d => d.Key is not null && _packages.ContainsKey(d.Key))
+                .Select(d => d.Key!)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            var reachable = Reach(roots, followOptional: true);
+            reachedAnywhere.UnionWith(reachable);
+            var g = new ContextGraph
+            {
+                Ecosystem = Ecosystems.Npm,
+                ProjectPath = projectDisplayPath,
+                Context = ctx,
+                InventoryPath = inventoryDisplayPath,
+                RootLabel = ctx == "." ? rootLabel : ctx,
+            };
+            g.Roots.AddRange(roots);
+            foreach (var key in reachable.Order(StringComparer.Ordinal))
+            {
+                var p = _packages[key];
+                var dev = !anyProd.Contains(p.Key);
+                var opt = dev ? !required.Contains(p.Key) : !requiredProd.Contains(p.Key);
+                var kids = p.Deps.Concat(p.OptionalDeps).Distinct(StringComparer.Ordinal).Where(_packages.ContainsKey).Order(StringComparer.Ordinal).ToList();
+                g.Nodes[p.Key] = new GraphNode(p.Key, p.Name, p.Version, p.Alias, false, dev, opt, kids);
+            }
+
+            if (ctx == ".")
+            {
+                rootGraph = g;
+            }
+
+            res.Graphs.Add(g);
+        }
+
+        // Include any unreached lockfile packages on the root graph so `why` still finds them (reporting 0 root paths).
+        if (rootGraph is not null)
+        {
+            foreach (var p in _packages.Values.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                if (reachedAnywhere.Contains(p.Key))
+                {
+                    continue;
+                }
+
+                var dev = !anyProd.Contains(p.Key);
+                var opt = dev ? !required.Contains(p.Key) : !requiredProd.Contains(p.Key);
+                var kids = p.Deps.Concat(p.OptionalDeps).Distinct(StringComparer.Ordinal).Where(_packages.ContainsKey).Order(StringComparer.Ordinal).ToList();
+                rootGraph.Nodes[p.Key] = new GraphNode(p.Key, p.Name, p.Version, p.Alias, false, dev, opt, kids);
+            }
         }
     }
 

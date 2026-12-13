@@ -566,4 +566,51 @@ public sealed class TuiTests
         Assert.Equal(0, r.Code);
         Assert.Contains("GHSA-ghhp-997w-qr28", r.Stdout, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Why_screen_opens_from_results_and_detail_and_toggles_tree_and_paths()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('/'));
+        Type(app, "System.Text.Encodings.Web");
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Single(app.PackageGroups);
+
+        // Press 'y' directly on Results to inspect all paths introducing System.Text.Encodings.Web.
+        app.HandleKey(C('y'));
+        Assert.Equal(TuiScreen.Why, app.Screen);
+        Assert.True(app.WhyTreeMode);
+        Assert.NotNull(app.WhyReport);
+        Assert.True(app.WhyReport!.Found);
+
+        var treeText = string.Join("\n", app.WhyLines(120));
+        Assert.Contains("System.Text.Encodings.Web@4.5.0", treeText, StringComparison.Ordinal);
+        Assert.Contains("Direct introducers: Acme.Http@1.0.0", treeText, StringComparison.Ordinal);
+        Assert.Contains("Cycle.A@1.0.0", treeText, StringComparison.Ordinal);
+        Assert.Contains("Cycle.B@1.0.0", treeText, StringComparison.Ordinal);
+
+        // Press 'm' to switch from tree to flat numbered paths.
+        app.HandleKey(C('m'));
+        Assert.False(app.WhyTreeMode);
+        var pathsText = string.Join("\n", app.WhyLines(120));
+        Assert.Contains("Api.csproj -> Acme.Http@1.0.0 -> System.Text.Encodings.Web@4.5.0", pathsText, StringComparison.Ordinal);
+        Assert.Contains("Api.csproj -> Acme.Http@1.0.0 -> Cycle.A@1.0.0 -> Cycle.B@1.0.0 -> System.Text.Encodings.Web@4.5.0", pathsText, StringComparison.Ordinal);
+
+        // Press 'a' to toggle all-versions scope, then Esc returns to Results.
+        app.HandleKey(C('a'));
+        Assert.True(app.WhyAllVersions);
+        app.HandleKey(K(ConsoleKey.Escape));
+        Assert.Equal(TuiScreen.Results, app.Screen);
+
+        // Open Detail: should show the multi-path hint and open Why via 'y', returning to Detail on Esc.
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Equal(TuiScreen.Detail, app.Screen);
+        var detailText = string.Join("\n", app.DetailLines(app.DetailItem, 120));
+        Assert.Contains("press y for full tree", detailText, StringComparison.Ordinal);
+
+        app.HandleKey(C('y'));
+        Assert.Equal(TuiScreen.Why, app.Screen);
+        app.HandleKey(K(ConsoleKey.Escape));
+        Assert.Equal(TuiScreen.Detail, app.Screen);
+    }
 }

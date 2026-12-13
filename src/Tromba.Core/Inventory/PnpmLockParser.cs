@@ -48,6 +48,7 @@ public static class PnpmLockParser
         var meta = root["packages"] as YamlMapping;
         var graph = major >= 9 ? root["snapshots"] as YamlMapping : meta;
         var nonRegistry = new Dictionary<string, string>(StringComparer.Ordinal); // canonical key -> reason
+        var integrityByKey = new Dictionary<string, List<ComponentHash>>(StringComparer.Ordinal);
         if (meta is not null)
         {
             foreach (var (k, v) in meta.Entries)
@@ -60,11 +61,12 @@ public static class PnpmLockParser
                 var resolution = (v as YamlMapping)?["resolution"] as YamlMapping;
                 var type = Str(resolution?["type"]);
                 var tarball = Str(resolution?["tarball"]);
+                var integrity = Str(resolution?["integrity"]);
                 var reason = type switch
                 {
                     "git" => "ambiguous git dependency origin; skipped advisory query",
                     "directory" => "ambiguous file: dependency origin; skipped advisory query",
-                    _ when tarball is not null && Str(resolution?["integrity"]) is null && !LooksLikeVersion(id.Version) => "ambiguous direct HTTP(S) tarball dependency origin; skipped advisory query",
+                    _ when tarball is not null && integrity is null && !LooksLikeVersion(id.Version) => "ambiguous direct HTTP(S) tarball dependency origin; skipped advisory query",
                     _ when !LooksLikeVersion(id.Version) => "non-registry pnpm package origin; skipped advisory query",
                     _ => null,
                 };
@@ -72,6 +74,10 @@ public static class PnpmLockParser
                 {
                     nonRegistry[id.Key] = reason;
                     builder.AddUnresolved(Str((v as YamlMapping)?["name"]) ?? id.Name, k.Value, reason);
+                }
+                else if (PackageHashes.FromSri(integrity) is { } parsedHashes)
+                {
+                    integrityByKey[id.Key] = PackageHashes.Merge(integrityByKey.GetValueOrDefault(id.Key), parsedHashes)!;
                 }
             }
         }
@@ -225,6 +231,16 @@ public static class PnpmLockParser
                         }
                     }
                 }
+            }
+        }
+
+        foreach (var (key, hashes) in integrityByKey)
+        {
+            var at = key.LastIndexOf('@');
+            if (at > 0 && builder.Contains(key))
+            {
+                var p = builder.GetOrAdd(key[..at], key[(at + 1)..]);
+                p.Hashes = PackageHashes.Merge(p.Hashes, hashes);
             }
         }
 

@@ -16,7 +16,7 @@ Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn)
 - Optional CISA KEV and FIRST EPSS enrichment, license policy, package-health signals, static reachability.
 - 9 report formats: `table`, `json`, `markdown`, `action-md`, `pr-comment`, `html`, `sarif`, `csv`, `cyclonedx-json`.
 - Baselines (gate only on new findings), time-bounded suppressions, repository config file.
-- `tromba fix` plans and applies version upgrades; `tromba org` scans many repositories into one dashboard.
+- `tromba fix` plans and applies version upgrades; `tromba why` traces every dependency path introducing a package; `tromba org` scans many repositories into one dashboard.
 
 ## Install
 
@@ -99,7 +99,8 @@ tromba init
 | HTML remediation plan | `tromba scan . --format html --output tromba.html` |
 | JSON + SARIF + PR comment from one scan | `tromba scan . --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md` |
 | One work-item report per service | `tromba scan . --split-by service --output-dir reports` |
-| SBOM | `tromba scan . --format cyclonedx-json --output sbom.cdx.json` |
+| SBOM + VEX | `tromba scan . --format cyclonedx-json --output sbom.cdx.json` |
+| Why is a package installed? (all dependency paths, offline) | `tromba why System.Text.Encodings.Web .` |
 | Save a baseline, then gate only on new findings | `tromba scan . --format json --output base.json` then `tromba scan . --baseline base.json --fail-on-new-only` |
 | License gate | `tromba scan . --fail-on-license strong-copyleft,unknown --deny-license AGPL-3.0-only` |
 | Supply-chain signals | `tromba scan . --health all --fail-on-health malicious,deprecated` |
@@ -211,7 +212,7 @@ SARIF results point at the line to edit (`PackageReference` in the `.csproj`, `P
 | `html` | self-contained remediation plan (no scripts) |
 | `sarif` | SARIF 2.1.0 for code scanning |
 | `csv` | spreadsheet export |
-| `cyclonedx-json` (`cyclonedx`) | CycloneDX 1.5 SBOM of every resolved component |
+| `cyclonedx-json` (`cyclonedx`) | CycloneDX 1.5 SBOM + embedded VEX of every resolved component (hashes, dependency edges, vulnerabilities, reachability/suppression analysis) |
 
 Details, split reports and the JSON report schema: [docs/output-formats.md](https://github.com/mpsoares/tromba/blob/main/docs/output-formats.md).
 

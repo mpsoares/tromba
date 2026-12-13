@@ -556,4 +556,174 @@ public sealed class RendererTests
         var eff = ArgParser.Parse(["scan", "--split-by", "package", "--output-dir", "x"]).Options.ToEffectiveOptions();
         Assert.Equal(("x", "package"), (eff.OutputDir, eff.SplitBy));
     }
+
+    [Fact]
+    public async Task CycloneDx_emits_validated_component_hashes_across_lockfiles()
+    {
+        var sha512Bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+        var sha512B64 = Convert.ToBase64String(sha512Bytes);
+        var sha512Hex = Convert.ToHexStringLower(sha512Bytes);
+        var sha256Bytes = Enumerable.Range(100, 32).Select(i => (byte)i).ToArray();
+        var sha256B64 = Convert.ToBase64String(sha256Bytes);
+        var sha256Hex = Convert.ToHexStringLower(sha256Bytes);
+
+        // Unit checks for PackageHashes validation.
+        Assert.Null(Tromba.Inventory.PackageHashes.FromNuGetSha512("x")); // placeholder rejected
+        Assert.Null(Tromba.Inventory.PackageHashes.FromSri("sha512-notvalid!!"));
+        Assert.Equal(
+            [new ComponentHash("SHA-256", sha256Hex), new ComponentHash("SHA-512", sha512Hex)],
+            Tromba.Inventory.PackageHashes.FromSri($"sha512-{sha512B64}?opt=1 sha256-{sha256B64}"));
+
+        // Integration: NuGet project.assets.json sha512, npm SRI integrity, pnpm integrity, Yarn classic #sha1 fragment.
+        var dir = TestSupport.NewTempDir();
+        Directory.CreateDirectory(Path.Combine(dir, "dotnet", "obj"));
+        File.WriteAllText(Path.Combine(dir, "dotnet", "App.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        File.WriteAllText(Path.Combine(dir, "dotnet", "obj", "project.assets.json"), $$"""
+            {
+              "version": 3,
+              "targets": { ".NETCoreApp,Version=v10.0": { "Foo/1.0.0": { "type": "package" } } },
+              "libraries": { "Foo/1.0.0": { "type": "package", "sha512": "{{sha512B64}}" } },
+              "projectFileDependencyGroups": { "net10.0": ["Foo >= 1.0.0"] },
+              "project": { "frameworks": { "net10.0": { "targetAlias": "net10.0", "dependencies": { "Foo": {} } } } }
+            }
+            """);
+
+        Directory.CreateDirectory(Path.Combine(dir, "npm-app"));
+        File.WriteAllText(Path.Combine(dir, "npm-app", "package.json"), """{"name":"a","dependencies":{"bar":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "npm-app", "package-lock.json"), $$"""
+            {
+              "lockfileVersion": 3,
+              "packages": {
+                "": { "dependencies": { "bar": "1.0.0" } },
+                "node_modules/bar": { "version": "1.0.0", "integrity": "sha512-{{sha512B64}} sha256-{{sha256B64}}" }
+              }
+            }
+            """);
+
+        Directory.CreateDirectory(Path.Combine(dir, "pnpm-app"));
+        File.WriteAllText(Path.Combine(dir, "pnpm-app", "package.json"), """{"name":"p","dependencies":{"baz":"2.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "pnpm-app", "pnpm-lock.yaml"), $$"""
+            lockfileVersion: '9.0'
+            importers:
+              .:
+                dependencies:
+                  baz: { specifier: 2.0.0, version: 2.0.0 }
+            packages:
+              baz@2.0.0:
+                resolution: { integrity: sha512-{{sha512B64}} }
+            snapshots:
+              baz@2.0.0: {}
+            """);
+
+        Directory.CreateDirectory(Path.Combine(dir, "yarn-app"));
+        File.WriteAllText(Path.Combine(dir, "yarn-app", "package.json"), """{"name":"y","dependencies":{"is-number":"7.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "yarn-app", "yarn.lock"), """
+            # yarn lockfile v1
+
+            is-number@7.0.0:
+              version "7.0.0"
+              resolved "https://registry.yarnpkg.com/is-number/-/is-number-7.0.0.tgz#7535345b896734d5f80c4d06c50955527a14f12b"
+            """);
+
+        var r = await Run(null, "scan", dir, "--source", Src, "--enrich", "none", "--format", "cyclonedx", "--fail-on", "none");
+        Assert.Equal(0, r.ExitCode);
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var root = doc.RootElement;
+        Assert.False(root.TryGetProperty("vulnerabilities", out _)); // clean scan omits vulnerabilities
+
+        var comps = root.GetProperty("components").EnumerateArray().ToDictionary(c => c.GetProperty("purl").GetString()!);
+        var fooHashes = comps["pkg:nuget/Foo@1.0.0"].GetProperty("hashes").EnumerateArray().Select(h => (h.GetProperty("alg").GetString(), h.GetProperty("content").GetString())).ToList();
+        Assert.Equal([( "SHA-512", sha512Hex )], fooHashes);
+
+        var barHashes = comps["pkg:npm/bar@1.0.0"].GetProperty("hashes").EnumerateArray().Select(h => (h.GetProperty("alg").GetString(), h.GetProperty("content").GetString())).ToList();
+        Assert.Equal([( "SHA-256", sha256Hex ), ( "SHA-512", sha512Hex )], barHashes);
+
+        var bazHashes = comps["pkg:npm/baz@2.0.0"].GetProperty("hashes").EnumerateArray().Select(h => (h.GetProperty("alg").GetString(), h.GetProperty("content").GetString())).ToList();
+        Assert.Equal([( "SHA-512", sha512Hex )], bazHashes);
+
+        var yarnHashes = comps["pkg:npm/is-number@7.0.0"].GetProperty("hashes").EnumerateArray().Select(h => (h.GetProperty("alg").GetString(), h.GetProperty("content").GetString())).ToList();
+        Assert.Equal([( "SHA-1", "7535345b896734d5f80c4d06c50955527a14f12b" )], yarnHashes);
+
+        // Mixed fixture: synthetic Worker/packages.lock.json contentHash="x" is ignored, while yarn-app SHA-1 is emitted.
+        var mixed = await Offline(CleanRepo(), "cyclonedx");
+        using var mdoc = JsonDocument.Parse(mixed.Stdout);
+        var mComps = mdoc.RootElement.GetProperty("components").EnumerateArray().ToDictionary(c => c.GetProperty("purl").GetString()!);
+        Assert.False(mComps["pkg:nuget/Acme.Http@1.0.0"].TryGetProperty("hashes", out _));
+        Assert.True(mComps["pkg:npm/is-number@7.0.0"].TryGetProperty("hashes", out _));
+    }
+
+    [Fact]
+    public async Task CycloneDx_emits_vex_vulnerabilities_for_active_suppressed_and_reachability_states()
+    {
+        var repo = CleanRepo();
+        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+            suppressions:
+              - id: GHSA-5crp-9r3c-p9vr
+                package: nuget:Newtonsoft.Json
+                reason: "Mitigated by input size limits"
+                author: "sec@example.com"
+                expires: "2027-01-01"
+            """);
+
+        var r = await Run(Intel(), "scan", repo, "--source", Src, "--enrich", "all", "--format", "cyclonedx", "--fail-on", "none");
+        Assert.Equal(0, r.ExitCode);
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var root = doc.RootElement;
+        var compRefs = root.GetProperty("components").EnumerateArray().Select(c => c.GetProperty("bom-ref").GetString()!).ToHashSet(StringComparer.Ordinal);
+        var vulns = root.GetProperty("vulnerabilities").EnumerateArray().ToList();
+        Assert.Equal(8, vulns.Count); // 7 active + 1 suppressed
+
+        // Every affects[].ref resolves to a component bom-ref and carries version status.
+        foreach (var v in vulns)
+        {
+            foreach (var a in v.GetProperty("affects").EnumerateArray())
+            {
+                Assert.Contains(a.GetProperty("ref").GetString()!, compRefs);
+                Assert.Equal("affected", a.GetProperty("versions")[0].GetProperty("status").GetString());
+            }
+        }
+
+        // Suppressed finding gets VEX not_affected + audit detail + tromba:suppressed properties.
+        var suppressed = vulns.Single(v => v.GetProperty("id").GetString() == "GHSA-5crp-9r3c-p9vr");
+        var supAnalysis = suppressed.GetProperty("analysis");
+        Assert.Equal("not_affected", supAnalysis.GetProperty("state").GetString());
+        Assert.Contains("2027-01-01", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains("sec@example.com", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Mitigated by input size limits", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains(suppressed.GetProperty("properties").EnumerateArray(), p => p.GetProperty("name").GetString() == "tromba:suppressed" && p.GetProperty("value").GetString() == "true");
+
+        // Active KEV + EPSS finding gets rating, recommendation, and threat-intel properties.
+        var lodash = vulns.Single(v => v.GetProperty("id").GetString() == "GHSA-35jh-r3h4-6jhm");
+        Assert.Equal("Upgrade to >= 4.17.21", lodash.GetProperty("recommendation").GetString());
+        Assert.Contains(lodash.GetProperty("properties").EnumerateArray(), p => p.GetProperty("name").GetString() == "tromba:kev" && p.GetProperty("value").GetString() == "true");
+        Assert.Contains(lodash.GetProperty("properties").EnumerateArray(), p => p.GetProperty("name").GetString() == "tromba:epss" && p.GetProperty("value").GetString() == "0.5");
+
+        // Reachability VEX mapping: unreachable -> not_affected/code_not_reachable, reachable -> exploitable,
+        // package-reachable -> in_triage, unreachable+KEV -> conservative in_triage.
+        var outcome = await Scan(CleanRepo(), Src);
+        var findings = outcome.Report.Findings;
+        findings[0].Reachability = new ReachabilityInfo { Status = ReachabilityStatuses.Unreachable, Level = ReachabilityLevels.Package, Evidence = ["no IL ref"] };
+        findings[1].Reachability = new ReachabilityInfo { Status = ReachabilityStatuses.Unreachable, Level = ReachabilityLevels.Package, Evidence = ["no IL ref"] };
+        findings[1].ThreatIntel = new ThreatIntel { KnownExploited = true };
+        findings[2].Reachability = new ReachabilityInfo { Status = ReachabilityStatuses.Reachable, Level = ReachabilityLevels.Symbol, Evidence = ["App.Main -> Vuln.Call"] };
+        findings[3].Reachability = new ReachabilityInfo { Status = ReachabilityStatuses.PackageReachable, Level = ReachabilityLevels.Package, Evidence = ["App.Main -> Pkg.Use"] };
+
+        var vexJson = CycloneDxRenderer.Render(outcome.Report, outcome.Occurrences);
+        using var vdoc = JsonDocument.Parse(vexJson);
+        var byId = vdoc.RootElement.GetProperty("vulnerabilities").EnumerateArray().ToDictionary(v => v.GetProperty("id").GetString()!);
+
+        var a0 = byId[findings[0].Advisory.Id].GetProperty("analysis");
+        Assert.Equal("not_affected", a0.GetProperty("state").GetString());
+        Assert.Equal("code_not_reachable", a0.GetProperty("justification").GetString());
+
+        var a1 = byId[findings[1].Advisory.Id].GetProperty("analysis");
+        Assert.Equal("in_triage", a1.GetProperty("state").GetString());
+        Assert.False(a1.TryGetProperty("justification", out _));
+
+        var a2 = byId[findings[2].Advisory.Id].GetProperty("analysis");
+        Assert.Equal("exploitable", a2.GetProperty("state").GetString());
+
+        var a3 = byId[findings[3].Advisory.Id].GetProperty("analysis");
+        Assert.Equal("in_triage", a3.GetProperty("state").GetString());
+    }
 }

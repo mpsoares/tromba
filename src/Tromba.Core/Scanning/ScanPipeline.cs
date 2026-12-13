@@ -17,6 +17,7 @@ public sealed class ScanOutcome
     /// <summary>All active findings before display filters (for interactive triage).</summary>
     public List<Finding> AllActiveFindings { get; init; } = [];
     public List<PackageOccurrence> Occurrences { get; init; } = [];
+    public List<Inventory.ContextGraph> Graphs { get; init; } = [];
     /// <summary>Fatal pre-scan error (target/config/baseline): caller fails fast with exit 2 and never writes --output.</summary>
     public string? FatalError { get; init; }
 }
@@ -243,7 +244,7 @@ public static class ScanPipeline
         if (report.Coverage.Assessed == 0)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
-            return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Warnings = warnings };
+            return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
         }
 
         var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
@@ -358,7 +359,7 @@ public static class ScanPipeline
             .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)
             .ThenBy(x => x.e.Message, StringComparer.Ordinal).ThenBy(x => x.i).Select(x => x.e).ToList();
 
-        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences, Warnings = warnings };
+        return new ScanOutcome { Report = report, AllActiveFindings = active, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
     }
 
     /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>

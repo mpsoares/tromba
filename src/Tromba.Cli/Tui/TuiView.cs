@@ -31,6 +31,7 @@ public sealed partial class TuiApp
             TuiScreen.Scanning => "Scanning",
             TuiScreen.Results => "Results",
             TuiScreen.Detail => "Detail",
+            TuiScreen.Why => "Why (dependency paths)",
             TuiScreen.Suppress => "Suppress finding",
             _ => "Export report",
         };
@@ -48,6 +49,7 @@ public sealed partial class TuiApp
                 case TuiScreen.Scanning: RenderScanning(body); break;
                 case TuiScreen.Results: RenderResults(body, width, bodyHeight); break;
                 case TuiScreen.Detail: RenderDetail(body, width, bodyHeight); break;
+                case TuiScreen.Why: RenderWhy(body, width, bodyHeight); break;
                 case TuiScreen.Suppress: RenderSuppress(body); break;
                 case TuiScreen.Export: RenderExport(body); break;
             }
@@ -83,8 +85,9 @@ public sealed partial class TuiApp
             TuiScreen.Config => " ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
             TuiScreen.Scanning => " Esc: cancel scan   Ctrl+C: quit",
             TuiScreen.Results when Searching => " type to search  Enter: keep  Esc: clear  ↑↓: move",
-            TuiScreen.Results => " ↑↓ Enter: detail  Tab/1-3: tabs  v: severity  f/u/w/p/t/d/k/o: filters  g: group  s: sort  /: search  x: reset  e/Ctrl+S: export  r: rerun  c: config  ?: help  q: quit",
-            TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  s: suppress  e/Ctrl+S: export  Esc: back  ?: help",
+            TuiScreen.Results => " ↑↓ Enter: detail  y: why  Tab/1-3: tabs  v: severity  f/u/w/p/t/d/k/o: filters  g: group  s: sort  /: search  x: reset  e: export  r: rerun  c: config  ?: help  q: quit",
+            TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  y: why  s: suppress  e/Ctrl+S: export  Esc: back  ?: help",
+            TuiScreen.Why => " ↑↓/PgUp/PgDn: scroll  m: tree/paths  a: all versions  e/Ctrl+S: export  Esc: back  ?: help",
             TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S/F2: save  Esc: cancel",
             _ => " ←→: format  type: path  Enter/Ctrl+S: export  Esc: cancel",
         };
@@ -111,9 +114,11 @@ public sealed partial class TuiApp
         "  /                    live search (package, version, advisory id/alias, summary, project); x resets all",
         "  a / l                coverage: gaps only   ·   licenses: cycle tier filter",
         "  e  r  c  q           export, re-run scan, re-configure, quit",
+        "  y                    why: show all dependency paths introducing the selected package",
         "",
-        _theme.Accent("Detail"),
+        _theme.Accent("Detail & Why"),
         "  ↑/↓ PgUp/PgDn        scroll                        s            suppress (writes the repository config)",
+        "  y                    inspect all dependency paths  m / a        why: toggle tree/paths · toggle all versions",
         "  e                    export current results        Esc          back",
         "",
         "  Ctrl+C quits from anywhere; the exit code is the last scan's (0 before any scan).",
@@ -361,6 +366,90 @@ public sealed partial class TuiApp
         }
     }
 
+    private void RenderWhy(List<string> body, int width, int bodyHeight)
+    {
+        var lines = WhyLines(width - 1);
+        _viewportRows = Math.Max(1, bodyHeight - 1);
+        WhyScroll = Math.Clamp(WhyScroll, 0, Math.Max(0, lines.Count - _viewportRows));
+        body.AddRange(lines.Skip(WhyScroll).Take(_viewportRows));
+        if (lines.Count > _viewportRows)
+        {
+            body.Add(_theme.Dim($" lines {WhyScroll + 1}-{Math.Min(lines.Count, WhyScroll + _viewportRows)} of {lines.Count}"));
+        }
+    }
+
+    /// <summary>Rendered lines for the interactive Why screen (public for tests).</summary>
+    public List<string> WhyLines(int width)
+    {
+        var raw = new List<string>();
+        var report = WhyReport;
+        if (report is null || !report.Found)
+        {
+            raw.Add($"No dependency paths found for {S(report?.Query.Raw ?? "")}.");
+            if (ProdOnly || ExcludeTestProjects)
+            {
+                raw.Add(_theme.Dim("Active triage filters (prod-only / no-tests) are applied; press x on Results to clear."));
+            }
+
+            return raw;
+        }
+
+        var modeTag = WhyTreeMode ? "tree" : "paths";
+        var scopeTag = WhyAllVersions ? "all versions" : "this version";
+        var filterTag = (ProdOnly ? " · prod-only" : "") + (ExcludeTestProjects ? " · no-tests" : "");
+        raw.Add(_theme.Dim($" View: {modeTag} (m to toggle) · Scope: {scopeTag} (a to toggle){filterTag}"));
+        raw.Add("");
+
+        for (var pi = 0; pi < report.Packages.Count; pi++)
+        {
+            if (pi > 0)
+            {
+                raw.Add("");
+                raw.Add(_theme.Accent(new string('─', Math.Min(60, width))));
+                raw.Add("");
+            }
+
+            var pkg = report.Packages[pi];
+            var pathWord = pkg.TotalPaths == 1 ? "path" : "paths";
+            var projWord = pkg.ProjectCount == 1 ? "project" : "projects";
+            var trunc = pkg.AnyTruncated ? "+" : "";
+            raw.Add(_theme.Bold($"{S(pkg.Name)}@{S(pkg.ResolvedVersion)}") + $"  ({S(pkg.Ecosystem)})  ·  {pkg.ProjectCount} {projWord}, {pkg.TotalPaths}{trunc} {pathWord}");
+
+            var pkgFindings = _active.Where(f =>
+                f.Package.Ecosystem == pkg.Ecosystem
+                && string.Equals(f.Package.Name, pkg.Name, Ecosystems.NameComparison(pkg.Ecosystem))
+                && f.Package.ResolvedVersion == pkg.ResolvedVersion).ToList();
+            if (pkgFindings.Count > 0)
+            {
+                var top = pkgFindings.OrderByDescending(f => Severities.Rank(f.Severity.Normalized)).ThenByDescending(f => f.Severity.RawScore ?? -1).First();
+                var kev = pkgFindings.Any(f => f.ThreatIntel?.KnownExploited == true);
+                var fix = pkgFindings.Select(f => f.RecommendedFix).Where(x => !string.IsNullOrEmpty(x)).OrderByDescending(x => x!, Comparer<string>.Create(Versioning.SemVer.Compare)).FirstOrDefault();
+                raw.Add($"  Advisories: {pkgFindings.Count} · max {_theme.Severity(top.Severity.Normalized, top.Severity.Normalized.ToUpperInvariant())}"
+                        + (kev ? " · " + _theme.Kev("CISA KEV") : "")
+                        + (fix is not null ? $" · fix >= {S(fix)}" : ""));
+            }
+
+            if (pkg.DirectIntroducers.Count > 0)
+            {
+                raw.Add($"  Direct introducers: {string.Join(", ", pkg.DirectIntroducers.Select(S))}");
+            }
+
+            foreach (var ctx in pkg.Contexts)
+            {
+                raw.Add("");
+                raw.AddRange(WhyRenderer.RenderContextLines(ctx, WhyTreeMode, _color, indent: "  "));
+            }
+        }
+
+        var wrapped = new List<string>();
+        foreach (var line in raw)
+        {
+            Wrap(line, Math.Max(20, width), wrapped);
+        }
+
+        return wrapped;
+    }
+
     /// <summary>Plain-text detail content (wrapped). Public for tests.</summary>
     public List<string> DetailLines(object? item, int width)
     {
@@ -455,6 +544,18 @@ public sealed partial class TuiApp
         raw.Add($"Recommended fix: {(f.RecommendedFix is { } fix ? ">= " + S(fix) + (f.UpgradeType is { } ut ? $" ({S(ut)})" : "") : "none listed")}   Fixable: {(f.IsFixable ? "yes" : "no")}" + (f.BaselineStatus is { } bs ? $"   Baseline: {S(bs)}" + (f.NewlyKev ? " (newly KEV)" : "") : ""));
         raw.Add($"Context: {ReportText.ContextBadge(f.DependencyContext.Relationship, f.DependencyContext.IsDev, f.DependencyContext.IsOptional)}" + (f.TestOnly ? "   (test projects only)" : ""));
         if (f.DependencyPath is { Count: > 0 } chain) raw.Add($"Introduced by: {string.Join(" -> ", chain.Select(S))}");
+        if (Outcome is not null && (Outcome.Graphs.Count > 0 || Outcome.Occurrences.Count > 0))
+        {
+            var why = Inventory.WhyAnalyzer.Analyze(EffectiveGraphs(),
+                new Inventory.WhyQuery(f.Package.Name, f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion),
+                new Inventory.WhyOptions { MaxPaths = Inventory.WhyOptions.DefaultMaxPaths, ProdOnly = ProdOnly, ExcludeTestProjects = ExcludeTestProjects });
+            if (why.Packages.FirstOrDefault() is { } wp && wp.TotalPaths > 0)
+            {
+                var pWord = wp.TotalPaths == 1 ? "path" : "paths";
+                var intro = wp.DirectIntroducers.Count > 0 ? $" via {string.Join(", ", wp.DirectIntroducers.Take(4).Select(S))}" + (wp.DirectIntroducers.Count > 4 ? ", ..." : "") : "";
+                raw.Add($"Dependency paths: {wp.TotalPaths}{(wp.AnyTruncated ? "+" : "")} {pWord}{intro}  (press y for full tree)");
+            }
+        }
         raw.Add("Locations:");
         foreach (var l in f.Locations)
         {

@@ -76,6 +76,14 @@ public static class YarnLockParser
                 p.Alias ??= alias;
             }
 
+            var blockHashes = PackageHashes.Merge(
+                PackageHashes.FromSri(b.Fields.GetValueOrDefault("integrity")),
+                PackageHashes.FromResolvedUrlFragment(b.Fields.GetValueOrDefault("resolved")));
+            if (blockHashes is not null)
+            {
+                p.Hashes = PackageHashes.Merge(p.Hashes, blockHashes);
+            }
+
             foreach (var d in b.Descriptors)
             {
                 byDescriptor[d] = p.Key;

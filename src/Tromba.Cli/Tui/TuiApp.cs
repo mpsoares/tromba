@@ -1,5 +1,6 @@
 using Tromba.Config;
 using Tromba.Engine;
+using Tromba.Inventory;
 using Tromba.IO;
 using Tromba.Model;
 using Tromba.Render;
@@ -13,6 +14,7 @@ public enum TuiScreen
     Scanning,
     Results,
     Detail,
+    Why,
     Suppress,
     Export,
 }
@@ -40,6 +42,7 @@ public sealed partial class TuiApp
     private readonly Func<ScanOptions, CancellationToken, Task<ScanOutcome>> _scanner;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Theme _theme;
+    private readonly bool _color;
 
     private Task<ScanOutcome>? _scanTask;
     private CancellationTokenSource? _scanCts;
@@ -53,6 +56,7 @@ public sealed partial class TuiApp
         _scanner = scanner;
         _clock = clock;
         _theme = new Theme(color);
+        _color = color;
         ConfigError = initialError;
         var w = (initialWarnings ?? []).ToList();
         if (w.Count > 0)
@@ -106,9 +110,15 @@ public sealed partial class TuiApp
     public List<PackageGroup> PackageGroups { get; private set; } = [];
     public List<ProjectGroup> ProjectGroups { get; private set; } = [];
 
-    // Detail / suppression / export state.
+    // Detail / why / suppression / export state.
     public object? DetailItem { get; private set; }
     public int DetailScroll { get; private set; }
+    public WhyReport? WhyReport { get; private set; }
+    public int WhyScroll { get; private set; }
+    public bool WhyTreeMode { get; private set; } = true;
+    public bool WhyAllVersions { get; private set; }
+    private (string Ecosystem, string Name, string Version)? _whyTarget;
+    private TuiScreen _whyReturn = TuiScreen.Results;
     public string[] SuppressValues { get; } = new string[5];
     public int SuppressFocus { get; private set; }
     public string? SuppressError { get; private set; }
@@ -408,6 +418,7 @@ public sealed partial class TuiApp
             case TuiScreen.Scanning: ScanningKey(k); break;
             case TuiScreen.Results: ResultsKey(k); break;
             case TuiScreen.Detail: DetailKey(k); break;
+            case TuiScreen.Why: WhyKey(k); break;
             case TuiScreen.Suppress: SuppressKey(k); break;
             case TuiScreen.Export: ExportKey(k); break;
         }
@@ -628,6 +639,7 @@ public sealed partial class TuiApp
             case 'l' when Tab == ResultsTab.Licenses: LicenseTierIndex = (LicenseTierIndex + 1) % LicenseTierFilters.Length; Cursor = 0; Scroll = 0; ClampCursor(); return;
             case 'c': Screen = TuiScreen.Config; return;
             case 'r': StartScan(); return;
+            case 'y': OpenWhy(SelectedItem(), TuiScreen.Results); return;
             case 'e': OpenExport(TuiScreen.Results); return;
             default: return;
         }
@@ -709,7 +721,95 @@ public sealed partial class TuiApp
             case 'q': Screen = TuiScreen.Results; return;
             case '?': ShowHelp = true; return;
             case 's': OpenSuppress(); return;
+            case 'y': OpenWhy(DetailItem, TuiScreen.Detail); return;
             case 'e': OpenExport(TuiScreen.Detail); return;
+        }
+    }
+
+    public bool OpenWhy(object? item, TuiScreen returnTo)
+    {
+        var target = WhyTargetOf(item);
+        if (target is null)
+        {
+            SetToast("Dependency paths apply to a package, finding or license row", error: true);
+            return false;
+        }
+
+        _whyTarget = target;
+        _whyReturn = returnTo;
+        WhyAllVersions = false;
+        WhyScroll = 0;
+        RecomputeWhy();
+        Screen = TuiScreen.Why;
+        return true;
+    }
+
+    private static (string Ecosystem, string Name, string Version)? WhyTargetOf(object? item) => item switch
+    {
+        Finding f => (f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion),
+        PackageGroup g => (g.Ecosystem, g.Name, g.ResolvedVersion),
+        LicenseInventoryItem l => (l.Ecosystem, l.Name, l.ResolvedVersion),
+        _ => null,
+    };
+
+    private IReadOnlyList<ContextGraph> EffectiveGraphs()
+    {
+        if (Outcome is null)
+        {
+            return [];
+        }
+
+        return Outcome.Graphs.Count > 0 ? Outcome.Graphs : WhyAnalyzer.BuildGraphsFromOccurrences(Outcome.Occurrences);
+    }
+
+    private void RecomputeWhy()
+    {
+        if (_whyTarget is not { } t)
+        {
+            WhyReport = null;
+            return;
+        }
+
+        var raw = WhyAllVersions ? $"{t.Ecosystem.ToLowerInvariant()}:{t.Name}" : $"{t.Ecosystem.ToLowerInvariant()}:{t.Name}@{t.Version}";
+        var query = new WhyQuery(raw, t.Ecosystem, t.Name, WhyAllVersions ? null : t.Version);
+        WhyReport = WhyAnalyzer.Analyze(EffectiveGraphs(), query, new WhyOptions
+        {
+            MaxPaths = WhyOptions.DefaultMaxPaths,
+            ProdOnly = ProdOnly,
+            ExcludeTestProjects = ExcludeTestProjects,
+        });
+        WhyScroll = 0;
+    }
+
+    private void WhyKey(ConsoleKeyInfo k)
+    {
+        switch (k.Key)
+        {
+            case ConsoleKey.Escape or ConsoleKey.Backspace or ConsoleKey.LeftArrow:
+                Screen = _whyReturn;
+                return;
+            case ConsoleKey.UpArrow: WhyScroll = Math.Max(0, WhyScroll - 1); return;
+            case ConsoleKey.DownArrow: WhyScroll++; return;
+            case ConsoleKey.PageUp: WhyScroll = Math.Max(0, WhyScroll - _viewportRows); return;
+            case ConsoleKey.PageDown: WhyScroll += _viewportRows; return;
+            case ConsoleKey.Home: WhyScroll = 0; return;
+            case ConsoleKey.End: WhyScroll = int.MaxValue; return;
+            case ConsoleKey.F1: ShowHelp = true; return;
+        }
+
+        if (IsSave(k))
+        {
+            OpenExport(TuiScreen.Why);
+            return;
+        }
+
+        switch (k.KeyChar)
+        {
+            case 'q': Screen = _whyReturn; return;
+            case '?': ShowHelp = true; return;
+            case 'm': WhyTreeMode = !WhyTreeMode; WhyScroll = 0; return;
+            case 'a': WhyAllVersions = !WhyAllVersions; RecomputeWhy(); return;
+            case 'e': OpenExport(TuiScreen.Why); return;
         }
     }
 
