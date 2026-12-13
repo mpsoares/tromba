@@ -129,8 +129,12 @@ steps:
 
   - pwsh: |
       $ErrorActionPreference = 'Stop'
-      $out = Join-Path $env:AGENT_TEMPDIRECTORY 'tromba'
+      # Not ".../tromba": that is where callers typically unpack the single-file binary (toolPath).
+      $out = Join-Path $env:AGENT_TEMPDIRECTORY 'tromba-reports'
       New-Item -ItemType Directory -Force -Path $out, (Join-Path $out 'sarif') | Out-Null
+      if (-not (Test-Path -LiteralPath (Join-Path $out 'sarif') -PathType Container)) {
+        throw "cannot create report directory $out (a file with that name exists?)"
+      }
       if ($env:TROMBA_TOOL_PATH) {
         $exe = (Resolve-Path $env:TROMBA_TOOL_PATH).Path
       } else {

@@ -29,11 +29,19 @@ The Tromba package is not on NuGet.org yet. Install it from your own feed (`tool
 ```yaml
 steps:
   - checkout: self
-  - script: curl -sSL https://github.com/mpsoares/tromba/releases/download/v0.1.0/tromba-0.1.0-linux-x64.tar.gz | tar -xz -C "$(Agent.TempDirectory)"
+  - bash: |
+      set -euo pipefail
+      cd "$(Agent.TempDirectory)"
+      v=0.1.0; asset=tromba-$v-linux-x64.tar.gz
+      curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/$asset"
+      curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/SHA256SUMS"
+      echo "$(awk -v f="bin/$asset" '$2 == f { print $1 }' SHA256SUMS)  $asset" | sha256sum -c -
+      mkdir -p tromba-bin && tar -xzf "$asset" -C tromba-bin
     displayName: Download Tromba 0.1.0
   - template: ci/azure-pipelines/tromba-scan.yml@tromba
     parameters:
-      toolPath: $(Agent.TempDirectory)/tromba
+      toolPath: $(Agent.TempDirectory)/tromba-bin/tromba
+      installDotnet: false               # the single-file binary needs no .NET runtime; keep true if restoreProjects is set
       restoreProjects: ['**/*.sln']
 ```
 
@@ -67,7 +75,7 @@ Parameters reach scripts only through environment variables (`extraArgs` as JSON
 
 `tromba ado pr-comment --body comment.md --report tromba.json [--status] [--key k]`
 
-- **One thread per key.** The comment starts with `<!-- tromba:pr-comment key=<key> -->`. Later runs find the thread by that marker, **only in comments authored by the calling identity** (`_apis/connectionData`), and edit it in place; identical content and status → no write (no notification spam). Use distinct `--key`/`commentKey` values when one pipeline scans several targets.
+- **One thread per key.** The comment starts with `<!-- tromba:pr-comment key=<key> -->`. Later runs find the thread by that marker, **only in comments authored by the calling identity** (`_apis/connectionData`), and edit it in place; identical content and thread status → no write (no notification spam). The PR status (`--status`) is posted on every run; the newest one per `genre/name` wins. Use distinct `--key`/`commentKey` values when one pipeline scans several targets.
 - **Thread status** follows the gate: `closed` when policy passes and the assessment is complete, `active` otherwise.
 - **PR status** (`--status`): `succeeded` (pass), `failed` (policy), `error` (partial/failed assessment, mirroring exit 2 winning over 1); target URL = the build.
 - **Skips, not errors**: non-PR builds and non-Azure-Repos repositories (`BUILD_REPOSITORY_PROVIDER` ≠ `TfsGit`) exit 0 with a notice and send nothing.
