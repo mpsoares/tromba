@@ -47,4 +47,39 @@ public static class OsvRanges
 
         return inRange;
     }
+
+    /// <summary>True when at least one affected entry carries an explicit range, version list, or GHSA range expression.</summary>
+    public static bool HasAffectedPredicate(IReadOnlyList<RawAffected> affected) =>
+        affected.Any(a => a.Ranges.Count > 0 || a.Versions.Count > 0 || !string.IsNullOrWhiteSpace(a.VulnerableVersionRange));
+
+    /// <summary>True when any affected entry matches <paramref name="version"/> via GHSA range expression, explicit versions, or OSV ranges.</summary>
+    public static bool IsAffected(IReadOnlyList<RawAffected> affected, string version)
+    {
+        var v = version.Trim();
+        if (v.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var af in affected)
+        {
+            if (!string.IsNullOrWhiteSpace(af.VulnerableVersionRange))
+            {
+                if (SemVer.MatchesGhsaRange(v, af.VulnerableVersionRange))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (af.Versions.Any(ver => string.Equals(ver.Trim(), v, StringComparison.Ordinal))
+                || af.Ranges.Any(r => Contains(r, v)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -255,6 +255,8 @@ public static class ScanPipeline
 
         var all = FindingEngine.BuildFindings(queryable, query);
         var (active, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
+        var activeSet = active.ToHashSet();
+        var excludedFindings = all.Count == active.Count ? [] : all.Where(f => !activeSet.Contains(f)).ToList();
         report.Coverage.ExcludedAdvisories = excludedAdvisories;
 
         if (opts.Suppressions.Count > 0)
@@ -309,10 +311,28 @@ public static class ScanPipeline
             report.OperationalErrors.AddRange(healthErrors);
         }
 
-        // After enrichment, so existing findings that newly entered CISA KEV are detected.
+        report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
+            : query.Partial || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0 ? AssessmentStatuses.Partial
+            : AssessmentStatuses.Complete;
+
+        // After enrichment and assessment status, so existing findings that newly entered CISA KEV are detected
+        // and incomplete/failed scans never claim missing baseline findings were resolved.
         if (baseline is not null)
         {
-            report.BaselineSummary = Baseline.Apply(active, baseline, opts.Baseline!);
+            var assessedProjects = report.Coverage.Items
+                .Where(i => i.Status == CoverageStatuses.Assessed)
+                .Select(i => i.ProjectPath.Trim().Replace('\\', '/'))
+                .ToHashSet(StringComparer.Ordinal);
+            report.BaselineSummary = Baseline.Apply(
+                active,
+                baseline,
+                opts.Baseline!,
+                report.AssessmentStatus,
+                advisoryIncomplete: query.Failed || query.Partial,
+                assessedProjects: assessedProjects,
+                suppressed: report.SuppressedFindings?.Select(s => s.Finding).ToList(),
+                excluded: excludedFindings,
+                excludedPackages: report.Coverage.ExcludedPackages);
         }
 
         var filtered = FindingFilter.Apply(active, new FilterOptions
@@ -332,10 +352,6 @@ public static class ScanPipeline
         });
         report.Findings = FindingSorter.Sort(filtered, opts.Sort);
         report.Metrics = MetricsCalculator.Compute(report.Findings, active.Count, opts.Reachability);
-
-        report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
-            : query.Partial || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0 ? AssessmentStatuses.Partial
-            : AssessmentStatuses.Complete;
 
         report.PolicyStatus = PolicyEvaluator.Evaluate(report.AssessmentStatus, opts.FilterAffectsPolicy ? report.Findings : active, report.Coverage, new PolicyOptions
         {

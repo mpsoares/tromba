@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Tromba.Cli;
 using Tromba.Fix;
 using Tromba.Scanning;
@@ -548,6 +549,297 @@ public sealed class FixCommandTests
             ct => ScanPipeline.ExecuteAsync(opts, TestSupport.Deps, _ => { }, ct), _ => { }, TestContext.Current.CancellationToken);
         Assert.False(run.Verified);
         Assert.Contains(run.Remaining, t => t.ProjectPath == "svc/Tests/Tests.csproj");
+    }
+
+    [Fact]
+    public async Task Verify_fails_and_rolls_back_when_rescan_is_incomplete()
+    {
+        var (repo, adv) = SetupProjectChain();
+        var before = Snapshot(repo);
+        var opts = ArgParser.Parse(["scan", repo, "--source", "local:" + adv, "--no-tui", "--no-cache"]).Options;
+        var initial = await ScanPipeline.ExecuteAsync(opts, TestSupport.Deps, _ => { }, TestContext.Current.CancellationToken);
+        var plan = FixPlanner.Build(initial.Report, initial.Occurrences, new FixOptions());
+        Assert.NotEmpty(plan.Files);
+
+        // Simulate a failed re-scan that returns zero findings and AssessmentStatus = failed.
+        var missingAdv = Path.Combine(TestSupport.NewTempDir(), "missing.json");
+        var brokenOpts = ArgParser.Parse(["scan", repo, "--source", "local:" + missingAdv, "--no-tui", "--no-cache"]).Options;
+        var run = await FixExecutor.RunAsync(plan, verify: true, new FakeTools((_, _, _) => Ok), TimeSpan.FromMinutes(1),
+            ct => ScanPipeline.ExecuteAsync(brokenOpts, TestSupport.Deps, _ => { }, ct), _ => { }, TestContext.Current.CancellationToken);
+
+        Assert.False(run.Verified);
+        Assert.True(run.RolledBack);
+        Assert.Contains("expected complete", run.Failure, StringComparison.OrdinalIgnoreCase);
+        AssertUnchanged(before, repo);
+    }
+
+    [Fact]
+    public async Task Verify_fails_and_rolls_back_when_replacement_version_has_an_advisory()
+    {
+        var (repo, adv) = SetupProjectChain();
+        // Add a second advisory that affects the replacement version 10.0.16 itself.
+        File.WriteAllText(Path.Combine(adv, "TEST-BCL.json"), """
+            [
+              {
+                "id": "GHSA-bcl-old-0001",
+                "summary": "Old bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "NuGet", "name": "Microsoft.Bcl.Cryptography"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "10.0.0"}, {"fixed": "10.0.16"}]}]}]
+              },
+              {
+                "id": "GHSA-bcl-new-0002",
+                "summary": "Replacement version bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "NuGet", "name": "Microsoft.Bcl.Cryptography"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "10.0.16"}, {"fixed": "10.0.17"}]}]}]
+              }
+            ]
+            """);
+
+        var before = Snapshot(repo);
+        var tools = new FakeTools((tool, args, cwd) =>
+        {
+            if (tool == "dotnet" && args[0] == "restore")
+            {
+                var dir = Path.GetDirectoryName(args[1])!;
+                var lockPath = Path.Combine(dir, "packages.lock.json");
+                if (Path.GetFileName(dir) is "Api") File.WriteAllText(lockPath, ApiLock("10.0.16"));
+                if (Path.GetFileName(dir) is "Web") File.WriteAllText(lockPath, WebLock("10.0.16"));
+                File.WriteAllText(Path.Combine(repo, "svc/Tests/packages.lock.json"), TestsLock("10.0.16"));
+            }
+
+            return Ok;
+        });
+
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--verify");
+        Assert.Equal(1, r.ExitCode);
+        AssertUnchanged(before, repo);
+        Assert.Contains("GHSA-bcl-new-0002", r.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Verified:", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Verify_does_not_roll_back_for_unrelated_pre_existing_vulnerable_version_of_same_package()
+    {
+        var dir = TestSupport.NewTempDir();
+        var repo = Path.Combine(dir, "repo");
+        var adv = Path.Combine(dir, "adv.json");
+        Directory.CreateDirectory(Path.Combine(repo, "appA"));
+        Directory.CreateDirectory(Path.Combine(repo, "appB"));
+
+        File.WriteAllText(Path.Combine(repo, "appA", "package.json"), """{"name":"appA","dependencies":{"demo":"^1.0.0"}}""");
+        File.WriteAllText(Path.Combine(repo, "appA", "package-lock.json"), """
+            {"name":"appA","lockfileVersion":3,"packages":{
+              "":{"dependencies":{"demo":"^1.0.0"}},
+              "node_modules/demo":{"version":"1.0.0"}
+            }}
+            """);
+
+        File.WriteAllText(Path.Combine(repo, "appB", "package.json"), """{"name":"appB","dependencies":{"demo":"^2.0.0"}}""");
+        File.WriteAllText(Path.Combine(repo, "appB", "package-lock.json"), """
+            {"name":"appB","lockfileVersion":3,"packages":{
+              "":{"dependencies":{"demo":"^2.0.0"}},
+              "node_modules/demo":{"version":"2.0.0"}
+            }}
+            """);
+
+        // demo@1.0.0 -> 1.1.0 is a minor upgrade (applied); demo@2.0.0 -> 3.0.0 is a major upgrade (skipped under --max-upgrade minor).
+        File.WriteAllText(adv, """
+            [
+              {
+                "id": "GHSA-demo-1000-0001",
+                "summary": "1.x bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "npm", "name": "demo"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.0.0"}, {"fixed": "1.1.0"}]}]}]
+              },
+              {
+                "id": "GHSA-demo-2000-0002",
+                "summary": "2.x bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "npm", "name": "demo"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "2.0.0"}, {"fixed": "3.0.0"}]}]}]
+              }
+            ]
+            """);
+
+        var tools = new FakeTools((tool, args, cwd) =>
+        {
+            if (tool == "npm")
+            {
+                File.WriteAllText(Path.Combine(repo, "appA", "package-lock.json"), """
+                    {"name":"appA","lockfileVersion":3,"packages":{
+                      "":{"dependencies":{"demo":"^1.1.0"}},
+                      "node_modules/demo":{"version":"1.1.0"}
+                    }}
+                    """);
+            }
+
+            return Ok;
+        });
+
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--max-upgrade", "minor", "--verify");
+        Assert.True(r.ExitCode == 0, r.Stdout + r.Stderr);
+        Assert.Contains("Verified:", r.Stdout, StringComparison.Ordinal);
+        Assert.Contains("^1.1.0", File.ReadAllText(Path.Combine(repo, "appA", "package.json")), StringComparison.Ordinal);
+        Assert.Contains("^2.0.0", File.ReadAllText(Path.Combine(repo, "appB", "package.json")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Verify_fails_and_rolls_back_when_replacement_version_already_existed_transitively_with_an_advisory_in_same_project()
+    {
+        var dir = TestSupport.NewTempDir();
+        var repo = Path.Combine(dir, "repo");
+        var adv = Path.Combine(dir, "adv.json");
+        Directory.CreateDirectory(repo);
+
+        // Initially: direct demo@1.0.0 AND transitive demo@1.1.0 (nested under helper) in the same project.
+        File.WriteAllText(Path.Combine(repo, "package.json"), """{"name":"app","dependencies":{"demo":"^1.0.0","helper":"^1.0.0"}}""");
+        File.WriteAllText(Path.Combine(repo, "package-lock.json"), """
+            {"name":"app","lockfileVersion":3,"packages":{
+              "":{"dependencies":{"demo":"^1.0.0","helper":"^1.0.0"}},
+              "node_modules/demo":{"version":"1.0.0"},
+              "node_modules/helper":{"version":"1.0.0","dependencies":{"demo":"^1.1.0"}},
+              "node_modules/helper/node_modules/demo":{"version":"1.1.0"}
+            }}
+            """);
+
+        // Adv 1 recommends upgrading 1.0.0 -> 1.1.0 (minor); Adv 2 affects 1.1.0 and requires 2.0.0 (major, skipped under --max-upgrade minor).
+        File.WriteAllText(adv, """
+            [
+              {
+                "id": "GHSA-demo-1000-0001",
+                "summary": "1.0.0 bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "npm", "name": "demo"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.0.0"}, {"fixed": "1.1.0"}]}]}]
+              },
+              {
+                "id": "GHSA-demo-1100-0002",
+                "summary": "1.1.0 bug",
+                "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+                "affected": [{"package": {"ecosystem": "npm", "name": "demo"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.1.0"}, {"fixed": "2.0.0"}]}]}]
+              }
+            ]
+            """);
+
+        var before = Snapshot(repo);
+        var tools = new FakeTools((tool, args, cwd) =>
+        {
+            if (tool == "npm")
+            {
+                // Restore upgrades direct demo to 1.1.0, which is still affected by GHSA-demo-1100-0002.
+                File.WriteAllText(Path.Combine(repo, "package-lock.json"), """
+                    {"name":"app","lockfileVersion":3,"packages":{
+                      "":{"dependencies":{"demo":"^1.1.0","helper":"^1.0.0"}},
+                      "node_modules/demo":{"version":"1.1.0"},
+                      "node_modules/helper":{"version":"1.0.0","dependencies":{"demo":"^1.1.0"}}
+                    }}
+                    """);
+            }
+
+            return Ok;
+        });
+
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--max-upgrade", "minor", "--verify");
+        Assert.Equal(1, r.ExitCode);
+        AssertUnchanged(before, repo);
+        Assert.Contains("GHSA-demo-1100-0002", r.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Verified:", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("demo", "1.2.0", "demo@1.2.0 REPLACEMENT")]
+    [InlineData("demo", "1.1.1", null)]
+    [InlineData("demo", null, "did not resolve")]
+    [InlineData("demo", "0.9.0", "below 1.1.0")]
+    [InlineData("renamed", "1.2.0", "demo@1.2.0 REPLACEMENT")]
+    [InlineData("renamed", "1.1.1", null)]
+    [InlineData("workspace", "1.2.0", "demo@1.2.0 REPLACEMENT")]
+    [InlineData("workspace", "1.1.1", null)]
+    public async Task Verify_checks_the_resolved_npm_range_at_the_edited_declaration(string declaration, string? resolved, string? failure)
+    {
+        var dir = TestSupport.NewTempDir();
+        var repo = Path.Combine(dir, "repo");
+        var adv = Path.Combine(dir, "adv.json");
+        Directory.CreateDirectory(repo);
+        var workspace = declaration == "workspace";
+        var name = workspace ? "demo" : declaration;
+        var other = declaration == "demo" ? "other-demo" : "demo";
+        var member = workspace ? "packages/web/" : "";
+        Directory.CreateDirectory(Path.Combine(repo, member));
+        var manifest = Path.Combine(repo, member, "package.json");
+        var lockPath = Path.Combine(repo, "package-lock.json");
+        string Spec(string floor) => name == "demo" ? "^" + floor : "npm:demo@^" + floor;
+        var unchanged = other == "demo" ? "1.2.0" : "npm:demo@1.2.0";
+        object Manifest(string floor)
+        {
+            var dependencies = new Dictionary<string, string> { [name] = Spec(floor) };
+            if (!workspace) dependencies.Add(other, unchanged);
+            return new { name = "web", dependencies };
+        }
+
+        string Lock(string floor, string? version)
+        {
+            var packages = new Dictionary<string, object>
+            {
+                ["node_modules/" + other] = new { name = "demo", version = "1.2.0" },
+            };
+            if (workspace)
+            {
+                packages[""] = new { dependencies = new { demo = unchanged }, workspaces = new[] { "packages/*" } };
+            }
+
+            packages[member.TrimEnd('/')] = Manifest(floor);
+            if (version is not null)
+            {
+                packages[member + "node_modules/" + name] = new { name = "demo", version };
+            }
+
+            return JsonSerializer.Serialize(new { lockfileVersion = 3, packages });
+        }
+
+        if (workspace)
+        {
+            File.WriteAllText(Path.Combine(repo, "package.json"), """{"name":"root","workspaces":["packages/*"],"dependencies":{"demo":"1.2.0"}}""");
+        }
+
+        File.WriteAllText(manifest, JsonSerializer.Serialize(Manifest("1.0.0")));
+        File.WriteAllText(lockPath, Lock("1.0.0", "1.0.0"));
+        File.WriteAllText(adv, """
+            [
+              {"id":"OLD","affected":[{"package":{"ecosystem":"npm","name":"demo"},
+                "ranges":[{"type":"SEMVER","events":[{"introduced":"1.0.0"},{"fixed":"1.1.0"}]}]}]},
+              {"id":"REPLACEMENT","affected":[{"package":{"ecosystem":"npm","name":"demo"},
+                "ranges":[{"type":"SEMVER","events":[{"introduced":"1.2.0"},{"fixed":"2.0.0"}]}]}]}
+            ]
+            """);
+
+        var before = Snapshot(repo);
+        var tools = new FakeTools((tool, _, _) =>
+        {
+            Assert.Equal("npm", tool);
+            Assert.Contains(Spec("1.1.0"), File.ReadAllText(manifest), StringComparison.Ordinal);
+            File.WriteAllText(lockPath, Lock("1.1.0", resolved));
+            return Ok;
+        });
+
+        var r = await Fix(tools, repo, "--source", "local:" + adv, "--verify");
+        Assert.Single(tools.Calls);
+        if (failure is null)
+        {
+            Assert.True(r.ExitCode == 0, r.Stdout + r.Stderr);
+            Assert.Contains("Verified:", r.Stdout, StringComparison.Ordinal);
+            Assert.Equal(Lock("1.1.0", resolved), File.ReadAllText(lockPath));
+        }
+        else
+        {
+            Assert.Equal(1, r.ExitCode);
+            AssertUnchanged(before, repo);
+            Assert.Contains(failure, r.Stdout + r.Stderr, StringComparison.Ordinal);
+        }
     }
 
     [Theory]

@@ -521,7 +521,7 @@ public static class CycloneDxRenderer
         public SortedSet<string> Children { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed record VexAnalysis(string State, string? Justification, string? Detail);
+    private sealed record VexAnalysis(string State, string? Justification, IReadOnlyList<string>? Response, string? Detail);
 
     private sealed record VulnEntry(
         Finding Representative,
@@ -715,10 +715,12 @@ public static class CycloneDxRenderer
             .GroupBy(x => (
                 Id: x.Finding.Advisory.Id,
                 Suppressed: x.Suppressed is not null,
+                Kind: x.Suppressed?.Kind ?? "",
                 Expires: x.Suppressed?.Expires ?? "",
                 Author: x.Suppressed?.Author ?? "",
                 State: x.Analysis?.State ?? "",
                 Justification: x.Analysis?.Justification ?? "",
+                Response: x.Analysis?.Response is { Count: > 0 } resp ? string.Join(",", resp) : "",
                 Detail: x.Analysis?.Detail ?? ""))
             .Select(g =>
             {
@@ -744,10 +746,19 @@ public static class CycloneDxRenderer
     {
         if (sup is not null)
         {
-            var justification = f.Reachability?.Status == ReachabilityStatuses.Unreachable ? "code_not_reachable" : null;
+            var kind = (sup.Kind ?? "risk-accepted").Trim().ToLowerInvariant();
             var author = string.IsNullOrWhiteSpace(sup.Author) ? "" : $" (author: {TerminalText.Sanitize(sup.Author)})";
-            var detail = $"Suppressed in tromba config until {TerminalText.Sanitize(sup.Expires)}{author}: {TerminalText.Sanitize(sup.Reason)}";
-            return new VexAnalysis("not_affected", justification, detail);
+            var detail = $"Suppressed ({kind}) in tromba config until {TerminalText.Sanitize(sup.Expires)}{author}: {TerminalText.Sanitize(sup.Reason)}";
+            return kind switch
+            {
+                "false-positive" => new VexAnalysis("false_positive", null, null, detail),
+                "mitigated" => new VexAnalysis("not_affected", "protected_by_mitigating_control", ["workaround_available"], detail),
+                "not-affected" => new VexAnalysis("not_affected", "code_not_reachable", null, detail),
+                // Plain risk acceptance does not assert technical non-impact unless static reachability also proved unreachable (non-KEV).
+                _ when f.Reachability?.Status == ReachabilityStatuses.Unreachable && f.ThreatIntel?.KnownExploited != true =>
+                    new VexAnalysis("not_affected", "code_not_reachable", null, detail),
+                _ => new VexAnalysis("in_triage", null, ["will_not_fix"], detail),
+            };
         }
 
         if (f.Reachability is not { } ra)
@@ -760,13 +771,13 @@ public static class CycloneDxRenderer
         return ra.Status switch
         {
             ReachabilityStatuses.Unreachable when f.ThreatIntel?.KnownExploited == true =>
-                new VexAnalysis("in_triage", null, "Known exploited (CISA KEV); static reachability found no path, manual review required" + (ev is not null ? $": {ev}" : "")),
+                new VexAnalysis("in_triage", null, null, "Known exploited (CISA KEV); static reachability found no path, manual review required" + (ev is not null ? $": {ev}" : "")),
             ReachabilityStatuses.Unreachable =>
-                new VexAnalysis("not_affected", "code_not_reachable", ev ?? reason ?? "No static path found from first-party code"),
+                new VexAnalysis("not_affected", "code_not_reachable", null, ev ?? reason ?? "No static path found from first-party code"),
             ReachabilityStatuses.Reachable =>
-                new VexAnalysis("exploitable", null, "Vulnerable symbol statically reachable" + (ev is not null ? $": {ev}" : "")),
+                new VexAnalysis("exploitable", null, null, "Vulnerable symbol statically reachable" + (ev is not null ? $": {ev}" : "")),
             ReachabilityStatuses.PackageReachable =>
-                new VexAnalysis("in_triage", null, "Package code statically reachable (no vulnerable symbol data to narrow further)" + (ev is not null ? $": {ev}" : "")),
+                new VexAnalysis("in_triage", null, null, "Package code statically reachable (no vulnerable symbol data to narrow further)" + (ev is not null ? $": {ev}" : "")),
             _ => null,
         };
     }
@@ -858,6 +869,7 @@ public static class CycloneDxRenderer
             w.WriteStartObject("analysis");
             w.WriteString("state", vex.State);
             if (vex.Justification is not null) w.WriteString("justification", vex.Justification);
+            if (vex.Response is { Count: > 0 } resp) w.Strings("response", resp);
             if (vex.Detail is not null) w.WriteString("detail", vex.Detail);
             w.WriteEndObject();
         }
@@ -885,6 +897,7 @@ public static class CycloneDxRenderer
         if (entry.Suppressed is { } sup)
         {
             props.Add((ToolInfo.Name + ":suppressed", "true"));
+            props.Add((ToolInfo.Name + ":suppression-kind", sup.Kind ?? "risk-accepted"));
             if (!string.IsNullOrWhiteSpace(sup.Expires)) props.Add((ToolInfo.Name + ":suppression-expires", sup.Expires));
             if (!string.IsNullOrWhiteSpace(sup.Author)) props.Add((ToolInfo.Name + ":suppression-author", sup.Author));
         }

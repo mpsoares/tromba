@@ -60,6 +60,7 @@ public static class Suppressions
                 Finding = f,
                 RuleId = rule.Id.Trim(),
                 Package = string.IsNullOrWhiteSpace(rule.Package) ? null : rule.Package.Trim(),
+                Kind = string.IsNullOrWhiteSpace(rule.Kind) ? null : rule.Kind.Trim().ToLowerInvariant(),
                 Reason = rule.Reason.Trim(),
                 Author = string.IsNullOrWhiteSpace(rule.Author) ? null : rule.Author.Trim(),
                 Expires = rule.Expires.Trim(),

@@ -31,7 +31,10 @@ public static class MarkdownRenderer
         b.L($"- **Assessment Status:** `{r.AssessmentStatus}` | **Policy Status:** `{r.PolicyStatus}` (`--fail-on {MdCode(m.EffectiveOptions.FailOn)}`)");
         if (r.BaselineSummary is { } bs)
         {
-            b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** New: `{bs.NewCount}` | Existing: `{bs.ExistingCount}` | Resolved: `{bs.ResolvedCount}`" + (bs.NewlyKevCount > 0 ? $" | Newly KEV: `{bs.NewlyKevCount}`" : ""));
+            b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** New: `{bs.NewCount}` | Existing: `{bs.ExistingCount}` | Resolved: `{bs.ResolvedCount}`"
+                + (bs.SuppressedCount > 0 ? $" | Suppressed: `{bs.SuppressedCount}`" : "")
+                + (bs.UnconfirmedCount > 0 ? $" | Unconfirmed: `{bs.UnconfirmedCount}`" : "")
+                + (bs.NewlyKevCount > 0 ? $" | Newly KEV: `{bs.NewlyKevCount}`" : ""));
         }
 
         var c = r.Coverage;
@@ -59,9 +62,13 @@ public static class MarkdownRenderer
         b.L("## Findings").L();
         if (r.Findings.Count == 0)
         {
-            b.L(mt.TotalFindings > 0 && mt.FilteredOutFindings > 0
-                ? $"No findings matched the active filters ({mt.FilteredOutFindings} findings were filtered out)."
-                : $"No known vulnerabilities found within scanned scope (`{c.Assessed}` assessed inventories) using {Md(m.AdvisorySource)} as of `{MdCode(m.ScanTimestamp)}`.").L();
+            b.L(r.AssessmentStatus == AssessmentStatuses.Failed
+                ? "**Assessment failed:** advisory assessment could not complete; absence of vulnerabilities is not confirmed. See Operational Errors below."
+                : r.AssessmentStatus == AssessmentStatuses.Partial
+                    ? $"**Assessment partial:** no findings were displayed within scanned scope (`{c.Assessed}` assessed inventories), but operational errors occurred; absence of vulnerabilities is not confirmed."
+                    : mt.TotalFindings > 0 && mt.FilteredOutFindings > 0
+                        ? $"No findings matched the active filters ({mt.FilteredOutFindings} findings were filtered out)."
+                        : $"No known vulnerabilities found within scanned scope (`{c.Assessed}` assessed inventories) using {Md(m.AdvisorySource)} as of `{MdCode(m.ScanTimestamp)}`.").L();
         }
         else if (o.GroupBy == "package" || o.View == "summary")
         {
@@ -166,13 +173,21 @@ public static class MarkdownRenderer
         b.L($"- **Action Summary:** {ActionSummary(plan)}");
         if (r.BaselineSummary is { } bs)
         {
-            b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** `{bs.NewCount}` new, `{bs.ExistingCount}` existing, `{bs.ResolvedCount}` resolved");
+            b.L($"- **Baseline Diff (`{MdCode(bs.BaselinePath)}`):** `{bs.NewCount}` new, `{bs.ExistingCount}` existing, `{bs.ResolvedCount}` resolved"
+                + (bs.SuppressedCount > 0 ? $", `{bs.SuppressedCount}` suppressed" : "")
+                + (bs.UnconfirmedCount > 0 ? $", `{bs.UnconfirmedCount}` unconfirmed" : ""));
         }
 
         b.L();
         if (r.Findings.Count == 0)
         {
-            b.L("**No actionable vulnerabilities matched the selected scope and filters.**").L();
+            b.L(r.AssessmentStatus == AssessmentStatuses.Failed
+                ? "**Assessment failed:** advisory assessment could not complete; see Operational Errors below."
+                : r.AssessmentStatus == AssessmentStatuses.Partial
+                    ? "**Assessment partial:** no findings matched the displayed scope, but errors occurred; see Operational Errors below."
+                    : r.Metrics.FilteredOutFindings > 0
+                        ? $"**No findings matched the active display filters** ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters)."
+                        : "**No actionable vulnerabilities matched the selected scope and filters.**").L();
             Licenses(b, r, table: false);
             Health(b, r, table: false);
             Suppressions(b, r, table: false);
@@ -239,12 +254,18 @@ public static class MarkdownRenderer
         if (r.Metrics.KnownExploitedFindings > 0) sev.Add($"**{r.Metrics.KnownExploitedFindings} CISA KEV**");
         if (r.Metrics.Reachability is { } rc) sev.Add($"reachability: {rc.Reachable} reachable, {rc.PackageReachable} in use, {rc.Unreachable} unreachable, {rc.Unknown} unknown");
         b.L(r.Findings.Count == 0
-            ? "**No vulnerable package versions** in the assessed scope.  "
+            ? r.AssessmentStatus == AssessmentStatuses.Failed
+                ? "**Assessment failed** — advisory assessment did not complete; vulnerabilities cannot be ruled out.  "
+                : r.AssessmentStatus == AssessmentStatuses.Partial
+                    ? "**Assessment partial** — no findings displayed, but operational errors occurred; vulnerabilities cannot be ruled out.  "
+                    : r.Metrics.FilteredOutFindings > 0
+                        ? $"**No findings matched the active filters** ({r.Metrics.FilteredOutFindings} active finding(s) hidden).  "
+                        : "**No vulnerable package versions** in the assessed scope.  "
             : $"**{Plural(r.Metrics.TotalFindings, "finding", "findings")}** in {Plural(plan.TotalPackages, "package", "packages")}: {string.Join(" · ", sev)}  ");
 
         if (r.BaselineSummary is { } bs)
         {
-            b.L($"Baseline: **{bs.NewCount} new** · {bs.ExistingCount} existing · {bs.ResolvedCount} resolved{(bs.NewlyKevCount > 0 ? $" · **{bs.NewlyKevCount} newly KEV**" : "")}  ");
+            b.L($"Baseline: **{bs.NewCount} new** · {bs.ExistingCount} existing · {bs.ResolvedCount} resolved{(bs.SuppressedCount > 0 ? $" · {bs.SuppressedCount} suppressed" : "")}{(bs.UnconfirmedCount > 0 ? $" · **{bs.UnconfirmedCount} unconfirmed**" : "")}{(bs.NewlyKevCount > 0 ? $" · **{bs.NewlyKevCount} newly KEV**" : "")}  ");
         }
 
         var c = r.Coverage;

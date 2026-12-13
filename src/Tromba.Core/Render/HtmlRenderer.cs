@@ -49,7 +49,7 @@ public static class HtmlRenderer
 
         if (r.BaselineSummary is { } bs)
         {
-            b.A($"<div style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:10px 14px;margin-bottom:16px;border-radius:4px;color:#1e40af;font-size:13px;\"><strong>Baseline Diff ({Html(bs.BaselinePath)}):</strong> <strong>{bs.NewCount}</strong> New &nbsp;|&nbsp; <strong>{bs.ExistingCount}</strong> Existing &nbsp;|&nbsp; <strong>{bs.ResolvedCount}</strong> Resolved{(bs.NewlyKevCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.NewlyKevCount}</strong> Newly KEV" : "")}</div>");
+            b.A($"<div style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:10px 14px;margin-bottom:16px;border-radius:4px;color:#1e40af;font-size:13px;\"><strong>Baseline Diff ({Html(bs.BaselinePath)}):</strong> <strong>{bs.NewCount}</strong> New &nbsp;|&nbsp; <strong>{bs.ExistingCount}</strong> Existing &nbsp;|&nbsp; <strong>{bs.ResolvedCount}</strong> Resolved{(bs.SuppressedCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.SuppressedCount}</strong> Suppressed" : "")}{(bs.UnconfirmedCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.UnconfirmedCount}</strong> Unconfirmed" : "")}{(bs.NewlyKevCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.NewlyKevCount}</strong> Newly KEV" : "")}</div>");
         }
 
         var s = r.Metrics.BySeverity;
@@ -65,7 +65,22 @@ public static class HtmlRenderer
 
         if (r.Findings.Count == 0)
         {
-            b.A($"<div style=\"background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No actionable vulnerabilities found</strong> within scanned scope ({c.Assessed} assessed inventories) as of {Html(m.ScanTimestamp)}.</div>");
+            if (r.AssessmentStatus == AssessmentStatuses.Failed)
+            {
+                b.A("<div style=\"background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;color:#991b1b;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>Assessment failed</strong> &mdash; advisory assessment could not complete; absence of vulnerabilities is not confirmed. See Operational Errors below.</div>");
+            }
+            else if (r.AssessmentStatus == AssessmentStatuses.Partial)
+            {
+                b.A($"<div style=\"background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;color:#92400e;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>Assessment partial</strong> &mdash; no findings were reported in the displayed scope ({c.Assessed} assessed inventories), but errors occurred and absence of vulnerabilities is not confirmed. See Operational Errors below.</div>");
+            }
+            else if (r.Metrics.FilteredOutFindings > 0)
+            {
+                b.A($"<div style=\"background:#f8fafc;border:1px solid #cbd5e1;color:#334155;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No findings matched the active display filters</strong> ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters).</div>");
+            }
+            else
+            {
+                b.A($"<div style=\"background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No actionable vulnerabilities found</strong> within scanned scope ({c.Assessed} assessed inventories) as of {Html(m.ScanTimestamp)}.</div>");
+            }
         }
         else
         {

@@ -8,7 +8,7 @@ tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|min
 | --- | --- |
 | *(default)* | Dry run: scans, plans, prints every edit as a unified diff plus the commands `--verify` would run. Nothing is written. |
 | `--apply` | Writes the edits. Lockfiles are not regenerated: run restore / install afterwards. |
-| `--verify` | Writes the edits, then `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project and a lockfile-only update per npm/pnpm/yarn root, then re-scans. Every occurrence of each fixed package@version must be gone, in every project that resolves it, not only the edited ones; locations listed as manual are the only exception. Any failure, timeout, missing tool or cancellation restores every edited file, lockfile and restore output and exits 1. |
+| `--verify` | Writes the edits, then `dotnet restore --force-evaluate` + `dotnet build --no-restore` per affected project and a lockfile-only update per npm/pnpm/yarn root, then re-scans. Verification requires a complete re-scan (`assessmentStatus == complete`), confirmed assessment of every targeted project, disappearance of every occurrence of each fixed package@version (except locations listed as manual), and zero advisories affecting the upgraded versions. Any failure, timeout, missing tool or cancellation restores every edited file, lockfile and restore output and exits 1. |
 
 Scan options (`--source`, `--config`, `--prod-only`, `--exclude-test-projects`, `--min-severity`, `--kev-only`, ...) select the findings to fix exactly as for `tromba scan`. Report output options are rejected.
 
@@ -43,6 +43,8 @@ tromba fix . --verify --max-upgrade minor --verify-timeout 20m
 Edits change only the version text or insert one line: BOM, line endings, indentation, comments and key order are preserved. A file that changed on disk after planning aborts the run before any write.
 
 ## Verification commands
+
+For npm, pnpm and Yarn, verification checks the version that the updated lockfile resolves for each targeted direct dependency, including aliases and workspace members. For example, if `^1.1.0` resolves to `1.2.0`, an active advisory on `1.2.0` triggers rollback even if another alias already used that version. A missing resolution or a version below the planned minimum also triggers rollback.
 
 | Ecosystem | Command (no shell, fixed arguments) |
 | --- | --- |

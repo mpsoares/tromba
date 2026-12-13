@@ -146,7 +146,7 @@ internal static class FixCommand
         FixPlan plan;
         try
         {
-            plan = FixPlanner.Build(outcome.Report, outcome.Occurrences, new FixOptions { MaxUpgrade = maxUpgrade, Transitive = transitive });
+            plan = FixPlanner.Build(outcome.Report, outcome.Occurrences, new FixOptions { MaxUpgrade = maxUpgrade, Transitive = transitive }, outcome.AllActiveFindings);
         }
         catch (Exception ex) when (ex is FixFileException or IOException or UnauthorizedAccessException)
         {
@@ -265,7 +265,7 @@ internal static class FixCommand
             foreach (var r in run.Remaining) sb.Append(CultureInfo.InvariantCulture, $"  still vulnerable: {S(r.Package)}@{S(r.ResolvedVersion)} in {S(r.ProjectPath)}\n");
             if (run.NewFindings.Count > 0)
             {
-                sb.Append("  advisories affecting the upgraded versions (review):\n");
+                sb.Append("  advisories affecting the upgraded versions:\n");
                 foreach (var n in run.NewFindings) sb.Append("    ").Append(S(n)).Append('\n');
             }
 

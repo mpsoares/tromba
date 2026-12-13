@@ -237,6 +237,16 @@ public sealed partial class TuiApp
         if (r.BaselineSummary is { } b)
         {
             second.Append(CultureInfo.InvariantCulture, $"   Baseline: {b.NewCount} new, {b.ExistingCount} existing, {b.ResolvedCount} resolved");
+            if (b.SuppressedCount > 0)
+            {
+                second.Append(CultureInfo.InvariantCulture, $", {b.SuppressedCount} suppressed");
+            }
+
+            if (b.UnconfirmedCount > 0)
+            {
+                second.Append(CultureInfo.InvariantCulture, $", {b.UnconfirmedCount} unconfirmed");
+            }
+
             if (b.NewlyKevCount > 0)
             {
                 second.Append(CultureInfo.InvariantCulture, $", {b.NewlyKevCount} newly KEV");
@@ -291,7 +301,17 @@ public sealed partial class TuiApp
 
     private string FilterChips()
     {
-        var chips = new List<string> { $"severity {SeverityThresholdLabels[SeverityIndex]}" };
+        var chips = new List<string>();
+        if (SeveritiesFilter.Count > 0)
+        {
+            chips.Add($"severity {string.Join(",", SeveritiesFilter.Select(s => s.ToUpperInvariant()))}");
+        }
+        else
+        {
+            chips.Add($"severity {SeverityThresholdLabels[SeverityIndex]}");
+        }
+
+        if (MinEpss > 0) chips.Add($"epss>={Num(MinEpss)}");
         if (FixableOnly) chips.Add("fixable");
         if (UnfixableOnly) chips.Add("unfixable");
         if (QuickWinsOnly) chips.Add("quick-wins");
