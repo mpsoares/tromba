@@ -250,7 +250,8 @@ public class CliTests
         var repo = CleanRepo();
         var advDir = TestSupport.NewTempDir();
         File.WriteAllText(Path.Combine(advDir, "none.json"), "[]");
-        var r = await TestSupport.RunCli("scan", repo, "--source", "local:" + advDir);
+        // --max-width 0: the sentence embeds the temp path, which can be long enough to wrap (Windows runners).
+        var r = await TestSupport.RunCli("scan", repo, "--source", "local:" + advDir, "--max-width", "0");
         Assert.Equal(0, r.ExitCode);
         Assert.Contains("No known vulnerabilities found in 7 assessed inventories against Local (", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("2026-01-02T03:04:05Z", r.Stdout, StringComparison.Ordinal);
