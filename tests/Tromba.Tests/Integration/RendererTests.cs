@@ -319,9 +319,15 @@ public sealed class RendererTests
     [Fact]
     public async Task Pr_comment_with_no_findings_and_split_rejection()
     {
-        var md = (await Run(null, "scan", CleanRepo(), "--source", Src, "--enrich", "none", "--format", "pr-comment", "--min-severity", "critical", "--exclude-advisory", "GHSA-ghhp-997w-qr28,CVE-2023-45133", "--fail-on", "none")).Stdout;
-        Assert.Contains("**No vulnerable package versions** in the assessed scope.", md, StringComparison.Ordinal);
-        Assert.DoesNotContain("Top actions", md, StringComparison.Ordinal);
+        var filteredMd = (await Run(null, "scan", CleanRepo(), "--source", Src, "--enrich", "none", "--format", "pr-comment", "--min-severity", "critical", "--exclude-advisory", "GHSA-ghhp-997w-qr28,CVE-2023-45133", "--fail-on", "none")).Stdout;
+        Assert.Contains("**No findings matched the active filters**", filteredMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("**No vulnerable package versions**", filteredMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("Top actions", filteredMd, StringComparison.Ordinal);
+
+        var emptyAdv = Path.Combine(TestSupport.NewTempDir(), "empty.json");
+        File.WriteAllText(emptyAdv, "[]");
+        var cleanMd = (await Run(null, "scan", CleanRepo(), "--source", "local:" + emptyAdv, "--enrich", "none", "--format", "pr-comment", "--fail-on", "none")).Stdout;
+        Assert.Contains("**No vulnerable package versions** in the assessed scope.", cleanMd, StringComparison.Ordinal);
 
         var split = await Run(null, "scan", CleanRepo(), "--source", Src, "--format", "pr-comment", "--split-by", "service", "--output-dir", TestSupport.NewTempDir());
         Assert.Equal(2, split.ExitCode);
@@ -683,14 +689,52 @@ public sealed class RendererTests
             }
         }
 
-        // Suppressed finding gets VEX not_affected + audit detail + tromba:suppressed properties.
+        // Plain suppression (default risk-accepted) gets in_triage + will_not_fix, never factual not_affected.
         var suppressed = vulns.Single(v => v.GetProperty("id").GetString() == "GHSA-5crp-9r3c-p9vr");
         var supAnalysis = suppressed.GetProperty("analysis");
-        Assert.Equal("not_affected", supAnalysis.GetProperty("state").GetString());
+        Assert.Equal("in_triage", supAnalysis.GetProperty("state").GetString());
+        Assert.False(supAnalysis.TryGetProperty("justification", out _));
+        Assert.Equal(["will_not_fix"], supAnalysis.GetProperty("response").EnumerateArray().Select(x => x.GetString()).ToList());
         Assert.Contains("2027-01-01", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains("sec@example.com", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains("Mitigated by input size limits", supAnalysis.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.Contains(suppressed.GetProperty("properties").EnumerateArray(), p => p.GetProperty("name").GetString() == "tromba:suppressed" && p.GetProperty("value").GetString() == "true");
+        Assert.Contains(suppressed.GetProperty("properties").EnumerateArray(), p => p.GetProperty("name").GetString() == "tromba:suppression-kind" && p.GetProperty("value").GetString() == "risk-accepted");
+
+        // Explicit suppression kinds map to their distinct CycloneDX VEX states and justifications.
+        var kindRepo = CleanRepo();
+        File.WriteAllText(Path.Combine(kindRepo, ".tromba.yaml"), """
+            suppressions:
+              - id: GHSA-5crp-9r3c-p9vr
+                kind: mitigated
+                reason: "WAF blocks oversized JSON payloads"
+                expires: "2027-01-01"
+              - id: GHSA-35jh-r3h4-6jhm
+                kind: false-positive
+                reason: "Backported vendor patch verified"
+                expires: "2027-01-01"
+              - id: GHSA-ghhp-997w-qr28
+                kind: not-affected
+                reason: "Vulnerable encoder path is never invoked"
+                expires: "2027-01-01"
+            """);
+        var kr = await Run(null, "scan", kindRepo, "--source", Src, "--enrich", "none", "--format", "cyclonedx", "--fail-on", "none");
+        Assert.Equal(0, kr.ExitCode);
+        using var kdoc = JsonDocument.Parse(kr.Stdout);
+        var kById = kdoc.RootElement.GetProperty("vulnerabilities").EnumerateArray().ToDictionary(v => v.GetProperty("id").GetString()!);
+
+        var mitigatedAnalysis = kById["GHSA-5crp-9r3c-p9vr"].GetProperty("analysis");
+        Assert.Equal("not_affected", mitigatedAnalysis.GetProperty("state").GetString());
+        Assert.Equal("protected_by_mitigating_control", mitigatedAnalysis.GetProperty("justification").GetString());
+        Assert.Equal(["workaround_available"], mitigatedAnalysis.GetProperty("response").EnumerateArray().Select(x => x.GetString()).ToList());
+
+        var fpAnalysis = kById["GHSA-35jh-r3h4-6jhm"].GetProperty("analysis");
+        Assert.Equal("false_positive", fpAnalysis.GetProperty("state").GetString());
+        Assert.False(fpAnalysis.TryGetProperty("justification", out _));
+
+        var naAnalysis = kById["GHSA-ghhp-997w-qr28"].GetProperty("analysis");
+        Assert.Equal("not_affected", naAnalysis.GetProperty("state").GetString());
+        Assert.Equal("code_not_reachable", naAnalysis.GetProperty("justification").GetString());
 
         // Active KEV + EPSS finding gets rating, recommendation, and threat-intel properties.
         var lodash = vulns.Single(v => v.GetProperty("id").GetString() == "GHSA-35jh-r3h4-6jhm");
@@ -725,5 +769,102 @@ public sealed class RendererTests
 
         var a3 = byId[findings[3].Advisory.Id].GetProperty("analysis");
         Assert.Equal("in_triage", a3.GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Empty_states_never_show_clean_banners_when_failed_partial_or_filtered()
+    {
+        var repo = CleanRepo();
+        var missingAdv = Path.Combine(TestSupport.NewTempDir(), "does-not-exist.json");
+
+        // 1. Failed advisory source: HTML, Markdown, Action-MD, PR-Comment, Table must report failure.
+        foreach (var fmt in new[] { "html", "markdown", "action-md", "pr-comment", "table" })
+        {
+            var r = await Run(null, "scan", repo, "--source", "local:" + missingAdv, "--enrich", "none", "--format", fmt, "--fail-on", "none");
+            Assert.Equal(2, r.ExitCode);
+            Assert.DoesNotContain("No actionable vulnerabilities found", r.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("No vulnerable package versions", r.Stdout, StringComparison.Ordinal);
+            Assert.Contains("failed", r.Stdout, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 2. Partial scan (unparseable project in mixed fixture + empty advisories): must warn about incomplete coverage.
+        var emptyAdv = Path.Combine(TestSupport.NewTempDir(), "empty.json");
+        File.WriteAllText(emptyAdv, "[]");
+        var partialRepo = TestSupport.CopyToTemp(TestSupport.Mixed);
+        foreach (var fmt in new[] { "html", "markdown", "action-md", "pr-comment", "table" })
+        {
+            var r = await Run(null, "scan", partialRepo, "--source", "local:" + emptyAdv, "--enrich", "none", "--format", fmt, "--fail-on", "none");
+            Assert.Equal(2, r.ExitCode);
+            Assert.DoesNotContain("No actionable vulnerabilities found", r.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("No vulnerable package versions", r.Stdout, StringComparison.Ordinal);
+            Assert.Contains("partial", r.Stdout, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 3. Complete scan filtered to zero findings: must report filtered-out findings instead of a clean banner.
+        foreach (var fmt in new[] { "html", "markdown", "action-md", "pr-comment", "table" })
+        {
+            var r = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", fmt, "--min-severity", "critical", "--exclude-advisory", "GHSA-ghhp-997w-qr28,CVE-2023-45133", "--fail-on", "none");
+            Assert.Equal(0, r.ExitCode);
+            Assert.DoesNotContain("No actionable vulnerabilities found", r.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("No vulnerable package versions", r.Stdout, StringComparison.Ordinal);
+            Assert.Contains("filter", r.Stdout, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task Failed_scan_marks_baseline_findings_unconfirmed_instead_of_resolved()
+    {
+        var repo = CleanRepo();
+        var baseJson = (await Offline(repo, "json")).Stdout;
+        var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
+        File.WriteAllText(basePath, baseJson);
+
+        var missingAdv = Path.Combine(TestSupport.NewTempDir(), "missing.json");
+        var failed = await Run(null, "scan", repo, "--source", "local:" + missingAdv, "--enrich", "none", "--format", "json", "--baseline", basePath, "--fail-on", "none");
+        Assert.Equal(2, failed.ExitCode);
+
+        using var doc = JsonDocument.Parse(failed.Stdout);
+        var bs = doc.RootElement.GetProperty("baselineSummary");
+        Assert.Equal(0, bs.GetProperty("resolved").GetInt32());
+        Assert.Equal(8, bs.GetProperty("unconfirmed").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(bs.GetProperty("unconfirmedReason").GetString()));
+    }
+
+    [Fact]
+    public async Task Newly_suppressed_or_excluded_baseline_findings_are_not_reported_as_resolved()
+    {
+        var repo = CleanRepo();
+        var baseJson = (await Offline(repo, "json")).Stdout;
+        var basePath = Path.Combine(TestSupport.NewTempDir(), "base.json");
+        File.WriteAllText(basePath, baseJson);
+
+        // Add a suppression on an unchanged fixture: must report suppressed=1, resolved=0, unconfirmed=0.
+        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+            suppressions:
+              - id: GHSA-5crp-9r3c-p9vr
+                reason: "Accepted risk pending upgrade"
+                expires: "2027-01-01"
+            """);
+        var supRun = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--baseline", basePath, "--fail-on", "none");
+        Assert.Equal(0, supRun.ExitCode);
+        using (var supDoc = JsonDocument.Parse(supRun.Stdout))
+        {
+            var bs = supDoc.RootElement.GetProperty("baselineSummary");
+            Assert.Equal(0, bs.GetProperty("new").GetInt32());
+            Assert.Equal(7, bs.GetProperty("existing").GetInt32());
+            Assert.Equal(0, bs.GetProperty("resolved").GetInt32());
+            Assert.Equal(1, bs.GetProperty("suppressed").GetInt32());
+            Assert.False(bs.TryGetProperty("unconfirmed", out _));
+        }
+
+        // Excluding an advisory from scope must mark it unconfirmed, never resolved.
+        File.Delete(Path.Combine(repo, ".tromba.yaml"));
+        var exRun = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--baseline", basePath, "--exclude-advisory", "GHSA-35jh-r3h4-6jhm", "--fail-on", "none");
+        Assert.Equal(0, exRun.ExitCode);
+        using var exDoc = JsonDocument.Parse(exRun.Stdout);
+        var ebs = exDoc.RootElement.GetProperty("baselineSummary");
+        Assert.Equal(0, ebs.GetProperty("resolved").GetInt32());
+        Assert.Equal(1, ebs.GetProperty("unconfirmed").GetInt32());
+        Assert.Contains("excluded", ebs.GetProperty("unconfirmedReason").GetString(), StringComparison.OrdinalIgnoreCase);
     }
 }

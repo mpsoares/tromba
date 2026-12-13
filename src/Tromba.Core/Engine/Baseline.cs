@@ -93,12 +93,32 @@ public static class Baseline
         }
     }
 
+    /// <summary>True when <paramref name="path"/> is a readable Tromba JSON report whose <c>assessmentStatus</c> is <c>complete</c>.</summary>
+    public static bool IsCompleteReport(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return false;
+            using var doc = JsonDocument.Parse(FileUtil.ReadStripped(path), JsonUtil.DocOptions);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && string.Equals(JsonUtil.Str(doc.RootElement, "assessmentStatus"), AssessmentStatuses.Complete, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Classifies findings as new/existing by location keys (ecosystem, package, version, projectPath) where the advisory IDs
     /// overlap (primary ID or any alias, so a primary-ID switch between sources is not churn), flags existing findings that
-    /// newly entered CISA KEV, and lists baseline findings that are gone.
+    /// newly entered CISA KEV, and lists baseline findings that are confirmed resolved. When the advisory assessment failed or
+    /// was incomplete, a project was not reassessed, or a finding was newly suppressed or excluded from scope, missing baseline
+    /// findings are kept separate from confirmed resolutions (<c>suppressed</c> or <c>unconfirmed</c>).
     /// </summary>
-    public static BaselineSummary Apply(IReadOnlyList<Finding> current, IReadOnlyList<BaselineFinding> baseline, string baselinePath)
+    public static BaselineSummary Apply(IReadOnlyList<Finding> current, IReadOnlyList<BaselineFinding> baseline, string baselinePath,
+        string assessmentStatus = AssessmentStatuses.Complete, bool advisoryIncomplete = false, IReadOnlySet<string>? assessedProjects = null,
+        IReadOnlyList<Finding>? suppressed = null, IReadOnlyList<Finding>? excluded = null, IReadOnlyList<ExcludedPackageItem>? excludedPackages = null)
     {
         var baseByKey = new Dictionary<string, List<(HashSet<string> Ids, bool Kev)>>(StringComparer.Ordinal);
         foreach (var bf in baseline)
@@ -149,28 +169,126 @@ public static class Baseline
             }
         }
 
-        var resolved = baseline
+        var suppressedByKey = IndexFindings(suppressed);
+        var excludedByKey = IndexFindings(excluded);
+        var excludedPkgKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (excludedPackages is { Count: > 0 })
+        {
+            foreach (var ep in excludedPackages)
+            {
+                foreach (var k in Keys(ep.Ecosystem, ep.Name, ep.ResolvedVersion, string.IsNullOrEmpty(ep.ProjectPath) ? [] : [ep.ProjectPath]))
+                {
+                    excludedPkgKeys.Add(k);
+                }
+
+                foreach (var k in Keys(ep.Ecosystem, ep.Name, ep.ResolvedVersion, []))
+                {
+                    excludedPkgKeys.Add(k);
+                }
+            }
+        }
+
+        var missing = baseline
             .Where(bf =>
             {
                 var ids = Ids(bf.AdvisoryId, bf.Aliases ?? []);
                 return !Keys(bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects)
                     .Any(k => currentByKey.TryGetValue(k, out var c) && c.Any(ids.Overlaps));
             })
-            .Select(bf => new ResolvedFindingSummary
+            .ToList();
+
+        var cannotConfirmAny = advisoryIncomplete || assessmentStatus == AssessmentStatuses.Failed;
+        var resolved = new List<ResolvedFindingSummary>();
+        var suppressedCount = 0;
+        var unconfirmed = 0;
+        var unconfirmedIncomplete = 0;
+        var unconfirmedUnassessed = 0;
+        var unconfirmedExcluded = 0;
+
+        foreach (var bf in missing)
+        {
+            var ids = Ids(bf.AdvisoryId, bf.Aliases ?? []);
+            var keys = Keys(bf.Ecosystem, bf.Package, bf.ResolvedVersion, bf.Projects);
+            if (keys.Any(k => suppressedByKey.TryGetValue(k, out var s) && s.Any(ids.Overlaps)))
+            {
+                suppressedCount++;
+                continue;
+            }
+
+            if (keys.Any(k => (excludedByKey.TryGetValue(k, out var ex) && ex.Any(ids.Overlaps)) || excludedPkgKeys.Contains(k)))
+            {
+                unconfirmed++;
+                unconfirmedExcluded++;
+                continue;
+            }
+
+            var projects = bf.Projects.Where(p => p.Length > 0).Select(p => p.Trim().Replace('\\', '/')).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var projectReassessed = assessedProjects is null
+                || projects.Count == 0
+                || projects.All(assessedProjects.Contains);
+            if (cannotConfirmAny)
+            {
+                unconfirmed++;
+                unconfirmedIncomplete++;
+                continue;
+            }
+
+            if (!projectReassessed)
+            {
+                unconfirmed++;
+                unconfirmedUnassessed++;
+                continue;
+            }
+
+            resolved.Add(new ResolvedFindingSummary
             {
                 AdvisoryId = bf.AdvisoryId,
                 Ecosystem = bf.Ecosystem,
                 Package = bf.Package,
                 ResolvedVersion = bf.ResolvedVersion,
                 Severity = bf.Severity,
-                Projects = bf.Projects.Where(p => p.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } ps ? ps : null,
-            })
+                Projects = projects.Count > 0 ? projects : null,
+            });
+        }
+
+        resolved = resolved
             .OrderBy(r => r.AdvisoryId, StringComparer.Ordinal).ThenBy(r => r.Ecosystem, StringComparer.Ordinal)
             .ThenBy(r => r.Package, StringComparer.Ordinal).ThenBy(r => r.ResolvedVersion, StringComparer.Ordinal)
             .ToList();
         summary.ResolvedCount = resolved.Count;
         summary.ResolvedFindings = resolved.Count > 0 ? resolved : null;
+        summary.SuppressedCount = suppressedCount;
+        summary.UnconfirmedCount = unconfirmed;
+        if (unconfirmed > 0)
+        {
+            var reasons = new List<string>();
+            if (unconfirmedIncomplete > 0) reasons.Add($"assessment was {assessmentStatus} (advisory query incomplete) for {unconfirmedIncomplete} finding(s)");
+            if (unconfirmedUnassessed > 0) reasons.Add($"{unconfirmedUnassessed} finding(s) belong to project(s) not reassessed in this scan");
+            if (unconfirmedExcluded > 0) reasons.Add($"{unconfirmedExcluded} finding(s) were excluded from scan scope");
+            summary.UnconfirmedReason = string.Join("; ", reasons) + " and could not be confirmed as resolved";
+        }
+
         return summary;
+    }
+
+    private static Dictionary<string, List<HashSet<string>>> IndexFindings(IReadOnlyList<Finding>? list)
+    {
+        var map = new Dictionary<string, List<HashSet<string>>>(StringComparer.Ordinal);
+        if (list is not { Count: > 0 })
+        {
+            return map;
+        }
+
+        foreach (var f in list)
+        {
+            var ids = Ids(f.Advisory.Id, f.Advisory.Aliases);
+            foreach (var k in Keys(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, f.Locations.Select(l => l.ProjectPath).ToList()))
+            {
+                (map.TryGetValue(k, out var entries) ? entries : map[k] = []).Add(ids);
+            }
+        }
+
+        return map;
     }
 
     private static HashSet<string> Ids(string id, IEnumerable<string> aliases) =>

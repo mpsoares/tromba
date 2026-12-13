@@ -50,10 +50,13 @@ Filters change what is displayed. They affect the policy only with `filter_affec
 suppressions:
   - id: CVE-2026-0000              # advisory id or any alias, case-insensitive
     package: nuget:Example.Package # optional: <name> or <ecosystem>:<name>
+    kind: mitigated                # optional: risk-accepted (default) | mitigated | not-affected | false-positive
     reason: "Mitigated by WAF; upgrade tracked in SEC-123"
     author: "team@example.com"
     expires: "2027-01-12"          # YYYY-MM-DD, active through that day (UTC)
 ```
+
+`kind` controls how the suppression is exported in CycloneDX VEX: `risk-accepted` (default) emits `in_triage` with `response: ["will_not_fix"]`; `mitigated` emits `not_affected` (`protected_by_mitigating_control`, `response: ["workaround_available"]`); `not-affected` emits `not_affected` (`code_not_reachable`); `false-positive` emits `false_positive`.
 
 After `expires`, the finding reappears and the suppression is reported as expired with a warning. Suppressions can also be added from the interactive UI (detail view, `s`); the file is edited in place with comments preserved.
 
@@ -69,6 +72,7 @@ tromba scan . --baseline base.json --fail-on-new-only
 
 - Any Tromba JSON report is a valid baseline.
 - Findings are matched by ecosystem + package + version + project, and the same advisory: the advisory id or any of its aliases overlap, so switching `--source` or an upstream primary-id change does not churn new/resolved. Reports classify each finding as new or existing and list resolved ones.
+- When an assessment fails, advisory matching is partial, or a project/finding from the baseline was not reassessed or was excluded from scope, missing baseline findings are counted as `unconfirmed` (with `unconfirmedReason`) rather than `resolved`. Newly suppressed baseline findings are counted separately under `suppressed`. Organization runs preserve `last-complete-report.json` separately (migrating an existing complete `report.json` before overwriting) so failed or partial runs do not poison subsequent baselines.
 - `--fail-on-new-only` applies every policy gate only to new findings. Existing findings that entered CISA KEV since the baseline are flagged as newly KEV.
 - Typical CI use: publish `tromba.json` from main builds, download it in PR builds as the baseline.
 

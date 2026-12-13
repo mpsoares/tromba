@@ -121,7 +121,8 @@ public static class FindingEngine
         {
             var occs = occsByCoord[coord];
             var (locations, alias, depCtx, depPath) = BuildLocations(occs);
-            var (remediation, recommended, fixable) = ExtractRemediation(cl.Records, coord);
+            var affected = cl.Records.SelectMany(r => r.Affected).Where(af => MatchesPackage(af, coord)).ToList();
+            var (remediation, recommended, fixable) = ExtractRemediation(cl.Records, coord, affected);
             findings.Add(new Finding
             {
                 Package = new FindingPackage
@@ -144,6 +145,7 @@ public static class FindingEngine
                 IsFixable = fixable,
                 TestOnly = locations.Count > 0 && locations.All(l => l.IsTestProject),
                 Limitations = BuildLimitations(cl, fixable),
+                Affected = affected.Count > 0 ? affected : null,
             });
         }
 
@@ -321,7 +323,7 @@ public static class FindingEngine
         return false;
     }
 
-    private static (List<RemediationCandidate>, string?, bool) ExtractRemediation(List<AdvisoryRecord> recs, PackageCoordinate coord)
+    private static (List<RemediationCandidate>, string?, bool) ExtractRemediation(List<AdvisoryRecord> recs, PackageCoordinate coord, List<RawAffected> affected)
     {
         var seen = new Dictionary<(string, string, string), RemediationCandidate>();
         var installed = SemVer.Parse(coord.ResolvedVersion);
@@ -359,8 +361,14 @@ public static class FindingEngine
             c = string.CompareOrdinal(a.RangeType, b.RangeType);
             return c != 0 ? c : string.CompareOrdinal(a.AdvisoryId, b.AdvisoryId);
         });
-        var fixedVersions = list.Where(c => c.Type == "fixed").Select(c => c.Version).ToList();
-        return (list, SemVer.ChooseRecommendedFix(coord.ResolvedVersion, fixedVersions), fixedVersions.Count > 0);
+        var fixedVersions = list
+            .Where(c => c.Type == "fixed")
+            .Select(c => c.Version)
+            .Distinct(StringComparer.Ordinal)
+            .Where(v => affected.Count == 0 || !OsvRanges.IsAffected(affected, v))
+            .ToList();
+        var recommended = SemVer.ChooseRecommendedFix(coord.ResolvedVersion, fixedVersions);
+        return (list, recommended, fixedVersions.Count > 0);
     }
 
     private static bool MatchesPackage(RawAffected af, PackageCoordinate coord) =>

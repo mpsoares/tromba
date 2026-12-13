@@ -14,6 +14,8 @@ public sealed class RawAffected
     public string PackageName { get; init; } = "";
     public IReadOnlyList<string> Versions { get; init; } = [];
     public IReadOnlyList<RawRange> Ranges { get; init; } = [];
+    /// <summary>GHSA vulnerable_version_range expression (e.g. "&gt;= 1.0.0, &lt; 1.2.3", "&gt;= 1.0.0"), when provided.</summary>
+    public string? VulnerableVersionRange { get; init; }
     public IReadOnlyList<RawSeverity> Severity { get; init; } = [];
     public string? DatabaseSeverity { get; init; }
     public string? EcosystemSeverity { get; init; }

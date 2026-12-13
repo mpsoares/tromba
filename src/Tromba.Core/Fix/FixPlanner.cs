@@ -21,8 +21,11 @@ public sealed record FixManual(string Ecosystem, string Package, string Version,
 /// <summary>A package left out by policy (no fix published, above --max-upgrade, transitive with --no-transitive).</summary>
 public sealed record FixSkip(string Ecosystem, string Package, string Version, string? Target, string Reason);
 
-/// <summary>A (package, vulnerable version, project) that must be gone after verification.</summary>
-public sealed record FixTarget(string Ecosystem, string Package, string ResolvedVersion, string ProjectPath);
+/// <summary>A (package, vulnerable version, project) that must be gone after verification, plus its intended replacement version when targeted.</summary>
+public sealed record FixTarget(string Ecosystem, string Package, string ResolvedVersion, string ProjectPath, string? TargetVersion = null);
+
+// A direct dependency is identified by its manifest and local key, even when several keys resolve to one package.
+internal readonly record struct NpmDeclaration(string ProjectPath, string Context, string Package, string LocalName);
 
 /// <summary>A verification command; <see cref="WorkingDirectory"/> is relative to the scan root.</summary>
 public sealed record VerifyStep(string Tool, IReadOnlyList<string> Args, string WorkingDirectory)
@@ -38,11 +41,15 @@ public sealed class FixPlan
     public List<FixManual> Manual { get; } = [];
     public List<FixSkip> Skipped { get; } = [];
     public List<FixTarget> Targets { get; } = [];
+    internal Dictionary<NpmDeclaration, FixTarget> DirectNpmTargets { get; } = [];
+    internal HashSet<FixTarget> NpmOverrides { get; } = [];
     /// <summary>Locations of a planned package@version this plan does not fix (manual items); verification does not require them gone.</summary>
     public List<FixTarget> Untargeted { get; } = [];
     public List<VerifyStep> Steps { get; } = [];
     /// <summary>Generated files a verification run may rewrite (lockfiles, restore outputs); snapshotted for rollback.</summary>
     public List<string> Snapshots { get; } = [];
+    /// <summary>Pre-scan active finding keys so verification only flags findings newly introduced by the upgrade.</summary>
+    public HashSet<string> PreExistingFindings { get; } = new(StringComparer.Ordinal);
     public List<string> Notes { get; } = [];
 }
 
@@ -72,15 +79,41 @@ public sealed class FixPlanner
         _plan = new FixPlan { Root = root };
     }
 
-    public static FixPlan Build(AssessmentReport report, IReadOnlyList<PackageOccurrence> occurrences, FixOptions opts)
+    public static FixPlan Build(AssessmentReport report, IReadOnlyList<PackageOccurrence> occurrences, FixOptions opts, IReadOnlyList<Finding>? allActiveFindings = null)
     {
         var target = Path.GetFullPath(report.Metadata.TargetPath);
         var root = Path.TrimEndingDirectorySeparator(File.Exists(target) ? Path.GetDirectoryName(target)! : target);
         var locator = FileManifestLocator.ForTarget(root) ?? throw new FixFileException($"target \"{report.Metadata.TargetPath}\" is not a local directory");
         var p = new FixPlanner(root, locator, occurrences, opts);
+        var preExisting = allActiveFindings is { Count: > 0 } ? allActiveFindings : report.Findings;
+        foreach (var f in preExisting)
+        {
+            var advIds = f.Advisory.Aliases.Prepend(f.Advisory.Id);
+            if (f.Locations.Count == 0)
+            {
+                foreach (var id in advIds)
+                {
+                    p._plan.PreExistingFindings.Add(FindingKey(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, "", f.DependencyContext.Relationship, id));
+                }
+            }
+            else
+            {
+                foreach (var l in f.Locations)
+                {
+                    foreach (var id in advIds)
+                    {
+                        p._plan.PreExistingFindings.Add(FindingKey(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, l.ProjectPath, l.DependencyContext, id));
+                    }
+                }
+            }
+        }
+
         p.Run(ActionPlan.Build(report, locator));
         return p._plan;
     }
+
+    internal static string FindingKey(string ecosystem, string package, string version, string projectPath, string dependencyContext, string advisoryId) =>
+        $"{ecosystem.Trim().ToLowerInvariant()}|{package.Trim().ToLowerInvariant()}|{version.Trim()}|{projectPath.Trim().Replace('\\', '/')}|{dependencyContext.Trim().ToLowerInvariant()}|{advisoryId.Trim().ToUpperInvariant()}";
 
     private void Run(ActionPlan action)
     {
@@ -89,7 +122,8 @@ public sealed class FixPlanner
             var g = item.Group;
             if (g.TargetFix is null)
             {
-                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, null, "no published fixed version"));
+                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, null,
+                    g.FixableCount > 0 ? "no single fixed version avoids all active advisories" : "no published fixed version"));
                 continue;
             }
 
@@ -123,7 +157,7 @@ public sealed class FixPlanner
             foreach (var proj in locs.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
                 var t = new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj);
-                if (!_plan.Targets.Contains(t) && !_plan.Untargeted.Contains(t))
+                if (!_plan.Targets.Any(x => SameTargetLocation(x, t)) && !_plan.Untargeted.Any(x => SameTargetLocation(x, t)))
                 {
                     _plan.Untargeted.Add(t);
                 }
@@ -219,7 +253,7 @@ public sealed class FixPlanner
             {
                 handled = true;
                 _nugetProjects.Add(proj);
-                AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+                AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj, target));
             }
         }
 
@@ -270,7 +304,7 @@ public sealed class FixPlanner
             // Restoring a project never re-restores the projects that reference it, so covered projects are restored too.
             _nugetProjects.Add(proj);
             fixedHere.Add(proj);
-            AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj));
+            AddTarget(new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, proj, target));
         }
     }
 
@@ -297,9 +331,15 @@ public sealed class FixPlanner
     private static bool SameGroup(FixTarget t, PackageGroup g) =>
         t.Ecosystem == g.Ecosystem && string.Equals(t.Package, g.Name, StringComparison.OrdinalIgnoreCase) && t.ResolvedVersion == g.ResolvedVersion;
 
+    private static bool SameTargetLocation(FixTarget a, FixTarget b) =>
+        a.Ecosystem == b.Ecosystem
+        && string.Equals(a.Package, b.Package, StringComparison.OrdinalIgnoreCase)
+        && a.ResolvedVersion == b.ResolvedVersion
+        && a.ProjectPath == b.ProjectPath;
+
     private void AddTarget(FixTarget t)
     {
-        if (!_plan.Targets.Contains(t))
+        if (!_plan.Targets.Any(x => SameTargetLocation(x, t)))
         {
             _plan.Targets.Add(t);
         }
@@ -518,22 +558,21 @@ public sealed class FixPlanner
                 continue;
             }
 
+            if (!NpmSpec.AtLeast(NpmSpec.FloorVersion(spec.Value), target))
+            {
+                var rewritten = NpmSpec.Rewrite(spec.Value, target);
+                if (rewritten is null)
+                {
+                    Manual(item, $"{manifest}: spec \"{spec.Value}\" for {key} is not a plain version or ^/~ range", item.FixCommands);
+                    continue;
+                }
+
+                doc.Text = JsonText.ReplaceString(doc.Text, spec, rewritten);
+                _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, spec.Value, rewritten, manifest, "dependency spec"));
+            }
+
             Track(loc, tool, g);
             directEdited.Add(manifest + "\n" + g.Name);
-            if (NpmSpec.AtLeast(NpmSpec.FloorVersion(spec.Value), target))
-            {
-                continue;
-            }
-
-            var rewritten = NpmSpec.Rewrite(spec.Value, target);
-            if (rewritten is null)
-            {
-                Manual(item, $"{manifest}: spec \"{spec.Value}\" for {key} is not a plain version or ^/~ range", item.FixCommands);
-                continue;
-            }
-
-            doc.Text = JsonText.ReplaceString(doc.Text, spec, rewritten);
-            _plan.Changes.Add(new FixChange(g.Ecosystem, g.Name, spec.Value, rewritten, manifest, "dependency spec"));
         }
 
         var transitive = locs.Where(l => l.DependencyContext != DependencyRelationships.Direct).ToList();
@@ -632,10 +671,15 @@ public sealed class FixPlanner
     private void Track(FindingLocation loc, string tool, PackageGroup g)
     {
         _npmRoots[Dir(loc.InventoryPath)] = tool;
-        var t = new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, loc.ProjectPath);
-        if (!_plan.Targets.Contains(t))
+        var target = new FixTarget(g.Ecosystem, g.Name, g.ResolvedVersion, loc.ProjectPath, g.TargetFix);
+        AddTarget(target);
+        if (loc.DependencyContext == DependencyRelationships.Direct)
         {
-            _plan.Targets.Add(t);
+            _plan.DirectNpmTargets[new NpmDeclaration(loc.ProjectPath, loc.Context, g.Name, loc.LocalAlias ?? g.Name)] = target;
+        }
+        else
+        {
+            _plan.NpmOverrides.Add(target);
         }
     }
 

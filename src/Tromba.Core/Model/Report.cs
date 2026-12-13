@@ -361,6 +361,8 @@ public sealed class Finding
     public List<string> Limitations { get; init; } = [];
     /// <summary>Rollup over locations: reachable &gt; package-reachable &gt; unknown &gt; unreachable (only with --reachability).</summary>
     public ReachabilityInfo? Reachability { get; set; }
+    /// <summary>In-memory affected range/version metadata from advisory sources, used to validate remediation targets.</summary>
+    [JsonIgnore] public List<Advisory.RawAffected>? Affected { get; init; }
 
     public Finding ShallowClone() => (Finding)MemberwiseClone();
 }
@@ -399,6 +401,9 @@ public sealed class BaselineSummary
     [JsonPropertyName("new")] public int NewCount { get; set; }
     [JsonPropertyName("existing")] public int ExistingCount { get; set; }
     [JsonPropertyName("resolved")] public int ResolvedCount { get; set; }
+    [JsonPropertyName("suppressed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int SuppressedCount { get; set; }
+    [JsonPropertyName("unconfirmed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int UnconfirmedCount { get; set; }
+    public string? UnconfirmedReason { get; set; }
     [JsonPropertyName("newlyKev"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int NewlyKevCount { get; set; }
     public List<ResolvedFindingSummary>? ResolvedFindings { get; set; }
 }
@@ -408,6 +413,8 @@ public sealed class SuppressedFinding
     public required Finding Finding { get; init; }
     public required string RuleId { get; init; }
     public string? Package { get; init; }
+    /// <summary>risk-accepted | mitigated | not-affected | false-positive (optional).</summary>
+    public string? Kind { get; init; }
     public required string Reason { get; init; }
     public string? Author { get; init; }
     public required string Expires { get; init; }

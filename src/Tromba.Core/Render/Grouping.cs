@@ -1,3 +1,4 @@
+using Tromba.Advisory;
 using Tromba.Model;
 using Tromba.Versioning;
 
@@ -24,7 +25,7 @@ public sealed class PackageGroup
     public double? MaxEpss { get; set; }
     /// <summary>Highest-ranked reachability status across the group's findings (null without --reachability).</summary>
     public string? Reachability { get; set; }
-    /// <summary>Lowest single version satisfying every fixable advisory (the highest recommended fix).</summary>
+    /// <summary>Lowest single version satisfying every advisory in the group without re-entering any affected range, or null if none exists.</summary>
     public string? TargetFix { get; set; }
     public List<string>? DependencyPath { get; set; }
     public string? BaselineStatus { get; set; }
@@ -87,10 +88,6 @@ public static class Grouping
             if (f.IsFixable)
             {
                 g.FixableCount++;
-                if (f.RecommendedFix is { } fix && (g.TargetFix is null || SemVer.Compare(fix, g.TargetFix) > 0))
-                {
-                    g.TargetFix = fix;
-                }
             }
 
             if (f.Reachability is { } ra && ReachabilityStatuses.Rank(ra.Status) > ReachabilityStatuses.Rank(g.Reachability))
@@ -117,6 +114,7 @@ public static class Grouping
         {
             g.AdvisoryIds.Sort(StringComparer.Ordinal);
             g.Projects = g.Projects.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            g.TargetFix = ChooseGroupTargetFix(g);
         }
 
         var mode = sortMode.Trim().ToLowerInvariant();
@@ -206,6 +204,68 @@ public static class Grouping
             case Severities.Low: counts.Low++; break;
             default: counts.Unknown++; break;
         }
+    }
+
+    private static string? ChooseGroupTargetFix(PackageGroup g)
+    {
+        if (g.FixableCount == 0)
+        {
+            return null;
+        }
+
+        var installed = SemVer.Parse(g.ResolvedVersion);
+        var candidateSet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in g.Findings)
+        {
+            if (f.IsFixable && !string.IsNullOrWhiteSpace(f.RecommendedFix))
+            {
+                candidateSet.Add(f.RecommendedFix.Trim());
+            }
+
+            foreach (var r in f.Remediation)
+            {
+                if (string.Equals(r.Type, "fixed", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(r.Version))
+                {
+                    candidateSet.Add(r.Version.Trim());
+                }
+            }
+        }
+
+        var candidates = candidateSet
+            .Where(v => !(installed.Valid && SemVer.Parse(v) is { Valid: true } pv && SemVer.Compare(pv, installed) <= 0))
+            .Order(Comparer<string>.Create(SemVer.Compare))
+            .ToList();
+
+        var safe = candidates.Where(c => IsSafeForGroup(g.Findings, c)).ToList();
+        return SemVer.ChooseRecommendedFix(g.ResolvedVersion, safe);
+    }
+
+    private static bool IsSafeForGroup(List<Finding> findings, string candidate)
+    {
+        foreach (var f in findings)
+        {
+            if (f.Affected is { Count: > 0 } affected && OsvRanges.HasAffectedPredicate(affected))
+            {
+                if (OsvRanges.IsAffected(affected, candidate))
+                {
+                    return false;
+                }
+            }
+            else if (f.IsFixable && f.RecommendedFix is { } rf)
+            {
+                if (SemVer.Compare(candidate, rf) < 0)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                // Unfixable advisory without range/version evidence: cannot prove candidate is unaffected.
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>"2C 1H 0M ..." style chips, omitting zero tiers.</summary>

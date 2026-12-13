@@ -280,11 +280,13 @@ public sealed class GhsaProvider(AdvisoryHttp http, Func<DateTimeOffset> clock, 
                 eco = string.Equals(eco, "nuget", StringComparison.OrdinalIgnoreCase) ? Ecosystems.NuGet
                     : string.Equals(eco, "npm", StringComparison.OrdinalIgnoreCase) ? Ecosystems.Npm : eco;
                 var fixedVersion = FirstPatched(v);
+                var vulnRange = NullIfEmpty(JsonUtil.Str(v, "vulnerable_version_range"));
                 rec.Affected.Add(new RawAffected
                 {
                     Ecosystem = eco,
                     PackageName = JsonUtil.Str(pkg, "name").Trim(),
                     Ranges = fixedVersion is null ? [] : [new RawRange("SEMVER", [new RawRangeEvent("0", null, null, null), new RawRangeEvent(null, fixedVersion, null, null)])],
+                    VulnerableVersionRange = vulnRange,
                     DatabaseSource = sourceUrl,
                     VulnerableSymbols = Reachability.VulnerableSymbols.Normalize(JsonUtil.StringArray(v, "vulnerable_functions")),
                 });

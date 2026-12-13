@@ -20,6 +20,7 @@ public static class OrgRunner
     public const string HistoryFile = "history.json";
     public const string SummaryFile = "org-summary.json";
     public const string IndexFile = "index.html";
+    public const string LastCompleteReportFile = "last-complete-report.json";
 
     public static async Task<OrgSummary> RunAsync(
         IReadOnlyList<OrgRepo> repos, string outDir, OrgScan scan, int parallel, int keepRuns, bool diffPrevious,
@@ -74,7 +75,13 @@ public static class OrgRunner
         var dir = Path.Combine(outDir, "repos", repo.Slug);
         Directory.CreateDirectory(dir);
         var reportPath = Path.Combine(dir, "report.json");
-        var baseline = diffPrevious && File.Exists(reportPath) ? reportPath : null;
+        var lastCompletePath = Path.Combine(dir, LastCompleteReportFile);
+        if (!Engine.Baseline.IsCompleteReport(lastCompletePath) && Engine.Baseline.IsCompleteReport(reportPath))
+        {
+            AtomicFile.Write(lastCompletePath, File.ReadAllBytes(reportPath));
+        }
+
+        string? baseline = diffPrevious && Engine.Baseline.IsCompleteReport(lastCompletePath) ? lastCompletePath : null;
         var sw = Stopwatch.StartNew();
         ScanOutcome outcome;
         try
@@ -94,7 +101,13 @@ public static class OrgRunner
         }
 
         var report = outcome.Report;
-        AtomicFile.Write(reportPath, JsonReport.Serialize(report));
+        var reportBytes = JsonReport.Serialize(report);
+        AtomicFile.Write(reportPath, reportBytes);
+        if (report.AssessmentStatus == AssessmentStatuses.Complete)
+        {
+            AtomicFile.Write(lastCompletePath, reportBytes);
+        }
+
         AtomicFile.Write(Path.Combine(dir, "report.html"), FileUtil.Utf8NoBom.GetBytes(HtmlRenderer.Render(report, FileManifestLocator.ForTarget(repo.Path))));
         var plan = ActionPlan.Build(report);
         // A repository with no NuGet/npm inputs at all (docs, infrastructure) is reported as empty, not as a failed scan.

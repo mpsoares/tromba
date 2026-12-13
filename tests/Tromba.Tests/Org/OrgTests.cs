@@ -211,4 +211,67 @@ public sealed class OrgTests
         Assert.Equal(2, r.ExitCode);
         Assert.Contains("--output-dir is required", r.Stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Failed_run_preserves_last_complete_baseline_for_subsequent_runs()
+    {
+        var (repos, adv, outDir) = Setup();
+
+        // Run 1: complete scan establishes last-complete-report.json.
+        var r1 = await Org(repos, adv, outDir, "--fail-on", "none");
+        Assert.Equal(0, r1.ExitCode);
+        var lastComplete = Path.Combine(outDir, "repos", "alpha", "last-complete-report.json");
+        Assert.True(File.Exists(lastComplete));
+        var completeSnapshot = File.ReadAllText(lastComplete);
+
+        // Run 2: broken advisory source fails; baseline must record unconfirmed (not resolved) and preserve last-complete-report.json.
+        var missingAdv = Path.Combine(TestSupport.NewTempDir(), "missing.json");
+        var r2 = await Org(repos, missingAdv, outDir, "--fail-on", "none");
+        Assert.Equal(2, r2.ExitCode);
+        Assert.Equal(completeSnapshot, File.ReadAllText(lastComplete));
+        using (var failedDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "repos", "alpha", "report.json"))))
+        {
+            var bs = failedDoc.RootElement.GetProperty("baselineSummary");
+            Assert.Equal(0, bs.GetProperty("resolved").GetInt32());
+            Assert.True(bs.GetProperty("unconfirmed").GetInt32() > 0);
+        }
+
+        // Run 3: complete scan recovers and still diffs against Run 1 (0 new findings, not every finding marked new).
+        var r3 = await Org(repos, adv, outDir, "--fail-on", "none", "--json");
+        Assert.Equal(0, r3.ExitCode);
+        using var recoveredDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "repos", "alpha", "report.json")));
+        var rbs = recoveredDoc.RootElement.GetProperty("baselineSummary");
+        Assert.Equal(0, rbs.GetProperty("new").GetInt32());
+        Assert.True(rbs.GetProperty("existing").GetInt32() > 0);
+    }
+
+    [Fact]
+    public async Task First_failed_run_after_upgrade_migrates_existing_complete_report_before_overwriting()
+    {
+        var (repos, adv, outDir) = Setup();
+
+        // Simulate a pre-upgrade installation: complete report.json exists, last-complete-report.json does not.
+        var r1 = await Org(repos, adv, outDir, "--fail-on", "none");
+        Assert.Equal(0, r1.ExitCode);
+        var lastComplete = Path.Combine(outDir, "repos", "alpha", "last-complete-report.json");
+        var reportPath = Path.Combine(outDir, "repos", "alpha", "report.json");
+        var legacyComplete = File.ReadAllText(reportPath);
+        File.Delete(lastComplete);
+        Assert.False(File.Exists(lastComplete));
+
+        // First post-upgrade run fails: must migrate legacy complete report.json before overwriting it.
+        var missingAdv = Path.Combine(TestSupport.NewTempDir(), "missing.json");
+        var r2 = await Org(repos, missingAdv, outDir, "--fail-on", "none");
+        Assert.Equal(2, r2.ExitCode);
+        Assert.True(File.Exists(lastComplete));
+        Assert.Equal(legacyComplete, File.ReadAllText(lastComplete));
+
+        // Recovery run must still receive the migrated complete baseline (not baseline=null).
+        var r3 = await Org(repos, adv, outDir, "--fail-on", "none");
+        Assert.Equal(0, r3.ExitCode);
+        using var recoveredDoc = JsonDocument.Parse(File.ReadAllText(reportPath));
+        Assert.True(recoveredDoc.RootElement.TryGetProperty("baselineSummary", out var bs));
+        Assert.Equal(0, bs.GetProperty("new").GetInt32());
+        Assert.True(bs.GetProperty("existing").GetInt32() > 0);
+    }
 }

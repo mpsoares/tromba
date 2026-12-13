@@ -328,7 +328,9 @@ public static class NpmLockfileParser
 
                     foreach (var w in wsContexts)
                     {
-                        if (directByCtx.TryGetValue(w, out var wm) && wm.TryGetValue(installed, out var wdi))
+                        // A workspace-local install shadows the hoisted copy for this declaration.
+                        if (directByCtx.TryGetValue(w, out var wm) && wm.TryGetValue(installed, out var wdi)
+                            && ResolveChildKey(w, installed, pkgs) == k)
                         {
                             matchedContexts.Add(w);
                             if (matchedSpec.Length == 0)
