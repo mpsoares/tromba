@@ -89,6 +89,22 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
     {
         res.Unresolved.AddRange(_unresolved);
 
+        var pnpmStore = IndexPnpmStore(projectDir);
+        var yarnCache = IndexYarnCache(projectDir);
+        var parentsByKey = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var pkg in _packages.Values)
+        {
+            foreach (var dep in pkg.Deps.Concat(pkg.OptionalDeps))
+            {
+                if (!parentsByKey.TryGetValue(dep, out var set))
+                {
+                    parentsByKey[dep] = set = new SortedSet<string>(StringComparer.Ordinal);
+                }
+
+                set.Add(pkg.Name);
+            }
+        }
+
         List<string>? LocalDirs(Package p, string ctx)
         {
             if (string.IsNullOrEmpty(projectDir))
@@ -97,24 +113,51 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
             }
 
             var list = new List<string>();
-            void AddDir(string baseDir, string pkgName)
+            void AddPath(string path)
             {
-                var path = Path.GetFullPath(Path.Combine(baseDir, "node_modules", pkgName.Replace('/', Path.DirectorySeparatorChar)));
                 if (!list.Contains(path, StringComparer.Ordinal))
                 {
                     list.Add(path);
                 }
             }
 
+            void AddNodeModules(string baseDir, string pkgName) =>
+                AddPath(Path.GetFullPath(Path.Combine(baseDir, "node_modules", pkgName.Replace('/', Path.DirectorySeparatorChar))));
+
             if (ctx is not ("" or "."))
             {
                 var wsDir = Path.Combine(projectDir, ctx.Replace('/', Path.DirectorySeparatorChar));
-                if (!string.IsNullOrEmpty(p.Alias)) AddDir(wsDir, p.Alias);
-                AddDir(wsDir, p.Name);
+                if (!string.IsNullOrEmpty(p.Alias)) AddNodeModules(wsDir, p.Alias);
+                AddNodeModules(wsDir, p.Name);
             }
 
-            if (!string.IsNullOrEmpty(p.Alias)) AddDir(projectDir, p.Alias);
-            AddDir(projectDir, p.Name);
+            if (!string.IsNullOrEmpty(p.Alias)) AddNodeModules(projectDir, p.Alias);
+            AddNodeModules(projectDir, p.Name);
+
+            if (pnpmStore.TryGetValue((p.Name, p.Version), out var pnpmDirs))
+            {
+                foreach (var d in pnpmDirs) AddPath(d);
+            }
+
+            if (parentsByKey.TryGetValue(p.Key, out var parents))
+            {
+                foreach (var parentName in parents.Take(6))
+                {
+                    var nested = Path.GetFullPath(Path.Combine(
+                        projectDir,
+                        "node_modules",
+                        parentName.Replace('/', Path.DirectorySeparatorChar),
+                        "node_modules",
+                        p.Name.Replace('/', Path.DirectorySeparatorChar)));
+                    AddPath(nested);
+                }
+            }
+
+            if (yarnCache.TryGetValue((p.Name, p.Version), out var zips))
+            {
+                foreach (var z in zips) AddPath(z);
+            }
+
             return list;
         }
 
@@ -303,5 +346,199 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
         }
 
         return seen;
+    }
+
+    /// <summary>
+    /// Indexes <c>node_modules/.pnpm/&lt;pkg&gt;@&lt;ver&gt;[_peers]/node_modules/&lt;pkg&gt;</c> once per lockfile so transitive
+    /// pnpm packages resolve locally without network calls.
+    /// </summary>
+    internal static Dictionary<(string Name, string Version), List<string>> IndexPnpmStore(string? projectDir)
+    {
+        var map = new Dictionary<(string, string), List<string>>();
+        if (string.IsNullOrEmpty(projectDir))
+        {
+            return map;
+        }
+
+        var pnpmDir = Path.Combine(projectDir, "node_modules", ".pnpm");
+        if (!Directory.Exists(pnpmDir))
+        {
+            return map;
+        }
+
+        string[] entries;
+        try
+        {
+            entries = Directory.GetDirectories(pnpmDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return map;
+        }
+
+        Array.Sort(entries, StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            var folder = Path.GetFileName(entry);
+            if (string.IsNullOrEmpty(folder) || folder == "node_modules")
+            {
+                continue;
+            }
+
+            var at = folder.IndexOf('@', 1);
+            if (at <= 0 || at == folder.Length - 1)
+            {
+                continue;
+            }
+
+            var rawName = folder[..at];
+            var pkgName = rawName.StartsWith('@') ? rawName.Replace('+', '/') : rawName;
+            var verPart = folder[(at + 1)..];
+            var sep = verPart.IndexOfAny(['_', '(']);
+            var ver = sep > 0 ? verPart[..sep] : verPart;
+            if (pkgName.Length == 0 || ver.Length == 0)
+            {
+                continue;
+            }
+
+            var pkgDir = Path.GetFullPath(Path.Combine(entry, "node_modules", pkgName.Replace('/', Path.DirectorySeparatorChar)));
+            var key = (pkgName, ver);
+            if (!map.TryGetValue(key, out var list))
+            {
+                map[key] = list = [];
+            }
+
+            list.Add(pkgDir);
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    /// Indexes Yarn Berry PnP archives in <c>.yarn/cache/&lt;pkg&gt;-npm-&lt;ver&gt;-*.zip</c> (searching up to the repo root).
+    /// </summary>
+    internal static Dictionary<(string Name, string Version), List<string>> IndexYarnCache(string? projectDir)
+    {
+        var map = new Dictionary<(string, string), List<string>>();
+        if (string.IsNullOrEmpty(projectDir))
+        {
+            return map;
+        }
+
+        string? cacheDir = null;
+        var cur = Path.GetFullPath(projectDir);
+        for (var depth = 0; depth < 6 && cur is not null; depth++)
+        {
+            var candidate = Path.Combine(cur, ".yarn", "cache");
+            if (Directory.Exists(candidate))
+            {
+                cacheDir = candidate;
+                break;
+            }
+
+            if (Directory.Exists(Path.Combine(cur, ".git")) || File.Exists(Path.Combine(cur, ".git")))
+            {
+                break;
+            }
+
+            var parent = Path.GetDirectoryName(cur);
+            if (parent == cur) break;
+            cur = parent;
+        }
+
+        if (cacheDir is null)
+        {
+            return map;
+        }
+
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(cacheDir, "*.zip");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return map;
+        }
+
+        Array.Sort(files, StringComparer.Ordinal);
+        foreach (var zip in files)
+        {
+            var name = Path.GetFileNameWithoutExtension(zip);
+            const string marker = "-npm-";
+            var idx = name.IndexOf(marker, StringComparison.Ordinal);
+            if (idx <= 0)
+            {
+                continue;
+            }
+
+            var encodedPkg = name[..idx];
+            var rest = name[(idx + marker.Length)..];
+            // Yarn Berry format: <pkg>-npm-<version>-<10-hex-hash>-<checksum>.zip
+            var ver = ExtractYarnZipVersion(rest);
+            if (ver is null)
+            {
+                continue;
+            }
+
+            // Scoped packages encode "@scope/pkg" as "@scope-pkg": split at the first '-' after '@'.
+            string pkgName;
+            if (encodedPkg.StartsWith('@'))
+            {
+                var dash = encodedPkg.IndexOf('-', 1);
+                if (dash <= 1 || dash == encodedPkg.Length - 1) continue;
+                pkgName = encodedPkg[..dash] + "/" + encodedPkg[(dash + 1)..];
+            }
+            else
+            {
+                pkgName = encodedPkg;
+            }
+
+            var key = (pkgName, ver);
+            if (!map.TryGetValue(key, out var list))
+            {
+                map[key] = list = [];
+            }
+
+            list.Add(Path.GetFullPath(zip));
+        }
+
+        return map;
+    }
+
+    /// <summary>Extracts the semver prefix before Yarn Berry's <c>-&lt;hexhash&gt;-&lt;checksum&gt;</c> suffix.</summary>
+    internal static string? ExtractYarnZipVersion(string rest)
+    {
+        // Strip trailing checksum/hash segments from the right (hex segments of length >= 6 or "10c0"/"8" cache markers).
+        var parts = rest.Split('-');
+        if (parts.Length < 2)
+        {
+            return null;
+        }
+
+        var end = parts.Length;
+        // Yarn Berry appends 2 segments: -<10-hex-locator-hash>-<2-to-8-hex-checksum> (or 1 hash segment).
+        while (end > 1 && IsHexSegment(parts[end - 1]) && parts[end - 1].Length is >= 2 and <= 16)
+        {
+            end--;
+            if (parts.Length - end == 2)
+            {
+                break;
+            }
+        }
+
+        var ver = string.Join('-', parts[..end]);
+        return ver.Length > 0 && char.IsAsciiDigit(ver[0]) ? ver : null;
+    }
+
+    private static bool IsHexSegment(string s)
+    {
+        if (s.Length == 0) return false;
+        foreach (var c in s)
+        {
+            if (!char.IsAsciiHexDigit(c)) return false;
+        }
+
+        return true;
     }
 }

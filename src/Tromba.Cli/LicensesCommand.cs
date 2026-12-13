@@ -479,8 +479,8 @@ internal static class LicensesCommand
                 Log, deps.NuGetRegistrationBaseUrl, deps.NpmRegistryBaseUrl, cache);
             metadataSources.Add(registry.Name);
 
-            var coords = scoped.Select(o => (o.Ecosystem, o.Name)).Distinct().ToList();
-            var (fetched, regErrors) = await registry.FetchAsync(coords, ct).ConfigureAwait(false);
+            var coords = scoped.Select(o => (o.Ecosystem, o.Name, o.ResolvedVersion)).Distinct().ToList();
+            var (fetched, regErrors) = await registry.FetchVersionsAsync(coords, ct).ConfigureAwait(false);
             registryMeta = fetched;
             operationalErrors.AddRange(regErrors);
         }

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
@@ -487,14 +488,29 @@ public static class LocalPackageMetadataReader
 
     public static PackageLicenseDetails? ReadNpmPackageDir(IReadOnlyList<string> candidates, string? expectedVersion = null)
     {
-        foreach (var dir in candidates)
+        foreach (var candidate in candidates)
         {
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            if (string.IsNullOrWhiteSpace(candidate))
             {
                 continue;
             }
 
-            var pkgJson = Path.Combine(dir, "package.json");
+            if (candidate.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                if (File.Exists(candidate) && ReadNpmZipArchive(candidate, expectedVersion) is { } zipDetails)
+                {
+                    return zipDetails;
+                }
+
+                continue;
+            }
+
+            if (!Directory.Exists(candidate))
+            {
+                continue;
+            }
+
+            var pkgJson = Path.Combine(candidate, "package.json");
             if (!File.Exists(pkgJson))
             {
                 continue;
@@ -533,8 +549,8 @@ public static class LocalPackageMetadataReader
                 continue;
             }
 
-            details.LicenseText = FindLocalText(dir, LicenseFileNames);
-            details.NoticeText = FindLocalText(dir, NoticeFileNames);
+            details.LicenseText = FindLocalText(candidate, LicenseFileNames);
+            details.NoticeText = FindLocalText(candidate, NoticeFileNames);
             if ((details.License is null || LicenseTiers.IsUnknownMarker(details.License))
                 && LicenseTextClassifier.Identify(details.LicenseText) is { } detected)
             {
@@ -549,6 +565,140 @@ public static class LocalPackageMetadataReader
         return null;
     }
 
+    /// <summary>
+    /// Reads <c>package.json</c>, <c>LICENSE*</c> and <c>NOTICE*</c> from a Yarn Berry PnP zip archive
+    /// (<c>.yarn/cache/*.zip</c>), with bounded decompression (64 KiB per entry).
+    /// </summary>
+    internal static PackageLicenseDetails? ReadNpmZipArchive(string zipPath, string? expectedVersion = null)
+    {
+        try
+        {
+            using var archive = ZipFile.OpenRead(zipPath);
+            // Locate node_modules/<pkg>/package.json (shortest path under node_modules/).
+            ZipArchiveEntry? pkgEntry = null;
+            var bestDepth = int.MaxValue;
+            foreach (var e in archive.Entries)
+            {
+                var full = e.FullName.Replace('\\', '/');
+                if (!full.EndsWith("/package.json", StringComparison.OrdinalIgnoreCase) && !full.Equals("package.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var depth = full.Count(c => c == '/');
+                if (depth < bestDepth)
+                {
+                    bestDepth = depth;
+                    pkgEntry = e;
+                }
+            }
+
+            if (pkgEntry is null)
+            {
+                return null;
+            }
+
+            var pkgBytes = ReadBoundedZipBytes(pkgEntry);
+            if (pkgBytes is null)
+            {
+                return null;
+            }
+
+            var details = new PackageLicenseDetails();
+            using (var doc = JsonDocument.Parse(pkgBytes, JsonUtil.DocOptions))
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    return null;
+                }
+
+                if (!string.IsNullOrEmpty(expectedVersion))
+                {
+                    var foundVer = JsonUtil.Str(root, "version").Trim();
+                    if (foundVer.Length > 0 && !string.Equals(foundVer, expectedVersion, StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
+                }
+
+                var lic = ReadNpmLicenseField(root);
+                if (!string.IsNullOrWhiteSpace(lic))
+                {
+                    details.License = lic;
+                    details.LicenseSource = "yarn-cache";
+                }
+
+                details.Authors = ReadNpmAuthor(root);
+                details.ProjectUrl = SafeHttpUrl(JsonUtil.Str(root, "homepage"));
+                details.RepositoryUrl = ReadNpmRepository(root);
+            }
+
+            var pkgFull = pkgEntry.FullName.Replace('\\', '/');
+            var prefix = pkgFull.Contains('/', StringComparison.Ordinal) ? pkgFull[..(pkgFull.LastIndexOf('/') + 1)] : "";
+            details.LicenseText = FindZipText(archive, prefix, LicenseFileNames);
+            details.NoticeText = FindZipText(archive, prefix, NoticeFileNames);
+            if ((details.License is null || LicenseTiers.IsUnknownMarker(details.License))
+                && LicenseTextClassifier.Identify(details.LicenseText) is { } detected)
+            {
+                details.License = detected;
+                details.LicenseSource = "license-file";
+            }
+
+            details.Copyright ??= LicenseTextClassifier.ExtractCopyright(details.LicenseText);
+            return details;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FindZipText(ZipArchive archive, string prefix, string[] names)
+    {
+        foreach (var name in names)
+        {
+            var target = prefix + name;
+            var entry = archive.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), target, StringComparison.OrdinalIgnoreCase));
+            if (entry is null)
+            {
+                continue;
+            }
+
+            var bytes = ReadBoundedZipBytes(entry);
+            if (bytes is null || bytes.Length == 0)
+            {
+                continue;
+            }
+
+            var span = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? bytes.AsSpan(3) : bytes.AsSpan();
+            var text = Encoding.UTF8.GetString(span).Trim();
+            if (text.Length > 0)
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    private static byte[]? ReadBoundedZipBytes(ZipArchiveEntry entry)
+    {
+        using var stream = entry.Open();
+        using var ms = new MemoryStream();
+        var buf = new byte[4096];
+        var remaining = MaxTextBytes;
+        while (remaining > 0)
+        {
+            var read = stream.Read(buf, 0, Math.Min(buf.Length, remaining));
+            if (read <= 0) break;
+            ms.Write(buf, 0, read);
+            remaining -= read;
+        }
+
+        return ms.Length > 0 ? ms.ToArray() : null;
+    }
+
     internal static string? ReadNpmLicenseField(JsonElement root)
     {
         if (root.TryGetProperty("license", out var l))
@@ -561,7 +711,7 @@ public static class LocalPackageMetadataReader
             };
             if (!string.IsNullOrWhiteSpace(v))
             {
-                return v.Trim();
+                return NormalizeLegacyLicense(v);
             }
         }
 
@@ -570,6 +720,7 @@ public static class LocalPackageMetadataReader
             var types = ls.EnumerateArray()
                 .Select(e => e.ValueKind == JsonValueKind.Object ? JsonUtil.Str(e, "type").Trim() : e.ValueKind == JsonValueKind.String ? (e.GetString() ?? "").Trim() : "")
                 .Where(s => s.Length > 0)
+                .Select(NormalizeLegacyLicense)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (types.Count == 1) return types[0];
@@ -579,25 +730,58 @@ public static class LocalPackageMetadataReader
         return null;
     }
 
+    /// <summary>Normalizes common legacy non-SPDX npm license strings into canonical SPDX identifiers.</summary>
+    public static string NormalizeLegacyLicense(string raw)
+    {
+        var s = raw.Trim();
+        return s.ToUpperInvariant() switch
+        {
+            "MIT/X11" or "MIT LICENSE" or "THE MIT LICENSE" => "MIT",
+            "ISC LICENSE" => "ISC",
+            "APACHE 2" or "APACHE 2.0" or "APACHE-2" or "APACHE LICENSE 2.0" or "APACHE LICENSE, VERSION 2.0" or "APACHE V2" => "Apache-2.0",
+            "BSD 3-CLAUSE" or "BSD-3" or "NEW BSD" or "MODIFIED BSD" or "BSD 3-CLAUSE LICENSE" => "BSD-3-Clause",
+            "BSD 2-CLAUSE" or "BSD-2" or "SIMPLIFIED BSD" or "FREEBSD" or "BSD 2-CLAUSE LICENSE" => "BSD-2-Clause",
+            "GPLV2" or "GPL 2" or "GPL 2.0" => "GPL-2.0-only",
+            "GPLV2+" => "GPL-2.0-or-later",
+            "GPLV3" or "GPL 3" or "GPL 3.0" => "GPL-3.0-only",
+            "GPLV3+" => "GPL-3.0-or-later",
+            "LGPLV2.1" or "LGPL 2.1" => "LGPL-2.1-only",
+            "LGPLV3" or "LGPL 3" or "LGPL 3.0" => "LGPL-3.0-only",
+            "AGPLV3" or "AGPL 3" or "AGPL 3.0" => "AGPL-3.0-only",
+            "MPL 2.0" or "MPL V2.0" => "MPL-2.0",
+            _ => s,
+        };
+    }
+
     internal static string? ReadNpmAuthor(JsonElement root)
     {
-        if (!root.TryGetProperty("author", out var a))
+        static string? PersonName(JsonElement el) => el.ValueKind switch
         {
-            return null;
+            JsonValueKind.String => el.GetString()?.Trim() is { Length: > 0 } s ? s : null,
+            JsonValueKind.Object => JsonUtil.Str(el, "name").Trim() is { Length: > 0 } n ? n : null,
+            _ => null,
+        };
+
+        if (root.TryGetProperty("author", out var a) && PersonName(a) is { } authorName)
+        {
+            return authorName;
         }
 
-        if (a.ValueKind == JsonValueKind.String)
+        foreach (var prop in new[] { "contributors", "maintainers" })
         {
-            var s = a.GetString()?.Trim();
-            return string.IsNullOrEmpty(s) ? null : s;
-        }
-
-        if (a.ValueKind == JsonValueKind.Object)
-        {
-            var name = JsonUtil.Str(a, "name").Trim();
-            if (name.Length > 0)
+            if (root.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
-                return name;
+                var names = arr.EnumerateArray()
+                    .Select(PersonName)
+                    .Where(n => n is not null)
+                    .Select(n => n!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(3)
+                    .ToList();
+                if (names.Count > 0)
+                {
+                    return string.Join(", ", names);
+                }
             }
         }
 

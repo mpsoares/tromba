@@ -42,10 +42,18 @@ public interface IRegistryMetadataSource
 
     /// <summary>Metadata per (ecosystem, name) key "ecosystem/name-lower". Failures become operational errors, never throws.</summary>
     Task<(Dictionary<string, PackageMetadata> Packages, List<OperationalError> Errors)> FetchAsync(IReadOnlyCollection<(string Ecosystem, string Name)> packages, CancellationToken ct);
+
+    /// <summary>
+    /// Version-scoped metadata lookup (for <c>tromba licenses --fetch-metadata</c>): avoids downloading full multi-megabyte
+    /// npm packuments when only specific resolved versions are needed. Default falls back to <see cref="FetchAsync"/>.
+    /// </summary>
+    Task<(Dictionary<string, PackageMetadata> Packages, List<OperationalError> Errors)> FetchVersionsAsync(IReadOnlyCollection<(string Ecosystem, string Name, string Version)> coordinates, CancellationToken ct) =>
+        FetchAsync(coordinates.Select(c => (c.Ecosystem, c.Name)).Distinct().ToList(), ct);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(PackageMetadata))]
+[JsonSerializable(typeof(VersionMetadata))]
 internal sealed partial class RegistryJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -56,6 +64,7 @@ internal sealed partial class RegistryJsonContext : JsonSerializerContext;
 public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? verbose = null, string? nugetBase = null, string? npmBase = null, Cache.DiskCache? cache = null) : IRegistryMetadataSource
 {
     public const string CacheNamespace = "registry-meta-v2";
+    public const string NpmVersionCacheNamespace = "npm-version-meta-v1";
     public const string DefaultNuGetBase = "https://api.nuget.org/v3/registration5-gz-semver2/";
     public const string DefaultNpmBase = "https://registry.npmjs.org/";
     private const int MaxConcurrency = 8;
@@ -118,6 +127,162 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
 
         verbose?.Invoke($"registry metadata: {result.Count} packages resolved, {errors.Count} failed");
         return (result, errors);
+    }
+
+    /// <summary>
+    /// Uses <c>GET /&lt;pkg&gt;/&lt;version&gt;</c> (~2 KB) for npm coordinates (falling back to full packument on 404/405),
+    /// and standard NuGet V3 registration for NuGet packages.
+    /// </summary>
+    public async Task<(Dictionary<string, PackageMetadata> Packages, List<OperationalError> Errors)> FetchVersionsAsync(
+        IReadOnlyCollection<(string Ecosystem, string Name, string Version)> coordinates, CancellationToken ct)
+    {
+        var result = new Dictionary<string, PackageMetadata>(StringComparer.Ordinal);
+        var errors = new List<OperationalError>();
+
+        var nuget = coordinates.Where(c => c.Ecosystem == Ecosystems.NuGet).Select(c => (c.Ecosystem, c.Name)).Distinct().ToList();
+        if (nuget.Count > 0)
+        {
+            var (nuMeta, nuErrs) = await FetchAsync(nuget, ct).ConfigureAwait(false);
+            foreach (var (k, v) in nuMeta) result[k] = v;
+            errors.AddRange(nuErrs);
+        }
+
+        var npm = coordinates
+            .Where(c => c.Ecosystem == Ecosystems.Npm)
+            .Distinct()
+            .OrderBy(c => c.Name, StringComparer.Ordinal)
+            .ThenBy(c => c.Version, StringComparer.Ordinal)
+            .ToList();
+        if (npm.Count == 0)
+        {
+            return (result, errors);
+        }
+
+        using var gate = new SemaphoreSlim(MaxConcurrency);
+        var tasks = npm.Select(async c =>
+        {
+            var pkgKey = Key(c.Ecosystem, c.Name);
+            var verCacheKey = $"{pkgKey}@{c.Version}";
+            if (cache is not null && cache.TryGet(NpmVersionCacheNamespace, verCacheKey, RegistryJsonContext.Default.VersionMetadata, out var cachedVm))
+            {
+                return (pkgKey, c.Version, Meta: (VersionMetadata?)cachedVm, Found: true, Error: (string?)null);
+            }
+
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var (vm, found) = await NpmVersionAsync(c.Name, c.Version, ct).ConfigureAwait(false);
+                if (vm is not null && cache is not null && cache.Set(NpmVersionCacheNamespace, verCacheKey, vm, RegistryJsonContext.Default.VersionMetadata) is { } err)
+                {
+                    verbose?.Invoke($"npm version metadata cache write skipped for {verCacheKey}: {err}");
+                }
+
+                return (pkgKey, c.Version, Meta: vm, Found: found, Error: (string?)null);
+            }
+            catch (AdvisoryHttpException ex)
+            {
+                return (pkgKey, c.Version, Meta: null, Found: false, Error: UrlRedaction.SanitizeErrorText(ex.Message));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToList();
+
+        foreach (var (pkgKey, version, vm, found, error) in await Task.WhenAll(tasks).ConfigureAwait(false))
+        {
+            if (error is not null)
+            {
+                errors.Add(new OperationalError { Code = "REGISTRY_METADATA_ERROR", Scope = $"{pkgKey}@{version}", Message = error });
+                continue;
+            }
+
+            if (!found || vm is null)
+            {
+                result.TryAdd(pkgKey, new PackageMetadata { Found = false });
+                continue;
+            }
+
+            if (!result.TryGetValue(pkgKey, out var pm) || !pm.Found)
+            {
+                result[pkgKey] = pm = new PackageMetadata { Found = true };
+            }
+
+            pm.Versions[version] = vm;
+        }
+
+        verbose?.Invoke($"npm version metadata: {npm.Count} coordinate(s) queried, {errors.Count} failed");
+        return (result, errors);
+    }
+
+    private async Task<(VersionMetadata? Meta, bool Found)> NpmVersionAsync(string name, string version, CancellationToken ct)
+    {
+        var path = NpmVersionPath(name, version);
+        byte[]? body;
+        try
+        {
+            body = (await http.SendAsync(HttpMethod.Get, _npm + path, null, Headers, ct).ConfigureAwait(false)).Body;
+        }
+        catch (AdvisoryHttpException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return (null, false);
+        }
+        catch (AdvisoryHttpException ex) when (ex.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.BadRequest)
+        {
+            // Some npm mirrors reject /@scope/name/version; fall back cleanly to the packument endpoint.
+            var full = await NpmAsync(name, ct).ConfigureAwait(false);
+            return full.Found && full.Versions.TryGetValue(version, out var fvm) ? (fvm, true) : (null, full.Found);
+        }
+
+        using var doc = Tromba.Enrichment.KevEnricher.Parse(body, "malformed npm version metadata");
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return (null, false);
+        }
+
+        // Tolerate registries/mocks that return a full packument containing a "versions" map.
+        if (root.TryGetProperty("versions", out var versions) && versions.ValueKind == JsonValueKind.Object)
+        {
+            if (versions.TryGetProperty(version, out var vEl) && vEl.ValueKind == JsonValueKind.Object)
+            {
+                return (ParseNpmVersionElement(vEl), true);
+            }
+
+            return (null, true);
+        }
+
+        return (ParseNpmVersionElement(root), true);
+    }
+
+    internal static string NpmVersionPath(string name, string version)
+    {
+        var ver = Uri.EscapeDataString(version);
+        if (name.StartsWith('@'))
+        {
+            var slash = name.IndexOf('/', StringComparison.Ordinal);
+            if (slash > 1 && slash < name.Length - 1)
+            {
+                return $"@{Uri.EscapeDataString(name[1..slash])}/{Uri.EscapeDataString(name[(slash + 1)..])}/{ver}";
+            }
+        }
+
+        return $"{Uri.EscapeDataString(name)}/{ver}";
+    }
+
+    private static VersionMetadata ParseNpmVersionElement(JsonElement el)
+    {
+        var vm = new VersionMetadata();
+        if (el.TryGetProperty("deprecated", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { Length: > 0 } msg)
+        {
+            vm.Deprecated = msg.Trim();
+        }
+
+        vm.License = Engine.LocalPackageMetadataReader.ReadNpmLicenseField(el);
+        vm.Authors = Engine.LocalPackageMetadataReader.ReadNpmAuthor(el);
+        vm.ProjectUrl = NullIfEmpty(JsonUtil.Str(el, "homepage"));
+        vm.RepositoryUrl = Engine.LocalPackageMetadataReader.ReadNpmRepository(el);
+        return vm;
     }
 
     private async Task<PackageMetadata> NuGetAsync(string id, CancellationToken ct)
@@ -232,21 +397,7 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
 
         foreach (var v in JsonUtil.ObjectProps(root, "versions"))
         {
-            var vm = new VersionMetadata();
-            if (v.Value.ValueKind == JsonValueKind.Object)
-            {
-                if (v.Value.TryGetProperty("deprecated", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { Length: > 0 } msg)
-                {
-                    vm.Deprecated = msg.Trim();
-                }
-
-                vm.License = Engine.LocalPackageMetadataReader.ReadNpmLicenseField(v.Value);
-                vm.Authors = Engine.LocalPackageMetadataReader.ReadNpmAuthor(v.Value);
-                vm.ProjectUrl = NullIfEmpty(JsonUtil.Str(v.Value, "homepage"));
-                vm.RepositoryUrl = Engine.LocalPackageMetadataReader.ReadNpmRepository(v.Value);
-            }
-
-            meta.Versions[v.Name] = vm;
+            meta.Versions[v.Name] = v.Value.ValueKind == JsonValueKind.Object ? ParseNpmVersionElement(v.Value) : new VersionMetadata();
         }
 
         DateTimeOffset? latest = null;
