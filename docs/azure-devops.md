@@ -100,7 +100,7 @@ Exit 2 (partial/failed assessment: advisory API down, unreadable inventory) fail
 
 ## Container image
 
-Build the image from the repository root and push it to your registry (`docker build -t <registry>/tromba:0.1.0 .`; chiseled, non-root, no shell, linux/amd64 and arm64). Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image with `docker run`:
+Build the image from the repository root and push it to your registry (`docker build -t <registry>/tromba:0.1.0 .`; NativeAOT binary, chiseled, non-root, no shell, about 42 MB, linux/amd64 and arm64). Azure Pipelines container jobs need a shell inside the container, and the chiseled image has none, so run the image with `docker run`:
 
 ```yaml
 - script: docker run --rm -v "$(Build.SourcesDirectory):/src:ro" -v "$(Agent.TempDirectory):/out" <registry>/tromba:0.1.0 scan /src --no-tui --format json --output /out/tromba.json --emit sarif=/out/tromba.sarif
