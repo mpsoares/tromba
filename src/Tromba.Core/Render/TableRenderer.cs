@@ -75,7 +75,7 @@ public static class TableRenderer
              + (enriched || met.KnownExploitedFindings > 0 ? $"  CISA KEV {met.KnownExploitedFindings}" : ""));
         if (r.BaselineSummary is { } bs)
         {
-            Line($"Baseline: new {bs.NewCount}  existing {bs.ExistingCount}  resolved {bs.ResolvedCount}{(bs.NewlyKevCount > 0 ? $"  newly KEV {bs.NewlyKevCount}" : "")}  (vs {TerminalText.Sanitize(bs.BaselinePath)})");
+            Line($"Baseline: new {bs.NewCount}  existing {bs.ExistingCount}  resolved {bs.ResolvedCount}{(bs.SuppressedCount > 0 ? $"  suppressed {bs.SuppressedCount}" : "")}{(bs.UnconfirmedCount > 0 ? $"  unconfirmed {bs.UnconfirmedCount}" : "")}{(bs.NewlyKevCount > 0 ? $"  newly KEV {bs.NewlyKevCount}" : "")}  (vs {TerminalText.Sanitize(bs.BaselinePath)})");
         }
 
         if (met.Reachability is { } rc)
@@ -113,7 +113,11 @@ public static class TableRenderer
             var srcs = TerminalText.Sanitize(m.AdvisorySource);
             Line(r.AssessmentStatus == AssessmentStatuses.Failed
                 ? "No findings: assessment failed; see operational errors."
-                : $"No known vulnerabilities found in {r.Coverage.Assessed} assessed inventor{(r.Coverage.Assessed == 1 ? "y" : "ies")} against {srcs} at {m.ScanTimestamp}.");
+                : r.AssessmentStatus == AssessmentStatuses.Partial
+                    ? "No findings displayed: assessment was partial; absence of vulnerabilities is not confirmed (see operational errors)."
+                    : met.FilteredOutFindings > 0
+                        ? $"No findings matched the active display filters ({met.FilteredOutFindings} active finding(s) hidden)."
+                        : $"No known vulnerabilities found in {r.Coverage.Assessed} assessed inventor{(r.Coverage.Assessed == 1 ? "y" : "ies")} against {srcs} at {m.ScanTimestamp}.");
         }
         else if (o.GroupBy is "package" or "project" && o.View != "summary")
         {

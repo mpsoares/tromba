@@ -1,6 +1,7 @@
 using Tromba.Advisory;
 using Tromba.Engine;
 using Tromba.Model;
+using Tromba.Render;
 
 namespace Tromba.Tests.Unit;
 
@@ -214,5 +215,137 @@ public class FindingEngineTests
         Assert.Equal(1, m.MajorUpgradeFindings);
         Assert.Equal(1, m.DevOnlyFindings);
         Assert.Equal(2, m.UniqueAdvisories);
+    }
+
+    [Fact]
+    public void Grouped_and_single_remediation_avoid_overlapping_and_multi_branch_affected_ranges()
+    {
+        var occ = Occ("Pkg", "1.0.0");
+
+        // Multi-branch overlap across two advisories:
+        // Adv 1 affects [1.0.0, 2.0.0) -> fixed 2.0.0
+        // Adv 2 affects [1.0.0, 1.5.0) and [2.0.0, 2.1.0) -> same-major fix 1.5.0, 2.x fix 2.1.0
+        // Naive Max(2.0.0, 1.5.0) = 2.0.0 is STILL vulnerable to Adv 2; safe target is 2.1.0.
+        var adv1 = new AdvisoryRecord
+        {
+            Id = "GHSA-1",
+            Affected = [new RawAffected
+            {
+                Ecosystem = Ecosystems.NuGet,
+                PackageName = "Pkg",
+                Ranges = [new RawRange("SEMVER", [new RawRangeEvent("1.0.0", null, null, null), new RawRangeEvent(null, "2.0.0", null, null)])],
+            }],
+        };
+        var adv2 = new AdvisoryRecord
+        {
+            Id = "GHSA-2",
+            Affected = [new RawAffected
+            {
+                Ecosystem = Ecosystems.NuGet,
+                PackageName = "Pkg",
+                Ranges =
+                [
+                    new RawRange("SEMVER", [new RawRangeEvent("1.0.0", null, null, null), new RawRangeEvent(null, "1.5.0", null, null)]),
+                    new RawRange("SEMVER", [new RawRangeEvent("2.0.0", null, null, null), new RawRangeEvent(null, "2.1.0", null, null)]),
+                ],
+            }],
+        };
+
+        var findings = FindingEngine.BuildFindings([occ], Query(occ.Coordinate, adv1, adv2));
+        var group = Assert.Single(Grouping.ByPackage(findings, "cvss"));
+        Assert.Equal("2.1.0", group.TargetFix);
+
+        // Overlapping ranges within a single advisory: [1.0.0, 1.5.0) and [1.4.0, 1.8.0) -> 1.5.0 is still vulnerable, pick 1.8.0.
+        var overlapping = new AdvisoryRecord
+        {
+            Id = "GHSA-3",
+            Affected = [new RawAffected
+            {
+                Ecosystem = Ecosystems.NuGet,
+                PackageName = "Pkg",
+                Ranges =
+                [
+                    new RawRange("SEMVER", [new RawRangeEvent("1.0.0", null, null, null), new RawRangeEvent(null, "1.5.0", null, null)]),
+                    new RawRange("SEMVER", [new RawRangeEvent("1.4.0", null, null, null), new RawRangeEvent(null, "1.8.0", null, null)]),
+                ],
+            }],
+        };
+        var single = Assert.Single(FindingEngine.BuildFindings([occ], Query(occ.Coordinate, overlapping)));
+        Assert.Equal("1.8.0", single.RecommendedFix);
+
+        // Unfixable open-ended advisory alongside a fixable advisory: no single candidate avoids all advisories -> TargetFix is null.
+        var unfixable = new AdvisoryRecord
+        {
+            Id = "GHSA-4",
+            Affected = [new RawAffected
+            {
+                Ecosystem = Ecosystems.NuGet,
+                PackageName = "Pkg",
+                Ranges = [new RawRange("SEMVER", [new RawRangeEvent("0", null, null, null)])],
+            }],
+        };
+        var mixed = FindingEngine.BuildFindings([occ], Query(occ.Coordinate, adv1, unfixable));
+        var mixedGroup = Assert.Single(Grouping.ByPackage(mixed, "cvss"));
+        Assert.Null(mixedGroup.TargetFix);
+    }
+
+    [Fact]
+    public void Grouped_remediation_respects_unpatched_ghsa_ranges_and_missing_safety_evidence()
+    {
+        var occ = Occ("demo", "1.0.0", eco: Ecosystems.Npm);
+
+        // Real GHSA JSON parser: patched in 1.1.0 alongside unpatched advisory affecting >= 1.0.0.
+        using var patchedDoc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "ghsa_id": "GHSA-aaaa-1111-2222",
+              "summary": "Patched advisory",
+              "severity": "high",
+              "vulnerabilities": [{
+                "package": {"ecosystem": "npm", "name": "demo"},
+                "vulnerable_version_range": ">= 1.0.0, < 1.1.0",
+                "first_patched_version": "1.1.0"
+              }]
+            }
+            """);
+        using var unpatchedDoc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "ghsa_id": "GHSA-bbbb-3333-4444",
+              "summary": "Unpatched advisory",
+              "severity": "high",
+              "vulnerabilities": [{
+                "package": {"ecosystem": "npm", "name": "demo"},
+                "vulnerable_version_range": ">= 1.0.0",
+                "first_patched_version": null
+              }]
+            }
+            """);
+        var patched = GhsaProvider.ToRecord(patchedDoc.RootElement, "2026-01-01T00:00:00Z", "https://api.github.com/advisories");
+        var unpatched = GhsaProvider.ToRecord(unpatchedDoc.RootElement, "2026-01-01T00:00:00Z", "https://api.github.com/advisories");
+
+        var findings = FindingEngine.BuildFindings([occ], Query(occ.Coordinate, patched, unpatched));
+        var group = Assert.Single(Grouping.ByPackage(findings, "cvss"));
+        Assert.Null(group.TargetFix);
+
+        // Conservative fallback: unfixable finding with no Affected range/version evidence at all also prevents a TargetFix.
+        var fFixable = new Finding
+        {
+            Package = new FindingPackage { Ecosystem = Ecosystems.Npm, Name = "demo", ResolvedVersion = "1.0.0" },
+            DependencyContext = new FindingDependencyContext { Relationship = DependencyRelationships.Direct },
+            Advisory = new FindingAdvisory { Id = "GHSA-1" },
+            Severity = new SeverityInfo { Normalized = Severities.High },
+            IsFixable = true,
+            RecommendedFix = "1.1.0",
+        };
+        var fUnknownBounds = new Finding
+        {
+            Package = new FindingPackage { Ecosystem = Ecosystems.Npm, Name = "demo", ResolvedVersion = "1.0.0" },
+            DependencyContext = new FindingDependencyContext { Relationship = DependencyRelationships.Direct },
+            Advisory = new FindingAdvisory { Id = "GHSA-2" },
+            Severity = new SeverityInfo { Normalized = Severities.High },
+            IsFixable = false,
+            Affected = null,
+        };
+        var conservativeGroup = Assert.Single(Grouping.ByPackage([fFixable, fUnknownBounds], "cvss"));
+        Assert.Null(conservativeGroup.TargetFix);
     }
 }

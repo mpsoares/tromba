@@ -234,7 +234,7 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
                 {
                     res.Occurrences.Add(new PackageOccurrence
                     {
-                        Ecosystem = Ecosystems.Npm, Name = p.Name, ResolvedVersion = p.Version, LocalAlias = p.Alias,
+                        Ecosystem = Ecosystems.Npm, Name = p.Name, ResolvedVersion = p.Version, LocalAlias = d.Name == p.Name ? null : d.Name,
                         ProjectPath = projectDisplayPath, Context = ctx, InventoryPath = inventoryDisplayPath,
                         DependencyContext = DependencyRelationships.Direct,
                         IsDev = d.Kind != DepKind.Prod && isDev,

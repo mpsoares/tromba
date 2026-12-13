@@ -13,6 +13,28 @@ public class InventoryTests
         r.Occurrences.Where(o => o.Name == name && (project is null || o.ProjectPath == project)).ToList();
 
     [Fact]
+    public void Pnpm_preserves_each_direct_key_when_aliases_share_a_resolution()
+    {
+        var path = Path.Combine(TestSupport.NewTempDir(), "pnpm-lock.yaml");
+        File.WriteAllText(path, """
+            lockfileVersion: '9.0'
+            importers:
+              .:
+                dependencies:
+                  demo:
+                    specifier: ^1.1.0
+                    version: 1.2.0
+                  other-demo:
+                    specifier: npm:demo@1.2.0
+                    version: demo@1.2.0
+            """);
+
+        var parsed = PnpmLockParser.Parse(path, "package.json", "pnpm-lock.yaml");
+        var direct = parsed.Occurrences.Where(o => o.Name == "demo" && o.DependencyContext == DependencyRelationships.Direct);
+        Assert.Equal(["demo", "other-demo"], direct.Select(o => o.LocalAlias ?? o.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void Mixed_repo_coverage_classifies_every_input()
     {
         var r = Discover();

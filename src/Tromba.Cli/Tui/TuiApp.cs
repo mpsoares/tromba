@@ -86,6 +86,8 @@ public sealed partial class TuiApp
     // Results explorer state (client-side triage over all active findings; no re-query).
     public ResultsTab Tab { get; private set; }
     public int SeverityIndex { get; private set; }
+    public List<string> SeveritiesFilter { get; private set; } = [];
+    public double MinEpss { get; private set; }
     public bool FixableOnly { get; private set; }
     public bool UnfixableOnly { get; private set; }
     public bool QuickWinsOnly { get; private set; }
@@ -264,6 +266,8 @@ public sealed partial class TuiApp
     private void InitTriage(ScanOptions o)
     {
         SeverityIndex = Math.Max(0, Array.IndexOf(SeverityThresholds, o.MinSeverity ?? ""));
+        SeveritiesFilter = [.. o.Severities];
+        MinEpss = o.MinEpss;
         FixableOnly = o.FixableOnly;
         UnfixableOnly = o.UnfixableOnly;
         QuickWinsOnly = o.QuickWinsOnly;
@@ -282,7 +286,9 @@ public sealed partial class TuiApp
     {
         var list = FindingFilter.Apply(_active, new FilterOptions
         {
+            Severities = SeveritiesFilter,
             MinSeverity = SeverityThresholds[SeverityIndex] is { Length: > 0 } s ? s : null,
+            MinEpss = MinEpss,
             FixableOnly = FixableOnly,
             UnfixableOnly = UnfixableOnly,
             QuickWinsOnly = QuickWinsOnly,
@@ -622,7 +628,7 @@ public sealed partial class TuiApp
             case '2': SwitchTab(ResultsTab.Coverage); return;
             case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
             case '/': Searching = true; return;
-            case 'v': SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
+            case 'v': SeveritiesFilter = []; SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
             case 'f': FixableOnly = !FixableOnly; if (FixableOnly) UnfixableOnly = false; break;
             case 'u': UnfixableOnly = !UnfixableOnly; if (UnfixableOnly) FixableOnly = false; break;
             case 'w': QuickWinsOnly = !QuickWinsOnly; break;
@@ -650,6 +656,8 @@ public sealed partial class TuiApp
     private void ResetTriage()
     {
         SeverityIndex = 0;
+        SeveritiesFilter = [];
+        MinEpss = 0;
         FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = HideUnreachable = false;
         Search = "";
         Searching = false;

@@ -52,6 +52,8 @@ public sealed class SuppressionRule
 {
     public string Id { get; set; } = "";
     public string? Package { get; set; }
+    /// <summary>Optional VEX disposition: risk-accepted (default) | mitigated | not-affected | false-positive.</summary>
+    public string? Kind { get; set; }
     public string Reason { get; set; } = "";
     public string? Author { get; set; }
     /// <summary>YYYY-MM-DD (UTC); the rule is active through the end of that day.</summary>
@@ -332,6 +334,7 @@ public sealed class RepoConfig
                 {
                     case "id": rule.Id = r.Str(v, path) ?? ""; break;
                     case "package": rule.Package = r.Str(v, path); break;
+                    case "kind": rule.Kind = r.Str(v, path); break;
                     case "reason": rule.Reason = r.Str(v, path) ?? ""; break;
                     case "author": rule.Author = r.Str(v, path); break;
                     case "expires": rule.Expires = r.Str(v, path) ?? ""; break;
@@ -540,6 +543,11 @@ public sealed class RepoConfig
             if (s.Package is { } pkg && pkg.Contains(':', StringComparison.Ordinal) && pkg.Split(':', 2)[0].Trim().ToLowerInvariant() is not ("nuget" or "npm"))
             {
                 throw E($"suppressions[{i}].package \"{pkg}\": expected <name> or <nuget|npm>:<name>");
+            }
+
+            if (Norm(s.Kind) is { } sk && sk is not ("risk-accepted" or "mitigated" or "not-affected" or "false-positive"))
+            {
+                throw E($"invalid suppressions[{i}].kind \"{s.Kind}\" (expected risk-accepted, mitigated, not-affected, or false-positive)");
             }
         }
 

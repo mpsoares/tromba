@@ -63,6 +63,7 @@ public sealed class ConfigForm
         new() { Id = "cache-ttl", Label = "Cache TTL", Section = "Scan", Kind = FieldKind.Text, Flag = "--cache-ttl", Read = o => GoDuration.Format(o.CacheTtl) },
 
         new() { Id = "min-severity", Label = "Min severity", Section = "Triage filters", Kind = FieldKind.Choice, Flag = "--min-severity", Choices = ["", "low", "medium", "high", "critical"], ConfigKey = ["filters", "min_severity"], Read = o => o.MinSeverity ?? "" },
+        new() { Id = "severity", Label = "Severities", Section = "Triage filters", Kind = FieldKind.Text, Flag = "--severity", IsList = true, Read = o => L(o.Severities), Hint = "exact list: critical, high, medium, low, unknown" },
         new() { Id = "fixable-only", Label = "Fixable only", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--fixable-only", ConfigKey = ["filters", "fixable_only"], Read = o => B(o.FixableOnly), Write = (o, v) => o.FixableOnly = v },
         new() { Id = "unfixable-only", Label = "Unfixable only", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--unfixable-only", ConfigKey = ["filters", "unfixable_only"], Read = o => B(o.UnfixableOnly), Write = (o, v) => o.UnfixableOnly = v },
         new() { Id = "quick-wins-only", Label = "Quick wins only", Section = "Triage filters", Kind = FieldKind.Bool, Flag = "--quick-wins-only", ConfigKey = ["filters", "quick_wins_only"], Read = o => B(o.QuickWinsOnly), Write = (o, v) => o.QuickWinsOnly = v },

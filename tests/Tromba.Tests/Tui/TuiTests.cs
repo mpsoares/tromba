@@ -613,4 +613,44 @@ public sealed class TuiTests
         app.HandleKey(K(ConsoleKey.Escape));
         Assert.Equal(TuiScreen.Detail, app.Screen);
     }
+
+    [Fact]
+    public async Task Cli_and_tui_filters_agree_on_severity_and_min_epss()
+    {
+        var repo = CleanRepo();
+
+        // --severity critical: CLI and TUI must show the exact same 2 findings.
+        var cliCrit = await TestSupport.RunCli("scan", repo, "--source", Src, "--enrich", "none", "--no-tui", "--no-cache", "--format", "json", "--severity", "critical", "--fail-on", "none");
+        Assert.Equal(0, cliCrit.ExitCode);
+        using var critDoc = JsonDocument.Parse(cliCrit.Stdout);
+        var cliCritCount = critDoc.RootElement.GetProperty("findings").GetArrayLength();
+        Assert.Equal(2, cliCritCount);
+
+        var tuiCrit = await Scanned(repo, "--source", Src, "--enrich", "none", "--severity", "critical");
+        Assert.Equal(cliCritCount, tuiCrit.Filtered.Count);
+        Assert.Contains("severity CRITICAL", string.Join("\n", tuiCrit.Render(140, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+
+        // Cycling 'v' clears the explicit --severity filter and expands findings.
+        tuiCrit.HandleKey(C('v'));
+        Assert.Empty(tuiCrit.SeveritiesFilter);
+        Assert.True(tuiCrit.Filtered.Count > cliCritCount);
+
+        // --min-epss: TUI preserves the initial --min-epss filter in Recompute and renders its chip.
+        var h = new MockHttpHandler(r => r.Uri.Host switch
+        {
+            "www.cisa.gov" => MockHttpHandler.Json(EnricherTests.KevFeed),
+            "api.first.org" => MockHttpHandler.Json("""{"data":[{"cve":"CVE-2021-23337","epss":"0.50","percentile":"0.90","date":"2026-01-01"}]}"""),
+            _ => throw new InvalidOperationException("unexpected host " + r.Uri.Host),
+        });
+        var deps = new ScanDependencies { Clock = () => TestSupport.FixedNow, HttpHandler = h, Delay = (_, _) => Task.CompletedTask };
+        var tuiEpss = TuiRunner.CreateApp([repo, "--source", Src, "--enrich", "all", "--min-epss", "0.4", "--no-cache"], deps, color: false, autoRun: false);
+        tuiEpss.HandleKey(K(ConsoleKey.F5));
+        await tuiEpss.PendingScan!;
+        tuiEpss.Poll();
+        Assert.Equal(TuiScreen.Results, tuiEpss.Screen);
+        Assert.Equal(0.4, tuiEpss.MinEpss);
+        Assert.Contains("epss>=0.4", string.Join("\n", tuiEpss.Render(140, 40).Select(Ansi.Strip)), StringComparison.Ordinal);
+        Assert.Single(tuiEpss.Filtered);
+        Assert.All(tuiEpss.Filtered, f => Assert.True(f.ThreatIntel?.EpssScore >= 0.4));
+    }
 }

@@ -392,6 +392,9 @@
         "new": { "type": "integer" },
         "existing": { "type": "integer" },
         "resolved": { "type": "integer" },
+        "suppressed": { "type": "integer" },
+        "unconfirmed": { "type": "integer" },
+        "unconfirmedReason": { "type": "string" },
         "newlyKev": { "type": "integer" },
         "resolvedFindings": { "type": "array", "items": { "type": "object" } }
       }
@@ -505,6 +508,7 @@
           "finding": { "type": "object" },
           "ruleId": { "type": "string" },
           "package": { "type": "string" },
+          "kind": { "type": "string", "enum": ["risk-accepted", "mitigated", "not-affected", "false-positive"] },
           "reason": { "type": "string" },
           "author": { "type": "string" },
           "expires": { "type": "string" }
@@ -519,6 +523,7 @@
         "properties": {
           "id": { "type": "string" },
           "package": { "type": "string" },
+          "kind": { "type": "string", "enum": ["risk-accepted", "mitigated", "not-affected", "false-positive"] },
           "reason": { "type": "string" },
           "author": { "type": "string" },
           "expires": { "type": "string" },
