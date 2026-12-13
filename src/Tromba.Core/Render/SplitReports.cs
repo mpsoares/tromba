@@ -251,11 +251,11 @@ public static class SplitReports
     {
         static string H(string? s) => ReportText.Html(s);
         var b = new StringBuilder();
-        b.Append(CultureInfo.InvariantCulture, $"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{H(ToolInfo.Name)} Work-Item Digest</title></head>");
+        b.Append(CultureInfo.InvariantCulture, $"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{H(ToolInfo.Name)} Work-Item Digest</title>{Brand.FaviconLink}</head>");
         b.Append("<body style=\"margin:0;padding:20px;background:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2937;font-size:14px;\">");
         b.Append("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">");
         b.Append(CultureInfo.InvariantCulture,
-            $"<div style=\"background:#0f172a;color:#f8fafc;padding:18px 24px;\"><h1 style=\"margin:0;font-size:20px;\">{H(ToolInfo.Name)} Remediation Digest (split by {H(splitBy)})</h1><div style=\"font-size:13px;color:#cbd5e1;margin-top:4px;\">Target: <code>{H(r.Metadata.TargetPath)}</code> &nbsp;|&nbsp; {H(r.Metadata.ScanTimestamp)} &nbsp;|&nbsp; {I(entries.Count)} work items</div></div>");
+            $"<div style=\"background:#0f172a;color:#f8fafc;padding:18px 24px;\"><h1 style=\"margin:0;font-size:20px;display:flex;align-items:center;\">{Brand.HeaderIcon(32)}<span>{H(ToolInfo.Name)} Remediation Digest (split by {H(splitBy)})</span></h1><div style=\"font-size:13px;color:#cbd5e1;margin-top:4px;\">Target: <code>{H(r.Metadata.TargetPath)}</code> &nbsp;|&nbsp; {H(r.Metadata.ScanTimestamp)} &nbsp;|&nbsp; {I(entries.Count)} work items</div></div>");
         b.Append("<div style=\"padding:20px 24px;\">");
         if (entries.Count == 0)
         {

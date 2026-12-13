@@ -223,6 +223,8 @@ public sealed class RendererTests
         var html = (await Run(null, "scan", repo, "--source", src, "--enrich", "none", "--format", "html")).Stdout;
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html, StringComparison.Ordinal);
         Assert.StartsWith("<!DOCTYPE html>", html, StringComparison.Ordinal);
+        Assert.Contains(Tromba.Render.Brand.HeaderIcon(32), html, StringComparison.Ordinal);
+        Assert.Contains(Tromba.Render.Brand.FaviconLink, html, StringComparison.Ordinal);
 
         var md = (await Run(null, "scan", repo, "--source", src, "--enrich", "none", "--format", "markdown")).Stdout;
         Assert.Contains("\\<script\\>", md, StringComparison.Ordinal);
@@ -476,6 +478,7 @@ public sealed class RendererTests
         Assert.Contains("npm-babel-traverse-7.22.0.html", files);
         Assert.Contains("nuget-newtonsoft.json-12.0.1.html", files);
         var index = File.ReadAllText(Path.Combine(outDir, "index.html"));
+        Assert.Contains(Tromba.Render.Brand.HeaderIcon(32), index, StringComparison.Ordinal);
         Assert.Contains("href=\"nuget-newtonsoft.json-12.0.1.html\"", index, StringComparison.Ordinal);
         Assert.DoesNotContain("<script", index, StringComparison.OrdinalIgnoreCase);
     }

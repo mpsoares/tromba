@@ -22,12 +22,12 @@ public static class HtmlRenderer
         var m = r.Metadata;
         var title = $"{ToolInfo.Name} Security Remediation Plan" + (ScopeTitle(m.TargetPath) is { Length: > 0 } t ? " — " + t : "");
         b.A("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
-            .A($"<title>{Html(title)}</title>\n</head>\n")
+            .A($"<title>{Html(title)}</title>\n").A(Brand.FaviconLink).A("</head>\n")
             .A("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
             .A("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
 
         b.A("<div style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
-            .A($"<h1 style=\"margin:0 0 6px 0;font-size:20px;font-weight:700;\">{Html(title)}</h1>")
+            .A($"<h1 style=\"margin:0 0 6px 0;font-size:20px;font-weight:700;display:flex;align-items:center;\">{Brand.HeaderIcon(32)}<span>{Html(title)}</span></h1>")
             .A($"<div style=\"font-size:13px;color:#cbd5e1;\">Scope: <code style=\"background:#1e293b;padding:2px 6px;border-radius:4px;color:#f1f5f9;\">{Html(m.TargetPath)}</code> &nbsp;|&nbsp; Scanned: {Html(m.ScanTimestamp)} &nbsp;|&nbsp; Source: {Html(m.AdvisorySource)} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + m.ToolVersion)}</div>");
         if (m.EnrichmentSources is { Count: > 0 } es)
         {
