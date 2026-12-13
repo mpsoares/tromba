@@ -68,7 +68,7 @@ tromba scan . --baseline base.json --fail-on-new-only
 ```
 
 - Any Tromba JSON report is a valid baseline.
-- Findings are matched by advisory id + ecosystem + package + version + project. Reports classify each finding as new or existing and list resolved ones.
+- Findings are matched by ecosystem + package + version + project, and the same advisory: the advisory id or any of its aliases overlap, so switching `--source` or an upstream primary-id change does not churn new/resolved. Reports classify each finding as new or existing and list resolved ones.
 - `--fail-on-new-only` applies every policy gate only to new findings. Existing findings that entered CISA KEV since the baseline are flagged as newly KEV.
 - Typical CI use: publish `tromba.json` from main builds, download it in PR builds as the baseline.
 
