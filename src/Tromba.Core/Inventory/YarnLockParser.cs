@@ -183,7 +183,7 @@ public static class YarnLockParser
             }
         }
 
-        builder.Build(res, FileUtil.BaseName(projectDisplayPath));
+        builder.Build(res, FileUtil.BaseName(projectDisplayPath), projectDir);
         return res;
     }
 

@@ -16,20 +16,30 @@ public static class LicenseTiers
 
     private static readonly Dictionary<string, string> Builtin = new(StringComparer.Ordinal)
     {
-        ["MIT"] = Permissive, ["MIT-0"] = Permissive, ["ISC"] = Permissive, ["BSD-2-CLAUSE"] = Permissive, ["BSD-3-CLAUSE"] = Permissive,
-        ["0BSD"] = Permissive, ["APACHE-2.0"] = Permissive, ["UNLICENSE"] = Permissive, ["CC0-1.0"] = Permissive, ["CC-BY-4.0"] = Permissive,
-        ["ZLIB"] = Permissive, ["BSL-1.0"] = Permissive, ["WTFPL"] = Permissive, ["BLUEOAK-1.0.0"] = Permissive, ["PYTHON-2.0"] = Permissive,
-        ["ARTISTIC-2.0"] = Permissive, ["MS-PL"] = Permissive,
+        ["MIT"] = Permissive, ["MIT-0"] = Permissive, ["MIT-MODERN-VARIANT"] = Permissive, ["ISC"] = Permissive,
+        ["BSD-1-CLAUSE"] = Permissive, ["BSD-2-CLAUSE"] = Permissive, ["BSD-2-CLAUSE-PATENT"] = Permissive,
+        ["BSD-3-CLAUSE"] = Permissive, ["BSD-3-CLAUSE-CLEAR"] = Permissive, ["BSD-4-CLAUSE"] = Permissive, ["BSD-4-CLAUSE-UC"] = Permissive,
+        ["0BSD"] = Permissive, ["APACHE-2.0"] = Permissive, ["APACHE-1.1"] = Permissive, ["UNLICENSE"] = Permissive,
+        ["CC0-1.0"] = Permissive, ["CC-BY-3.0"] = Permissive, ["CC-BY-4.0"] = Permissive,
+        ["ZLIB"] = Permissive, ["ZLIB-ACKNOWLEDGEMENT"] = Permissive, ["BSL-1.0"] = Permissive, ["WTFPL"] = Permissive,
+        ["BLUEOAK-1.0.0"] = Permissive, ["PYTHON-2.0"] = Permissive, ["PSF-2.0"] = Permissive,
+        ["ARTISTIC-1.0"] = Permissive, ["ARTISTIC-2.0"] = Permissive, ["MS-PL"] = Permissive,
+        ["AFL-2.1"] = Permissive, ["AFL-3.0"] = Permissive, ["NCSA"] = Permissive, ["POSTGRESQL"] = Permissive,
+        ["JSON"] = Permissive, ["FTL"] = Permissive, ["LIBPNG"] = Permissive, ["OFL-1.1"] = Permissive,
+        ["UPL-1.0"] = Permissive, ["W3C"] = Permissive, ["X11"] = Permissive, ["ZPL-2.0"] = Permissive, ["ZPL-2.1"] = Permissive,
+        ["HPND"] = Permissive, ["SGI-B-2.0"] = Permissive, ["UNICODE-DFS-2016"] = Permissive, ["UNICODE-3.0"] = Permissive,
+        ["ICU"] = Permissive, ["BZIP2-1.0.6"] = Permissive, ["CURL"] = Permissive, ["LIBTIFF"] = Permissive,
 
         ["LGPL-2.0"] = WeakCopyleft, ["LGPL-2.0-ONLY"] = WeakCopyleft, ["LGPL-2.0-OR-LATER"] = WeakCopyleft, ["LGPL-2.1"] = WeakCopyleft,
         ["LGPL-2.1-ONLY"] = WeakCopyleft, ["LGPL-2.1-OR-LATER"] = WeakCopyleft, ["LGPL-3.0"] = WeakCopyleft, ["LGPL-3.0-ONLY"] = WeakCopyleft,
-        ["LGPL-3.0-OR-LATER"] = WeakCopyleft, ["MPL-2.0"] = WeakCopyleft, ["EPL-1.0"] = WeakCopyleft, ["EPL-2.0"] = WeakCopyleft,
+        ["LGPL-3.0-OR-LATER"] = WeakCopyleft, ["MPL-1.1"] = WeakCopyleft, ["MPL-2.0"] = WeakCopyleft, ["EPL-1.0"] = WeakCopyleft, ["EPL-2.0"] = WeakCopyleft,
         ["CDDL-1.0"] = WeakCopyleft, ["CDDL-1.1"] = WeakCopyleft, ["CPL-1.0"] = WeakCopyleft, ["MS-RL"] = WeakCopyleft,
+        ["CC-BY-SA-3.0"] = WeakCopyleft, ["CC-BY-SA-4.0"] = WeakCopyleft, ["IPL-1.0"] = WeakCopyleft, ["OFL-1.0"] = WeakCopyleft,
 
         ["GPL-2.0"] = StrongCopyleft, ["GPL-2.0-ONLY"] = StrongCopyleft, ["GPL-2.0-OR-LATER"] = StrongCopyleft, ["GPL-3.0"] = StrongCopyleft,
         ["GPL-3.0-ONLY"] = StrongCopyleft, ["GPL-3.0-OR-LATER"] = StrongCopyleft, ["AGPL-3.0"] = StrongCopyleft, ["AGPL-3.0-ONLY"] = StrongCopyleft,
         ["AGPL-3.0-OR-LATER"] = StrongCopyleft, ["SSPL-1.0"] = StrongCopyleft, ["EUPL-1.1"] = StrongCopyleft, ["EUPL-1.2"] = StrongCopyleft,
-        ["OSL-3.0"] = StrongCopyleft, ["CPAL-1.0"] = StrongCopyleft,
+        ["OSL-3.0"] = StrongCopyleft, ["CPAL-1.0"] = StrongCopyleft, ["SLEEPYCAT"] = StrongCopyleft,
     };
 
     public static bool IsValid(string t) => t is Permissive or WeakCopyleft or StrongCopyleft or Unknown;
@@ -197,13 +207,37 @@ public static class LicenseTiers
             return expr.Length > 0 ? expr : null;
         }
 
+        var spdxIdx = u.IndexOf("spdx.org/licenses/", StringComparison.Ordinal);
+        if (spdxIdx >= 0)
+        {
+            var id = raw!.Trim()[(spdxIdx + "spdx.org/licenses/".Length)..];
+            var end = id.IndexOfAny(['?', '#', '/']);
+            id = Uri.UnescapeDataString(end >= 0 ? id[..end] : id).Trim();
+            if (id.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) id = id[..^5];
+            else if (id.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) id = id[..^5];
+            return id.Length > 0 ? id : null;
+        }
+
+        var rawLower = (raw ?? "").Trim().ToLowerInvariant();
+        if (rawLower.Contains("go.microsoft.com/fwlink/?linkid=329770", StringComparison.Ordinal)
+            || rawLower.Contains("go.microsoft.com/fwlink/?linkid=529443", StringComparison.Ordinal)
+            || u.Contains("dotnet.microsoft.com/dotnet_library_license", StringComparison.Ordinal)
+            || u.Contains("microsoft.com/web/webpi/eula/net_library_eula", StringComparison.Ordinal))
+        {
+            return "MS-NET-LIBRARY";
+        }
+
         return u switch
         {
             _ when u.Contains("opensource.org/licenses/mit", StringComparison.Ordinal) || u.EndsWith("/mit-license.php", StringComparison.Ordinal) => "MIT",
+            _ when u.Contains("opensource.org/licenses/isc", StringComparison.Ordinal) => "ISC",
             _ when u.Contains("apache.org/licenses/license-2.0", StringComparison.Ordinal) || u.Contains("opensource.org/licenses/apache-2.0", StringComparison.Ordinal) => "Apache-2.0",
             _ when u.Contains("opensource.org/licenses/bsd-3-clause", StringComparison.Ordinal) => "BSD-3-Clause",
             _ when u.Contains("opensource.org/licenses/bsd-2-clause", StringComparison.Ordinal) => "BSD-2-Clause",
             _ when u.Contains("mozilla.org/en-us/mpl/2.0", StringComparison.Ordinal) || u.Contains("mozilla.org/mpl/2.0", StringComparison.Ordinal) => "MPL-2.0",
+            _ when u.Contains("unlicense.org", StringComparison.Ordinal) => "Unlicense",
+            _ when u.Contains("creativecommons.org/publicdomain/zero/1.0", StringComparison.Ordinal) => "CC0-1.0",
+            _ when u.Contains("wtfpl.net", StringComparison.Ordinal) => "WTFPL",
             _ when u.Contains("gnu.org/licenses/lgpl-3.0", StringComparison.Ordinal) => "LGPL-3.0-only",
             _ when u.Contains("gnu.org/licenses/lgpl-2.1", StringComparison.Ordinal) => "LGPL-2.1-only",
             _ when u.Contains("gnu.org/licenses/agpl-3.0", StringComparison.Ordinal) => "AGPL-3.0-only",
@@ -266,28 +300,68 @@ public static class LicenseInventory
     /// exceptions are reported and exempt nothing; dev-only packages are skipped when <paramref name="ignoreDev"/>.
     /// </summary>
     public static LicenseSummary Build(IReadOnlyList<PackageOccurrence> occurrences, IReadOnlyCollection<string> failOnTiers, bool ignoreDev, LicenseConfig? cfg,
-        IReadOnlyCollection<string>? denyLicenses = null, IReadOnlyCollection<string>? allowLicenses = null, DateTimeOffset? now = null)
+        IReadOnlyCollection<string>? denyLicenses = null, IReadOnlyCollection<string>? allowLicenses = null, DateTimeOffset? now = null,
+        IReadOnlyDictionary<string, Health.PackageMetadata>? registryMeta = null)
     {
         var overrides = (cfg?.Tiers ?? []).ToDictionary(t => t.Key.Trim().ToUpperInvariant(), t => t.Value.Trim().ToLowerInvariant(), StringComparer.Ordinal);
         var policy = new LicensePolicy(failOnTiers, denyLicenses ?? cfg?.DenyLicenses ?? [], allowLicenses ?? cfg?.AllowLicenses ?? [], overrides);
         var (allow, expired) = SplitExpired(cfg?.Allow ?? [], now ?? DateTimeOffset.UtcNow);
-        var nuspecCache = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var detailsCache = new Dictionary<string, PackageLicenseDetails?>(StringComparer.Ordinal);
         var agg = new Dictionary<(string, string, string), (LicenseInventoryItemBuilder B, HashSet<string> Projects)>();
         var order = new List<(string, string, string)>();
 
         foreach (var o in occurrences)
         {
-            var raw = o.RawLicense;
-            if (raw is null && o.NuspecCandidates is { Count: > 0 } cands)
+            var details = new PackageLicenseDetails();
+            if (!string.IsNullOrWhiteSpace(o.RawLicense))
             {
-                var key = $"{o.Name.ToLowerInvariant()}/{o.ResolvedVersion.ToLowerInvariant()}";
-                if (!nuspecCache.TryGetValue(key, out raw))
+                details.License = o.RawLicense.Trim();
+                details.LicenseSource = "lockfile";
+            }
+
+            if (o.NuspecCandidates is { Count: > 0 } nuspecs)
+            {
+                var key = $"nuget|{o.Name.ToLowerInvariant()}|{o.ResolvedVersion.ToLowerInvariant()}|{string.Join(';', nuspecs)}";
+                if (!detailsCache.TryGetValue(key, out var nuDetails))
                 {
-                    nuspecCache[key] = raw = LicenseTiers.ReadNuspecLicense(cands);
+                    detailsCache[key] = nuDetails = LocalPackageMetadataReader.ReadNuspec(nuspecs);
+                }
+
+                details.MergeFrom(nuDetails);
+            }
+
+            if (o.PackageDirCandidates is { Count: > 0 } dirs)
+            {
+                var key = $"npm|{o.Name}|{o.ResolvedVersion}|{string.Join(';', dirs)}";
+                if (!detailsCache.TryGetValue(key, out var npmDetails))
+                {
+                    detailsCache[key] = npmDetails = LocalPackageMetadataReader.ReadNpmPackageDir(dirs, o.ResolvedVersion);
+                }
+
+                details.MergeFrom(npmDetails);
+            }
+
+            if (registryMeta is not null
+                && registryMeta.TryGetValue(Health.RegistryMetadataClient.Key(o.Ecosystem, o.Name), out var pm)
+                && pm.Found)
+            {
+                var vkey = o.Ecosystem == Ecosystems.NuGet ? Versioning.NuGetVersion.Normalize(o.ResolvedVersion).ToLowerInvariant() : o.ResolvedVersion;
+                if (pm.Versions.TryGetValue(vkey, out var vm))
+                {
+                    var regLic = !string.IsNullOrWhiteSpace(vm.License) ? vm.License.Trim() : LicenseTiers.MapLicenseUrl(vm.LicenseUrl);
+                    details.MergeFrom(new PackageLicenseDetails
+                    {
+                        License = regLic,
+                        LicenseSource = regLic is not null ? "registry" : null,
+                        Authors = vm.Authors,
+                        ProjectUrl = LocalPackageMetadataReader.SafeHttpUrl(vm.ProjectUrl),
+                        RepositoryUrl = LocalPackageMetadataReader.NormalizeRepoUrl(vm.RepositoryUrl),
+                        LicenseUrl = LocalPackageMetadataReader.SafeHttpUrl(vm.LicenseUrl),
+                    });
                 }
             }
 
-            var license = string.IsNullOrWhiteSpace(raw) ? "UNKNOWN" : raw.Trim();
+            var license = string.IsNullOrWhiteSpace(details.License) ? "UNKNOWN" : details.License.Trim();
             var tier = LicenseTiers.Classify(license, overrides);
             o.License = license;
             o.LicenseTier = tier;
@@ -296,12 +370,19 @@ public static class LicenseInventory
             if (!agg.TryGetValue(k, out var a))
             {
                 var rule = MatchAllow(o.Ecosystem, o.Name, allow);
-                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, license, tier, o.DependencyContext, rule), new HashSet<string>(StringComparer.Ordinal));
+                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, license, tier, o.DependencyContext, rule, details), new HashSet<string>(StringComparer.Ordinal));
                 agg[k] = a;
                 order.Add(k);
             }
 
             var b = a.B;
+            b.Details.MergeFrom(details);
+            if (b.License == "UNKNOWN" && license != "UNKNOWN")
+            {
+                b.License = license;
+                b.Tier = tier;
+            }
+
             if (o.DependencyContext == DependencyRelationships.Direct) b.Relationship = DependencyRelationships.Direct;
             if (o.IsDev is { } dev)
             {
@@ -312,6 +393,18 @@ public static class LicenseInventory
             {
                 b.AllDev = false;
             }
+
+            if (o.IsOptional is { } opt)
+            {
+                b.HasOptional = true;
+                b.AllOptional &= opt;
+            }
+            else
+            {
+                b.AllOptional = false;
+            }
+
+            b.AllTest &= o.IsTestProject || TestProjectDetector.IsTestPath(o.ProjectPath);
 
             if (o.ProjectPath.Length > 0) a.Projects.Add(o.ProjectPath);
         }
@@ -403,26 +496,48 @@ public static class LicenseInventory
         return null;
     }
 
-    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string license, string tier, string relationship, LicenseAllowRule? rule)
+    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string license, string tier, string relationship, LicenseAllowRule? rule, PackageLicenseDetails details)
     {
+        public string License { get; set; } = license;
+        public string Tier { get; set; } = tier;
         public string Relationship { get; set; } = relationship;
         public bool HasDev { get; set; }
         public bool AllDev { get; set; } = true;
+        public bool HasOptional { get; set; }
+        public bool AllOptional { get; set; } = true;
+        public bool AllTest { get; set; } = true;
+        public PackageLicenseDetails Details { get; } = details;
 
-        public LicenseInventoryItem Build(List<string> projects) => new()
+        public LicenseInventoryItem Build(List<string> projects)
         {
-            Ecosystem = eco,
-            Name = name,
-            ResolvedVersion = version,
-            License = license,
-            Tier = tier,
-            Relationship = Relationship,
-            IsDev = HasDev ? AllDev : null,
-            Projects = projects.Count > 0 ? projects : null,
-            Allowed = rule is not null,
-            AllowReason = string.IsNullOrWhiteSpace(rule?.Reason) ? null : rule.Reason.Trim(),
-            AllowExpires = string.IsNullOrWhiteSpace(rule?.Expires) ? null : rule.Expires.Trim(),
-        };
+            var obligations = LicenseObligations.For(License, Tier);
+            return new()
+            {
+                Ecosystem = eco,
+                Name = name,
+                ResolvedVersion = version,
+                License = License,
+                Tier = Tier,
+                Relationship = Relationship,
+                IsDev = HasDev ? AllDev : null,
+                IsOptional = HasOptional ? AllOptional : null,
+                IsTestOnly = projects.Count > 0 && AllTest,
+                Projects = projects.Count > 0 ? projects : null,
+                Authors = Details.Authors,
+                Copyright = Details.Copyright,
+                ProjectUrl = Details.ProjectUrl,
+                RepositoryUrl = Details.RepositoryUrl,
+                LicenseUrl = Details.LicenseUrl,
+                LicenseSource = License == "UNKNOWN" ? null : Details.LicenseSource,
+                Obligations = obligations.Count > 0 ? obligations : null,
+                Allowed = rule is not null,
+                AllowReason = string.IsNullOrWhiteSpace(rule?.Reason) ? null : rule.Reason.Trim(),
+                AllowAuthor = string.IsNullOrWhiteSpace(rule?.Author) ? null : rule.Author.Trim(),
+                AllowExpires = string.IsNullOrWhiteSpace(rule?.Expires) ? null : rule.Expires.Trim(),
+                LicenseText = Details.LicenseText,
+                NoticeText = Details.NoticeText,
+            };
+        }
     }
 }
 

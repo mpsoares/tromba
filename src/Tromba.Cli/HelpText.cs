@@ -17,6 +17,8 @@ internal static class HelpText
           tromba why <package[@version]> [target] [options]
                                              show every dependency path introducing a package (zero network;
                                              see 'tromba why --help')
+          tromba licenses [target] [options] third-party license compliance audit & attribution notices
+                                             (table, html, markdown, csv, json, notices; see 'tromba licenses --help')
           tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
           tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,
                                              with --no-tui, or with explicit output flags (--format, --output, ...)

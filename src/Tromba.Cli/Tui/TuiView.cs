@@ -484,11 +484,18 @@ public sealed partial class TuiApp
 
                 break;
             case LicenseInventoryItem l:
-                raw.Add(_theme.Bold($"{S(l.Name)} {S(l.ResolvedVersion)}") + $"  ({S(l.Ecosystem)}, {S(l.Relationship)}{(l.IsDev == true ? ", dev" : "")})");
-                raw.Add($"License: {S(l.License)}");
-                raw.Add($"Tier: {S(l.Tier)}" + (l.Allowed ? $"   allowed: {S(l.AllowReason)}" : ""));
+                raw.Add(_theme.Bold($"{S(l.Name)} {S(l.ResolvedVersion)}") + $"  ({S(l.Ecosystem)}, {S(l.Relationship)}{(l.IsDev == true ? ", dev" : "")}{(l.IsOptional == true ? ", optional" : "")}{(l.IsTestOnly ? ", test" : "")})");
+                raw.Add($"License: {S(l.License)}" + (l.LicenseSource is { Length: > 0 } ls ? $"  (from {S(ls)})" : ""));
+                raw.Add($"Tier: {S(l.Tier)}" + (l.Allowed ? $"   allowed: {S(l.AllowReason)}" + (l.AllowExpires is not null ? $" (expires {S(l.AllowExpires)})" : "") : ""));
+                if (l.Obligations is { Count: > 0 } obs) raw.Add($"Obligations: {string.Join(", ", obs.Select(S))}");
+                if (!string.IsNullOrWhiteSpace(l.Authors)) raw.Add($"Authors: {S(l.Authors)}");
+                if (!string.IsNullOrWhiteSpace(l.Copyright)) raw.Add($"Copyright: {S(l.Copyright)}");
+                if (!string.IsNullOrWhiteSpace(l.ProjectUrl)) raw.Add($"Project URL: {S(l.ProjectUrl)}");
+                if (!string.IsNullOrWhiteSpace(l.RepositoryUrl)) raw.Add($"Repository: {S(l.RepositoryUrl)}");
+                if (!string.IsNullOrWhiteSpace(l.LicenseUrl)) raw.Add($"License URL: {S(l.LicenseUrl)}");
                 raw.Add("Projects:");
                 raw.AddRange((l.Projects ?? []).Select(p => "  " + S(p)));
+                raw.Add(_theme.Dim("Press y to inspect all dependency paths introducing this package."));
                 break;
             case CoverageItem ci:
                 raw.Add(_theme.Bold(S(ci.ProjectPath)));

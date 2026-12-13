@@ -131,4 +131,35 @@ public sealed class LicenseTests
 
     [Fact]
     public void Classify_canonicalises_plus_suffix() => Assert.Equal("strong-copyleft", LicenseTiers.Classify("GPL-2.0+"));
+
+    [Theory]
+    [InlineData("https://spdx.org/licenses/BSD-3-Clause.html", "BSD-3-Clause")]
+    [InlineData("https://go.microsoft.com/fwlink/?LinkId=329770", "MS-NET-LIBRARY")]
+    [InlineData("https://opensource.org/licenses/ISC", "ISC")]
+    [InlineData("https://unlicense.org/", "Unlicense")]
+    public void Maps_extended_license_urls(string url, string expected) => Assert.Equal(expected, LicenseTiers.MapLicenseUrl(url));
+
+    [Theory]
+    [InlineData("MIT", "permissive", new[] { "attribution" })]
+    [InlineData("Apache-2.0", "permissive", new[] { "include-notice", "attribution" })]
+    [InlineData("Unlicense", "permissive", new string[0])]
+    [InlineData("LGPL-2.1-only", "weak-copyleft", new[] { "disclose-source", "dynamic-linking", "attribution" })]
+    [InlineData("AGPL-3.0-only", "strong-copyleft", new[] { "network-copyleft", "disclose-source", "attribution" })]
+    [InlineData("GPL-3.0-only OR MIT", "permissive", new[] { "attribution" })]
+    [InlineData("MIT AND Apache-2.0", "permissive", new[] { "include-notice", "attribution" })]
+    [InlineData("MS-NET-LIBRARY", "unknown", new[] { "commercial-review", "attribution" })]
+    [InlineData("UNKNOWN", "unknown", new[] { "manual-review" })]
+    public void Computes_compliance_obligations(string expr, string tier, string[] expected) =>
+        Assert.Equal(expected, LicenseObligations.For(expr, tier));
+
+    [Fact]
+    public void License_text_classifier_identifies_standard_licenses_and_ignores_custom()
+    {
+        var mit = "MIT License\nCopyright (c) 2026 Jane Doe\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software, without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense.";
+        Assert.Equal("MIT", LicenseTextClassifier.Identify(mit));
+        Assert.Equal("Copyright (c) 2026 Jane Doe", LicenseTextClassifier.ExtractCopyright(mit));
+
+        var custom = "Proprietary Commercial License Agreement. All rights reserved by Example Corp. No redistribution permitted.";
+        Assert.Null(LicenseTextClassifier.Identify(custom));
+    }
 }

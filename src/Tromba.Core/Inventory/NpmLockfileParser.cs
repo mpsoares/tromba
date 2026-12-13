@@ -371,6 +371,7 @@ public static class NpmLockfileParser
             validNodes[k] = new GraphNode(k, canonical, version, alias, false, isDev, isOptional, [.. childKeys]);
 
             var hashes = PackageHashes.FromSri(entry.Integrity);
+            List<string> pkgDirs = [Path.GetFullPath(Path.Combine(projectDir, k.Replace('/', Path.DirectorySeparatorChar)))];
             if (matchedContexts.Count > 0)
             {
                 foreach (var ctx in matchedContexts)
@@ -384,6 +385,7 @@ public static class NpmLockfileParser
                         IsDev = !prod && isDev, IsOptional = !prod && isOptional,
                         Dependencies = resolvedDeps,
                         RawLicense = entry.License,
+                        PackageDirCandidates = pkgDirs,
                         Hashes = hashes,
                     });
                 }
@@ -399,6 +401,7 @@ public static class NpmLockfileParser
                     DependencyPath = paths.TryGetValue(k, out var p) ? [.. p] : null,
                     Dependencies = resolvedDeps,
                     RawLicense = entry.License,
+                    PackageDirCandidates = pkgDirs,
                     Hashes = hashes,
                 });
             }

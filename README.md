@@ -16,7 +16,7 @@ Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn)
 - Optional CISA KEV and FIRST EPSS enrichment, license policy, package-health signals, static reachability.
 - 9 report formats: `table`, `json`, `markdown`, `action-md`, `pr-comment`, `html`, `sarif`, `csv`, `cyclonedx-json`.
 - Baselines (gate only on new findings), time-bounded suppressions, repository config file.
-- `tromba fix` plans and applies version upgrades; `tromba why` traces every dependency path introducing a package; `tromba org` scans many repositories into one dashboard.
+- `tromba fix` plans and applies version upgrades; `tromba why` traces every dependency path introducing a package; `tromba licenses` builds third-party license compliance reports and `THIRD-PARTY-NOTICES` files; `tromba org` scans many repositories into one dashboard.
 
 ## Install
 
@@ -103,6 +103,7 @@ tromba init
 | Why is a package installed? (all dependency paths, offline) | `tromba why System.Text.Encodings.Web .` |
 | Save a baseline, then gate only on new findings | `tromba scan . --format json --output base.json` then `tromba scan . --baseline base.json --fail-on-new-only` |
 | License gate | `tromba scan . --fail-on-license strong-copyleft,unknown --deny-license AGPL-3.0-only` |
+| Dedicated license audit + `THIRD-PARTY-NOTICES` | `tromba licenses . --prod-only --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt` |
 | Supply-chain signals | `tromba scan . --health all --fail-on-health malicious,deprecated` |
 | Is the vulnerable code reachable? (build first) | `dotnet build && tromba scan . --reachability --sort reachability` |
 | Preview upgrades as a diff | `tromba fix .` |
@@ -110,7 +111,7 @@ tromba init
 | Scan a folder of checkouts into one dashboard | `tromba org C:\src\repos --output-dir org-report --cache-dir .tromba-cache` |
 | Cache advisories between runs | `tromba scan . --cache-dir %LOCALAPPDATA%\tromba\cache` (`tromba cache info`, `tromba cache clean`) |
 
-Full option list: `tromba --help`, `tromba fix --help`, `tromba org --help`, `tromba ado pr-comment --help`.
+Full option list: `tromba --help`, `tromba fix --help`, `tromba why --help`, `tromba licenses --help`, `tromba org --help`, `tromba ado pr-comment --help`.
 
 ## Configuration
 
@@ -237,6 +238,7 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](http
 | Config file, suppressions, baselines, licenses, cache, environment variables | [docs/configuration.md](https://github.com/mpsoares/tromba/blob/main/docs/configuration.md) |
 | Report formats, split reports, SARIF, JSON schema | [docs/output-formats.md](https://github.com/mpsoares/tromba/blob/main/docs/output-formats.md) |
 | Azure DevOps template and PR comments | [docs/azure-devops.md](https://github.com/mpsoares/tromba/blob/main/docs/azure-devops.md) |
+| `tromba licenses` (audit reports & `THIRD-PARTY-NOTICES`) | [docs/licenses.md](https://github.com/mpsoares/tromba/blob/main/docs/licenses.md) |
 | `tromba fix` | [docs/fix.md](https://github.com/mpsoares/tromba/blob/main/docs/fix.md) |
 | `tromba org` | [docs/org.md](https://github.com/mpsoares/tromba/blob/main/docs/org.md) |
 | Reachability analysis | [docs/reachability.md](https://github.com/mpsoares/tromba/blob/main/docs/reachability.md) |
