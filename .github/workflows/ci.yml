@@ -125,3 +125,36 @@ jobs:
           grep -q 'osx-arm64' /tmp/pkg/Formula/tromba.rb && ! grep -q 'osx-x64' /tmp/pkg/Formula/tromba.rb
           for f in /tmp/pkg/winget/*.yaml; do ruby -rdate -ryaml -e 'YAML.safe_load(File.read(ARGV[0]), permitted_classes: [Date])' "$f"; done
           ci/package-manifests.sh "$v" /tmp/SHA256SUMS /tmp/pkg2 2>&1 && diff -r /tmp/pkg/bucket /tmp/pkg2/bucket
+
+  # Installs the committed manifests (the latest release's binaries) with the real package managers.
+  packaging-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Homebrew (tap from the working tree)
+        if: runner.os == 'Linux'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew tap-new --no-git local/tromba
+          cp Formula/tromba.rb "$(brew --repository)/Library/Taps/local/homebrew-tromba/Formula/"
+          brew install local/tromba/tromba
+          brew test local/tromba/tromba
+          tromba --version
+      - name: Scoop (install from the manifest file)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-RestMethod https://get.scoop.sh -OutFile install-scoop.ps1
+          .\install-scoop.ps1 -RunAsAdmin
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install .\bucket\tromba.json
+          $v = tromba --version
+          $expected = "tromba " + (Get-Content bucket\tromba.json -Raw | ConvertFrom-Json).version
+          if ($v -ne $expected) { Write-Error "got '$v', expected '$expected'"; exit 1 }
