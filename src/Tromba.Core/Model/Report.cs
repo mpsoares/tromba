@@ -29,6 +29,8 @@ public sealed class PackageOccurrence
     [JsonIgnore] public string? RawLicense { get; set; }
     /// <summary>Candidate local .nuspec paths (NuGet global packages folders); read only when license scanning is on.</summary>
     [JsonIgnore] public IReadOnlyList<string>? NuspecCandidates { get; set; }
+    /// <summary>Candidate local package directories (e.g. npm/pnpm/Yarn node_modules); read only when license scanning is on.</summary>
+    [JsonIgnore] public IReadOnlyList<string>? PackageDirCandidates { get; set; }
     /// <summary>
     /// NuGet: candidate runtime assembly paths for this target (global packages folders). Empty list = the package ships
     /// no runtime assembly for the target ("_._" / build-only); null = unknown (packages.lock.json inventories).
@@ -439,11 +441,26 @@ public sealed class LicenseInventoryItem
     public required string Tier { get; init; }
     public required string Relationship { get; init; }
     public bool? IsDev { get; init; }
+    public bool? IsOptional { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IsTestOnly { get; init; }
     public List<string>? Projects { get; init; }
+    public string? Authors { get; init; }
+    public string? Copyright { get; init; }
+    public string? ProjectUrl { get; init; }
+    public string? RepositoryUrl { get; init; }
+    public string? LicenseUrl { get; init; }
+    /// <summary>Where license metadata came from: lockfile | nuspec | node_modules | license-file | registry.</summary>
+    public string? LicenseSource { get; init; }
+    public List<string>? Obligations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Allowed { get; init; }
     public string? AllowReason { get; init; }
+    public string? AllowAuthor { get; init; }
     /// <summary>Expiry (YYYY-MM-DD) of the active <c>licenses.allow</c> exception, when it has one.</summary>
     public string? AllowExpires { get; init; }
+    /// <summary>Raw license file text captured locally (used for THIRD-PARTY-NOTICES; omitted from standard scan JSON).</summary>
+    [JsonIgnore] public string? LicenseText { get; init; }
+    /// <summary>Raw upstream NOTICE file text captured locally (used for THIRD-PARTY-NOTICES; omitted from standard scan JSON).</summary>
+    [JsonIgnore] public string? NoticeText { get; init; }
 }
 
 public sealed class LicenseViolation

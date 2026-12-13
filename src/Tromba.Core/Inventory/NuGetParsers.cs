@@ -331,6 +331,7 @@ public static class PackagesLockParser
                 InventoryFile = new InventoryFile { Path = inventoryDisplayPath, Sha256 = hash, Kind = "packages.lock.json", Ecosystem = Ecosystems.NuGet },
             };
             var rootLabel = FileUtil.BaseName(projectDisplayPath);
+            var globalFolders = Engine.NuGetGlobalPackages.ResolveFolders();
 
             foreach (var tfm in deps.EnumerateObject().OrderBy(t => t.Name, StringComparer.Ordinal))
             {
@@ -397,6 +398,9 @@ public static class PackagesLockParser
                         DependencyPath = rel == DependencyRelationships.Transitive && paths.TryGetValue(lower, out var path) ? [.. path] : null,
                         Dependencies = graph.ResolvedChildren(lower),
                         Hashes = PackageHashes.FromNuGetSha512(JsonUtil.Str(e.Value, "contentHash")),
+                        NuspecCandidates = globalFolders.Count > 0
+                            ? globalFolders.Select(f => Path.Combine(f, lower, version.ToLowerInvariant(), lower + ".nuspec")).ToList()
+                            : null,
                     });
                 }
             }

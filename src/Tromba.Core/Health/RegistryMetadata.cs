@@ -29,6 +29,11 @@ public sealed class VersionMetadata
     public string? Deprecated { get; set; }
     public List<string>? DeprecationReasons { get; set; }
     public string? Alternative { get; set; }
+    public string? License { get; set; }
+    public string? LicenseUrl { get; set; }
+    public string? Authors { get; set; }
+    public string? ProjectUrl { get; set; }
+    public string? RepositoryUrl { get; set; }
 }
 
 public interface IRegistryMetadataSource
@@ -50,7 +55,7 @@ internal sealed partial class RegistryJsonContext : JsonSerializerContext;
 /// </summary>
 public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? verbose = null, string? nugetBase = null, string? npmBase = null, Cache.DiskCache? cache = null) : IRegistryMetadataSource
 {
-    public const string CacheNamespace = "registry-meta-v1";
+    public const string CacheNamespace = "registry-meta-v2";
     public const string DefaultNuGetBase = "https://api.nuget.org/v3/registration5-gz-semver2/";
     public const string DefaultNpmBase = "https://registry.npmjs.org/";
     private const int MaxConcurrency = 8;
@@ -173,7 +178,14 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
                 var published = ParseTime(JsonUtil.Str(ce, "published"));
                 // NuGet marks unlisted packages with "listed": false and a 1900-01-01 publish date.
                 var listed = !(ce.TryGetProperty("listed", out var l) && l.ValueKind == JsonValueKind.False) && !(published is { Year: <= 1900 });
-                var vm = new VersionMetadata { Listed = listed };
+                var vm = new VersionMetadata
+                {
+                    Listed = listed,
+                    License = NullIfEmpty(JsonUtil.Str(ce, "licenseExpression")),
+                    LicenseUrl = NullIfEmpty(JsonUtil.Str(ce, "licenseUrl")),
+                    Authors = NullIfEmpty(JsonUtil.Str(ce, "authors")),
+                    ProjectUrl = NullIfEmpty(JsonUtil.Str(ce, "projectUrl")),
+                };
                 if (ce.TryGetProperty("deprecation", out var dep) && dep.ValueKind == JsonValueKind.Object)
                 {
                     var reasons = JsonUtil.StringArray(dep, "reasons").ToList();
@@ -221,9 +233,17 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
         foreach (var v in JsonUtil.ObjectProps(root, "versions"))
         {
             var vm = new VersionMetadata();
-            if (v.Value.ValueKind == JsonValueKind.Object && v.Value.TryGetProperty("deprecated", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { Length: > 0 } msg)
+            if (v.Value.ValueKind == JsonValueKind.Object)
             {
-                vm.Deprecated = msg.Trim();
+                if (v.Value.TryGetProperty("deprecated", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { Length: > 0 } msg)
+                {
+                    vm.Deprecated = msg.Trim();
+                }
+
+                vm.License = Engine.LocalPackageMetadataReader.ReadNpmLicenseField(v.Value);
+                vm.Authors = Engine.LocalPackageMetadataReader.ReadNpmAuthor(v.Value);
+                vm.ProjectUrl = NullIfEmpty(JsonUtil.Str(v.Value, "homepage"));
+                vm.RepositoryUrl = Engine.LocalPackageMetadataReader.ReadNpmRepository(v.Value);
             }
 
             meta.Versions[v.Name] = vm;
@@ -278,4 +298,6 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
         DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t) ? t : null;
 
     private static string Slash(string s) => s.EndsWith('/') ? s : s + "/";
+
+    private static string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }

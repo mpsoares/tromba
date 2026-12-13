@@ -85,9 +85,38 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
         });
     }
 
-    public void Build(InventoryParseResult res, string rootLabel)
+    public void Build(InventoryParseResult res, string rootLabel, string? projectDir = null)
     {
         res.Unresolved.AddRange(_unresolved);
+
+        List<string>? LocalDirs(Package p, string ctx)
+        {
+            if (string.IsNullOrEmpty(projectDir))
+            {
+                return null;
+            }
+
+            var list = new List<string>();
+            void AddDir(string baseDir, string pkgName)
+            {
+                var path = Path.GetFullPath(Path.Combine(baseDir, "node_modules", pkgName.Replace('/', Path.DirectorySeparatorChar)));
+                if (!list.Contains(path, StringComparer.Ordinal))
+                {
+                    list.Add(path);
+                }
+            }
+
+            if (ctx is not ("" or "."))
+            {
+                var wsDir = Path.Combine(projectDir, ctx.Replace('/', Path.DirectorySeparatorChar));
+                if (!string.IsNullOrEmpty(p.Alias)) AddDir(wsDir, p.Alias);
+                AddDir(wsDir, p.Name);
+            }
+
+            if (!string.IsNullOrEmpty(p.Alias)) AddDir(projectDir, p.Alias);
+            AddDir(projectDir, p.Name);
+            return list;
+        }
 
         // Reachability: required-prod (prod edges only from prod roots), any-prod (incl. optional), any (incl. dev roots).
         var requiredProd = Reach(_directs.Values.SelectMany(l => l).Where(d => d.Kind == DepKind.Prod).Select(d => d.Key), followOptional: false);
@@ -168,6 +197,7 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
                         IsDev = d.Kind != DepKind.Prod && isDev,
                         IsOptional = d.Kind != DepKind.Prod && (isOptional || (d.Kind == DepKind.Optional && !requiredProd.Contains(p.Key))) && !(d.Kind == DepKind.Dev && required.Contains(p.Key)),
                         Dependencies = resolvedDeps,
+                        PackageDirCandidates = LocalDirs(p, ctx),
                         Hashes = p.Hashes,
                     });
                 }
@@ -184,6 +214,7 @@ internal sealed class NpmGraphBuilder(string projectDisplayPath, string inventor
                 IsDev = isDev, IsOptional = isOptional,
                 DependencyPath = hasPath ? [.. chain.Path] : null,
                 Dependencies = resolvedDeps,
+                PackageDirCandidates = LocalDirs(p, hasPath ? chain.Ctx : "."),
                 Hashes = p.Hashes,
             });
         }
