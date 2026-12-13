@@ -1,6 +1,6 @@
 # Tromba dependency scan for Azure Pipelines (steps template).
 #
-# One scan produces every artifact (--emit), so the JSON report, SARIF, PR comment and HTML always agree.
+# One scan produces a full JSON report and the selected view for SARIF, PR comments and HTML.
 # Order: install -> (restore) -> scan (exit code captured, never fails here) -> publish reports/SARIF -> PR comment/status -> gate.
 # The gate runs last, so SARIF and the PR comment are published even when the policy fails.
 #
@@ -182,10 +182,10 @@ steps:
       $out = $env:TROMBA_OUT
       $scan = @('scan', $env:TROMBA_TARGET, '--no-tui', '--no-color',
         '--source', $env:TROMBA_SOURCES, '--enrich', $env:TROMBA_ENRICH, '--fail-on', $env:TROMBA_FAIL_ON,
-        '--format', 'json', '--output', (Join-Path $out 'tromba.json'),
+        '--format', 'html', '--output', (Join-Path $out 'tromba.html'),
         '--emit', ('sarif=' + (Join-Path $out 'sarif/tromba.sarif')),
         '--emit', ($env:TROMBA_COMMENT_FORMAT + '=' + (Join-Path $out 'comment.md')),
-        '--emit', ('html=' + (Join-Path $out 'tromba.html')))
+        '--emit', ('full:json=' + (Join-Path $out 'tromba.json')))
       if ($env:TROMBA_CACHE -eq 'True') { $scan += @('--cache-dir', (Join-Path $env:PIPELINE_WORKSPACE '.tromba-cache')) }
       if ($env:TROMBA_BASELINE) {
         if (Test-Path -LiteralPath $env:TROMBA_BASELINE -PathType Leaf) {

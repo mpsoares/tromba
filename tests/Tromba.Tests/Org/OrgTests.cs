@@ -54,6 +54,22 @@ public sealed class OrgTests
         TestSupport.RunCli(["org", repos, "--output-dir", outDir, "--source", "local:" + adv, "--no-cache", .. extra]);
 
     [Fact]
+    public async Task Filtered_org_output_keeps_a_full_baseline_for_the_next_run()
+    {
+        var (repos, adv, outDir) = Setup();
+        var first = await Org(repos, adv, outDir, "--severity", "critical", "--fail-on", "none");
+        Assert.True(first.ExitCode == 0, first.Stderr);
+        var dir = Path.Combine(outDir, "repos", "alpha");
+        Assert.False(Engine.Baseline.IsCompleteReport(Path.Combine(dir, "report.json")));
+        var baseline = Path.Combine(dir, "last-complete-report.json");
+        Assert.True(Engine.Baseline.IsCompleteReport(baseline));
+        Assert.Equal(2, Engine.Baseline.Load(baseline).Count);
+        await Org(repos, adv, outDir, "--fail-on", "none");
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "report.json")));
+        Assert.Equal(0, doc.RootElement.GetProperty("baselineSummary").GetProperty("new").GetInt32());
+    }
+
+    [Fact]
     public async Task First_run_writes_reports_summary_history_and_dashboard()
     {
         var (repos, adv, outDir) = Setup();

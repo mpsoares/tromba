@@ -41,9 +41,11 @@ public sealed class KevEnricher(AdvisoryHttp http, Action<string>? verboseLog = 
     public string FeedUrl { get; } = string.IsNullOrWhiteSpace(feedUrl) ? DefaultFeedUrl : feedUrl.Trim();
 
     public string Name => "CISA KEV";
+    internal Cache.CacheReads Reads { get; private set; } = new();
 
     public async Task<IReadOnlyList<OperationalError>> EnrichAsync(IReadOnlyList<Finding> findings, CancellationToken cancellationToken)
     {
+        Reads = new();
         if (EnrichmentKinds.UniqueCves(findings).Count == 0)
         {
             return [];
@@ -51,7 +53,7 @@ public sealed class KevEnricher(AdvisoryHttp http, Action<string>? verboseLog = 
 
         var byCve = new Dictionary<string, (string Added, string Due, string Ransomware)>(StringComparer.Ordinal);
         var cacheKey = UrlRedaction.SanitizeUrl(FeedUrl);
-        if (cache is not null && cache.TryGet(CacheNamespace, cacheKey, Cache.CacheJsonContext.Default.KevCatalog, out var cached))
+        if (cache is not null && cache.TryGet(CacheNamespace, cacheKey, Cache.CacheJsonContext.Default.KevCatalog, out var cached, Reads))
         {
             verboseLog?.Invoke($"CISA KEV catalog loaded from local disk cache ({cached.Vulnerabilities.Count} entries)");
             foreach (var v in cached.Vulnerabilities)

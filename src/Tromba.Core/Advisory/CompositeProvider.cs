@@ -44,10 +44,12 @@ public sealed class CompositeProvider : IAdvisoryProvider
             if (err is not null || r is null)
             {
                 anyPartial = true;
+                outRes.Providers.Add(new ProviderEvidence(_providers[i].Name, "advisory", AssessmentStatuses.Failed, "", 0, null));
                 outRes.OperationalErrors.Add(new OperationalError { Code = "PROVIDER_ERROR", Scope = _providers[i].Name, Message = err?.Message ?? "provider returned no result" });
                 continue;
             }
 
+            outRes.Providers.AddRange(r.Evidence(_providers[i].Name, coordinates.Count));
             outRes.WithdrawnFiltered += r.WithdrawnFiltered;
             outRes.OperationalErrors.AddRange(r.OperationalErrors);
             if (r.Failed)

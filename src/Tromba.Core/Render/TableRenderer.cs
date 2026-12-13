@@ -57,6 +57,7 @@ public static class TableRenderer
         var statusColor = r.AssessmentStatus == AssessmentStatuses.Complete ? "32" : "1;31";
         var policyColor = r.PolicyStatus == PolicyStatuses.Pass ? "32" : r.PolicyStatus == PolicyStatuses.Fail ? "1;31" : "2";
         Line($"Status:   assessment={Color(r.AssessmentStatus, statusColor)}  policy={Color(r.PolicyStatus, policyColor)}  (fail-on: {o.FailOn})");
+        foreach (var line in ReportText.AssessmentLines(m)) Line(TerminalText.Sanitize(line));
         Line();
 
         RenderCoverage(r, o, Line);

@@ -73,7 +73,7 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
         var hits = 0;
         foreach (var c in coordinates.Distinct().OrderBy(c => c.Ecosystem, StringComparer.Ordinal).ThenBy(c => c.Name, StringComparer.Ordinal).ThenBy(c => c.ResolvedVersion, StringComparer.Ordinal))
         {
-            if (!cache.TryGet(CoordNamespace, CoordKey(pk, c), CacheJsonContext.Default.CachedCoordEntry, out var entry))
+            if (!cache.TryGet(CoordNamespace, CoordKey(pk, c), CacheJsonContext.Default.CachedCoordEntry, out var entry, result.CacheReads))
             {
                 misses.Add(c);
                 continue;
@@ -83,7 +83,7 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
             var complete = true;
             foreach (var id in entry.AdvisoryIds)
             {
-                if (!cache.TryGet(RecordNamespace, pk + ":" + id, CacheJsonContext.Default.AdvisoryRecord, out var rec))
+                if (!cache.TryGet(RecordNamespace, pk + ":" + id, CacheJsonContext.Default.AdvisoryRecord, out var rec, result.CacheReads))
                 {
                     complete = false;
                     break;
@@ -162,10 +162,12 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
 /// </summary>
 public sealed class CachedEnricher(IEnricher inner, DiskCache cache, Action<string>? verbose = null) : IEnricher
 {
+    internal CacheReads Reads { get; private set; } = new();
     public string Name => inner.Name;
 
     public async Task<IReadOnlyList<OperationalError>> EnrichAsync(IReadOnlyList<Finding> findings, CancellationToken cancellationToken)
     {
+        Reads = new();
         var ns = "enrich-v1:" + inner.Name.Trim().ToLowerInvariant();
         var missByKey = new Dictionary<string, List<Finding>>(StringComparer.Ordinal);
         var hits = 0;
@@ -178,7 +180,7 @@ public sealed class CachedEnricher(IEnricher inner, DiskCache cache, Action<stri
             }
 
             var key = string.Join(',', cves);
-            if (cache.TryGet(ns, key, CacheJsonContext.Default.CachedThreatDelta, out var delta))
+            if (cache.TryGet(ns, key, CacheJsonContext.Default.CachedThreatDelta, out var delta, Reads))
             {
                 Apply(f, delta);
                 hits++;

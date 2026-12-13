@@ -108,8 +108,11 @@ public sealed class ConfigForm
     public int Cursor { get; set; }
     public string? LoadedConfigPath { get; set; }
 
+    private readonly string _reportScope;
+
     public ConfigForm(ScanOptions display, IEnumerable<string> explicitFlags)
     {
+        _reportScope = display.ReportScope;
         _explicitFlags = new HashSet<string>(explicitFlags, StringComparer.Ordinal);
         foreach (var f in Fields.Where(f => f.Kind != FieldKind.Button))
         {
@@ -171,6 +174,7 @@ public sealed class ConfigForm
         try
         {
             o = ArgParser.Parse(args).Options;
+            o.ReportScope = _reportScope;
         }
         catch (UsageException ex)
         {

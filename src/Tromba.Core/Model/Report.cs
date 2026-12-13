@@ -188,6 +188,11 @@ public sealed class EffectiveOptions
 
 public sealed class ReportMetadata
 {
+    public string? AssessmentId { get; set; }
+    public string? SourceRevision { get; set; }
+    public ReportView? ReportView { get; set; }
+    public PolicyDecision? PolicyDecision { get; set; }
+    public List<ProviderEvidence> Providers { get; set; } = [];
     public required string SchemaVersion { get; set; }
     public required string ToolVersion { get; set; }
     public required string ScanTimestamp { get; set; }
@@ -203,6 +208,17 @@ public sealed class ReportMetadata
 
     public ReportMetadata ShallowClone() => (ReportMetadata)MemberwiseClone();
 }
+
+public sealed record ReportView(string Kind, int Total, int Visible, IReadOnlyList<string> Filters, string? SplitKey = null);
+
+public sealed record PolicyReason(string Code, string Effect, int Count, string Description);
+
+/// <summary>One finding can trigger several rules. BlockingFindings counts each such finding only once.</summary>
+public sealed record PolicyDecision(string Status, string Scope, int InputFindings, int BlockingFindings,
+    IReadOnlyList<string> Filters, IReadOnlyList<PolicyReason> Reasons);
+
+public sealed record ProviderEvidence(string Name, string Kind, string Status, string CheckedAt,
+    int CacheHits, string? OldestCachedAt);
 
 public sealed class SeverityCounts
 {

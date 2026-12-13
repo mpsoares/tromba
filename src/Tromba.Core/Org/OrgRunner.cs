@@ -105,7 +105,15 @@ public static class OrgRunner
         AtomicFile.Write(reportPath, reportBytes);
         if (report.AssessmentStatus == AssessmentStatuses.Complete)
         {
-            AtomicFile.Write(lastCompletePath, reportBytes);
+            if (report.Metadata.ReportView is { Kind: "filtered" } view)
+            {
+                if (outcome.AllActiveFindings.Count == view.Total)
+                    AtomicFile.Write(lastCompletePath, JsonReport.Serialize(outcome.FullReport()));
+            }
+            else if (report.Metadata.ReportView is null or { Kind: "full" })
+            {
+                AtomicFile.Write(lastCompletePath, reportBytes);
+            }
         }
 
         AtomicFile.Write(Path.Combine(dir, "report.html"), FileUtil.Utf8NoBom.GetBytes(HtmlRenderer.Render(report, FileManifestLocator.ForTarget(repo.Path))));

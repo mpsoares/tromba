@@ -8,6 +8,38 @@ namespace Tromba.Render;
 /// <summary>Format-specific escaping for untrusted advisory/path text, plus shared formatting helpers.</summary>
 public static class ReportText
 {
+    /// <summary>Plain text shared by the terminal, TUI and human-readable exports. Escape at the output boundary.</summary>
+    public static IEnumerable<string> AssessmentLines(ReportMetadata m)
+    {
+        if (m.ReportView is { } view)
+        {
+            var label = view.Kind switch { "full" => "Full view", "split" => $"Split view ({view.SplitKey})", _ => "Filtered view" };
+            yield return $"{label} · {view.Visible} of {view.Total} active findings"
+                + (view.Filters.Count > 0 ? $" · {string.Join(", ", view.Filters)}" : "");
+            if (view.Kind != "full") yield return "Coverage and baseline counts refer to the full scan.";
+        }
+
+        if (m.PolicyDecision is { } gate)
+        {
+            var scope = gate.Scope == "all-active" ? "all active findings" : "scan filters (" + string.Join(", ", gate.Filters) + ")";
+            yield return $"Policy {gate.Status} · {scope} · {gate.BlockingFindings} blocking out of {gate.InputFindings} findings evaluated";
+            foreach (var group in gate.Reasons.GroupBy(r => r.Effect))
+            {
+                var heading = group.Key switch { "block" => "Blocking rules", "exclude" => "Excluded by policy", _ => "Policy unavailable" };
+                yield return heading + " · " + string.Join(", ", group.Select(r => $"{r.Description} ({r.Count})"));
+            }
+        }
+
+        foreach (var p in m.Providers)
+        {
+            var cache = p.CacheHits == 0 ? "" : $" · {p.CacheHits} cache reads, oldest stored {p.OldestCachedAt ?? "unknown"}";
+            yield return $"{p.Name} · {p.Status} · {p.CheckedAt}{cache}";
+        }
+
+        if (m.AssessmentId is not null) yield return $"Assessment ID {m.AssessmentId}";
+        if (m.SourceRevision is not null) yield return $"Source revision {m.SourceRevision}";
+    }
+
     /// <summary>Short reachability tag for human reports (" · REACHABLE", " · IN USE", " · UNREACHABLE"; unknown/none → "").</summary>
     public static string ReachTag(string? status) => status switch
     {

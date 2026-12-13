@@ -71,7 +71,8 @@ The explorer starts grouped by package and sorted by CVSS. Everything is one key
 | `g` / `s` | cycle grouping / sort order |
 | `/` | search |
 | `x` | reset all filters |
-| `e` or `Ctrl+S` | export the filtered view in any format |
+| `i` | inspect the policy verdict, blocking rules, exclusions and provider status |
+| `e` or `Ctrl+S` | open export, then use `Tab` to choose current view or full assessment and the arrow keys to select a format |
 | `c` / `r` | back to configuration / re-run the scan |
 | `?` or `F1` | all keys |
 
@@ -125,7 +126,7 @@ A repository with a backlog cannot turn on a strict gate on day one. Baselines m
 On the main branch (scheduled or on every merge), save the report as the baseline:
 
 ```
-tromba scan . --no-tui --format json --output tromba-baseline.json
+tromba scan . --no-tui --report-scope full --format json --output tromba-baseline.json
 ```
 
 On pull requests, compare against it, gate only on new findings, and produce the PR comment and SARIF from the same scan:

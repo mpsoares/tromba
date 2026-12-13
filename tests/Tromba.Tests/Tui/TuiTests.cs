@@ -44,6 +44,40 @@ public sealed class TuiTests
         return app;
     }
 
+    [Fact]
+    public async Task Suppressing_malicious_advisory_refreshes_health_and_policy_in_both_views()
+    {
+        var repo = HealthTests.Repo();
+        var app = await Scanned(repo, "--source", "local:" + Path.Combine(repo, "adv"), "--enrich", "none",
+            "--health", "malicious,typosquat", "--fail-on-health", "malicious", "--fail-on", "none");
+        Assert.Equal(1, app.ExitCode);
+        Assert.Equal(HealthKinds.Malicious, Assert.Single(app.ViewReport().Health!.PolicyViolations!).Kind);
+        app.HandleKey(K(ConsoleKey.Enter, '\r'));
+        Assert.True(app.OpenSuppress());
+        app.SuppressValues[2] = "Offline fixture";
+        app.PerformSuppress();
+
+        static void Check(AssessmentReport report)
+        {
+            Assert.Empty(report.Findings);
+            Assert.Single(report.SuppressedFindings!);
+            Assert.Equal(0, report.Health!.Counts.Malicious);
+            Assert.Equal(1, report.Health.Counts.Typosquat);
+            Assert.Equal(HealthKinds.Typosquat, Assert.Single(report.Health.Signals).Kind);
+            Assert.Null(report.Health.PolicyViolations);
+            Assert.Equal("pass", report.PolicyStatus);
+        }
+
+        Check(app.ViewReport());
+        Check(app.Outcome!.FullReport());
+        Assert.Equal(0, app.ExitCode);
+        app.StartScan();
+        await app.PendingScan!;
+        app.Poll();
+        Check(app.ViewReport());
+        Assert.Equal(0, app.ExitCode);
+    }
+
     private static void Focus(TuiApp app, string fieldId) =>
         app.Form.Cursor = ConfigForm.Fields.Select((f, i) => (f, i)).Single(x => x.f.Id == fieldId).i;
 
@@ -292,6 +326,9 @@ public sealed class TuiTests
         Assert.Equal(TuiScreen.Results, app.Screen);
         Assert.DoesNotContain(app.Filtered, f => f.Package.Name == "lodash");
         Assert.Equal(7, app.Filtered.Count);
+        Assert.Equal(7, app.Outcome!.FullReport().Findings.Count);
+        Assert.Equal(7, app.Outcome.Report.Metadata.PolicyDecision!.InputFindings);
+        Assert.Equal(3, app.Outcome.Report.Metadata.PolicyDecision.BlockingFindings);
         Assert.Contains("Suppressed CVE-2021-23337", app.Toast, StringComparison.Ordinal);
         var yaml = File.ReadAllText(cfgPath);
         Assert.StartsWith("# keep me\npolicy:\n  fail_on: high # inline\n", yaml, StringComparison.Ordinal);
@@ -381,6 +418,48 @@ public sealed class TuiTests
         Type(app, path);
         app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
         Assert.True(File.Exists(path), app.Toast);
+    }
+
+    [Fact]
+    public async Task Assessment_details_and_export_preserve_gate_scope_across_search_and_overwrite()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none", "--severity", "critical", "--filter-affects-policy");
+        var original = app.Outcome!.Report.Metadata;
+        app.HandleKey(C('x'));
+        app.HandleKey(C('/'));
+        Type(app, "lodash");
+        app.HandleKey(K(ConsoleKey.Enter));
+        var current = app.ViewReport();
+        Assert.Equal("search=lodash", Assert.Single(current.Metadata.ReportView!.Filters));
+        Assert.Single(current.Findings);
+        Assert.Equal(2, original.ReportView!.Visible);
+        Assert.Same(original.PolicyDecision, current.Metadata.PolicyDecision);
+        app.HandleKey(C('i'));
+        var info = string.Join('\n', app.DetailLines(app.DetailItem, 160));
+        Assert.Contains("1 of 8 active findings", info, StringComparison.Ordinal);
+        Assert.Contains("2 blocking out of 2", info, StringComparison.Ordinal);
+        Assert.Contains("Severity high or higher (2)", info, StringComparison.Ordinal);
+        Assert.Contains("severity=critical", info, StringComparison.Ordinal);
+        Assert.Contains(original.AssessmentId!, info, StringComparison.Ordinal);
+        app.HandleKey(K(ConsoleKey.Escape));
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.Tab));
+        Assert.True(app.ExportFull);
+        while (TuiApp.ExportFormats[app.ExportFormatIndex] != "json") app.HandleKey(K(ConsoleKey.RightArrow));
+        var dest = Path.Combine(TestSupport.NewTempDir(), "existing.json");
+        File.WriteAllText(dest, "original");
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, dest);
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Equal("original", File.ReadAllText(dest));
+        Assert.Contains("overwrite", app.ExportError, StringComparison.Ordinal);
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Equal(8, Engine.Baseline.Load(dest).Count);
+        using var doc = JsonDocument.Parse(File.ReadAllText(dest));
+        var meta = doc.RootElement.GetProperty("metadata");
+        Assert.Equal(original.AssessmentId, meta.GetProperty("assessmentId").GetString());
+        Assert.Equal(2, meta.GetProperty("policyDecision").GetProperty("inputFindings").GetInt32());
+        Assert.Single(app.Filtered);
     }
 
     [Fact]

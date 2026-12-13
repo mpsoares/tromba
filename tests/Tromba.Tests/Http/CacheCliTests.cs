@@ -62,6 +62,11 @@ public sealed class CacheCliTests
         Assert.Equal(0, r2.ExitCode);
         Assert.Empty(second.Requests);
         Assert.Equal(Strip(r1.Stdout), Strip(r2.Stdout));
+        var cold = JsonDocument.Parse(r1.Stdout).RootElement.GetProperty("metadata").GetProperty("providers")[0];
+        var warm = JsonDocument.Parse(r2.Stdout).RootElement.GetProperty("metadata").GetProperty("providers")[0];
+        Assert.Equal(0, cold.GetProperty("cacheHits").GetInt32());
+        Assert.True(warm.GetProperty("cacheHits").GetInt32() > 0);
+        Assert.Equal(cold.GetProperty("checkedAt").GetString(), warm.GetProperty("oldestCachedAt").GetString());
         Assert.Contains("misses", r2.Stderr, StringComparison.Ordinal);
         Assert.Contains(" 0 misses", r2.Stderr, StringComparison.Ordinal);
     }

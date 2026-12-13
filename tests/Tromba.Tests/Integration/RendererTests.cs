@@ -60,6 +60,114 @@ public sealed class RendererTests
         return await ScanPipeline.ExecuteAsync(p.Options, TestSupport.Deps, _ => { }, TestContext.Current.CancellationToken);
     }
 
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("failed")]
+    public async Task Incomplete_full_reports_cannot_be_used_for_new_only_gates(string status)
+    {
+        var path = Path.Combine(TestSupport.NewTempDir(), "baseline.json");
+        var scan = status == "partial"
+            ? await Offline(TestSupport.Mixed, "json", "--report-scope", "full")
+            : await Run(null, "scan", CleanRepo(), "--source", "local:" + path, "--enrich", "none", "--report-scope", "full", "--format", "json");
+        Assert.Equal(2, scan.ExitCode);
+        using var doc = JsonDocument.Parse(scan.Stdout);
+        Assert.Equal(status, doc.RootElement.GetProperty("assessmentStatus").GetString());
+        Assert.Equal("full", doc.RootElement.GetProperty("metadata").GetProperty("reportView").GetProperty("kind").GetString());
+        File.WriteAllText(path, scan.Stdout);
+        Assert.False(Engine.Baseline.IsCompleteReport(path));
+        var rejected = await Offline(CleanRepo(), "json", "--baseline", path, "--fail-on-new-only");
+        Assert.Equal(2, rejected.ExitCode);
+        Assert.Empty(rejected.Stdout);
+        Assert.Contains("assessmentStatus must be complete", rejected.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Current_and_full_exports_share_a_gate_and_only_full_can_be_a_baseline()
+    {
+        var repo = CleanRepo();
+        var path = Path.Combine(TestSupport.NewTempDir(), "baseline.json");
+        var current = await Offline(repo, "json", "--severity", "low", "--filter-affects-policy");
+        Assert.Equal(0, current.ExitCode);
+        using var filtered = JsonDocument.Parse(current.Stdout);
+        var meta = filtered.RootElement.GetProperty("metadata");
+        var view = meta.GetProperty("reportView");
+        Assert.Equal("filtered", view.GetProperty("kind").GetString());
+        Assert.Equal(1, view.GetProperty("visible").GetInt32());
+        Assert.Equal(8, view.GetProperty("total").GetInt32());
+        Assert.Equal("severity=low", view.GetProperty("filters")[0].GetString());
+        var gate = meta.GetProperty("policyDecision");
+        Assert.Equal("scan-filters", gate.GetProperty("scope").GetString());
+        Assert.Equal(1, gate.GetProperty("inputFindings").GetInt32());
+        File.WriteAllText(path, current.Stdout);
+        Assert.False(Engine.Baseline.IsCompleteReport(path));
+        var rejected = await Offline(repo, "json", "--baseline", path);
+        Assert.Equal(2, rejected.ExitCode);
+        Assert.Contains("--report-scope full", rejected.Stderr, StringComparison.Ordinal);
+
+        var full = await Offline(repo, "json", "--severity", "low", "--filter-affects-policy", "--report-scope", "full");
+        Assert.Equal(0, full.ExitCode);
+        using var all = JsonDocument.Parse(full.Stdout);
+        var fullMeta = all.RootElement.GetProperty("metadata");
+        Assert.Equal("full", fullMeta.GetProperty("reportView").GetProperty("kind").GetString());
+        Assert.Equal(8, all.RootElement.GetProperty("findings").GetArrayLength());
+        Assert.Equal(gate.GetRawText(), fullMeta.GetProperty("policyDecision").GetRawText());
+        Assert.Equal(meta.GetProperty("assessmentId").GetString(), fullMeta.GetProperty("assessmentId").GetString());
+        File.WriteAllText(path, full.Stdout);
+        Assert.True(Engine.Baseline.IsCompleteReport(path));
+        Assert.Equal(8, Engine.Baseline.Load(path).Count);
+        Assert.Equal(2, (await Offline(repo, "json", "--report-scope", "bogus")).ExitCode);
+    }
+
+    [Fact]
+    public async Task Policy_reasons_and_scope_reconcile_across_reports_and_splits()
+    {
+        var repo = CleanRepo();
+        var outcome = await Scan(repo, Src, "--severity", "critical", "--min-coverage", "100");
+        var report = outcome.Report;
+        var gate = report.Metadata.PolicyDecision!;
+        Assert.Equal("all-active", gate.Scope);
+        Assert.Equal(4, gate.BlockingFindings);
+        Assert.Equal(8, gate.InputFindings);
+        Assert.Equal(report.PolicyStatus, gate.Status);
+        Assert.Contains(gate.Reasons, r => r.Code == "coverage" && r.Count == 1);
+        Assert.Contains(gate.Reasons, r => r.Code == "severity" && r.Count == 4);
+        foreach (var fmt in new[] { "table", "markdown", "action-md", "pr-comment", "html" })
+        {
+            var text = Encoding.UTF8.GetString(ReportFormats.Render(report, fmt, new RenderSettings { MaxWidth = 0 }));
+            Assert.Contains("2 of 8 active findings", text, StringComparison.Ordinal);
+            Assert.Contains("4 blocking out of 8", text, StringComparison.Ordinal);
+            Assert.Contains("Severity high or higher (4)", text, StringComparison.Ordinal);
+            Assert.Contains("below 100%", text, StringComparison.Ordinal);
+            Assert.Contains(report.Metadata.AssessmentId!, text, StringComparison.Ordinal);
+            if (fmt == "pr-comment") Assert.Contains("**2 findings** in 2 packages", text, StringComparison.Ordinal);
+            if (fmt == "action-md") Assert.Contains("| 2 | 2 | 0 | 0 | 0 | 0 |", text, StringComparison.Ordinal);
+        }
+
+        var split = SplitReports.Scoped(report, "web", [report.Findings[0]]);
+        Assert.Equal("split", split.Metadata.ReportView!.Kind);
+        Assert.Equal(8, split.Metrics.TotalFindings);
+        Assert.Equal("filtered", report.Metadata.ReportView!.Kind);
+        Assert.Same(gate, split.Metadata.PolicyDecision);
+        var path = Path.Combine(TestSupport.NewTempDir(), "split.json");
+        File.WriteAllBytes(path, JsonReport.Serialize(split));
+        Assert.Throws<Engine.BaselineException>(() => Engine.Baseline.Load(path));
+    }
+
+    [Fact]
+    public async Task Provider_evidence_preserves_individual_failures_and_zero_result_lookups()
+    {
+        var valid = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(valid, "empty.json"), "[]");
+        var invalid = Path.Combine(TestSupport.NewTempDir(), "missing.json");
+        var scan = await Scan(CleanRepo(), "local:" + valid, "--source", "local:" + invalid);
+        Assert.Equal(AssessmentStatuses.Partial, scan.Report.AssessmentStatus);
+        var sources = scan.Report.Metadata.Providers;
+        Assert.Equal(2, sources.Count);
+        Assert.Contains(sources, s => s.Status == "complete" && s.CacheHits == 0);
+        Assert.Contains(sources, s => s.Status == "failed" && s.Name.Contains("missing.json", StringComparison.Ordinal));
+        Assert.All(sources, s => Assert.Equal(scan.Report.Metadata.ScanTimestamp, s.CheckedAt));
+    }
+
     [Fact]
     public async Task Every_format_is_deterministic_and_output_file_matches_stdout()
     {

@@ -148,6 +148,25 @@ public class FindingEngineTests
     };
 
     [Fact]
+    public void Policy_records_overlapping_rules_without_double_counting_findings()
+    {
+        var high = F(Severities.High, 7.5);
+        high.ThreatIntel = new ThreatIntel { KnownExploited = true, EpssScore = 0.9 };
+        var dev = F(Severities.Critical, 9.8, dev: true);
+        var decision = PolicyEvaluator.Decide(AssessmentStatuses.Complete, [high, dev], new CoverageSummary(),
+            new PolicyOptions { FailOnKev = true, FailOnEpss = 0.5, IgnoreDevInPolicy = true }, [], 2, 1);
+        Assert.Equal(PolicyStatuses.Fail, decision.Status);
+        Assert.Equal(1, decision.BlockingFindings);
+        Assert.Equal(2, decision.InputFindings);
+        Assert.Equal(["dev", "epss", "health", "kev", "license", "severity"], decision.Reasons.Select(r => r.Code));
+        Assert.Contains(decision.Reasons, r => r.Code == "dev" && r.Effect == "exclude");
+        Assert.Contains(decision.Reasons, r => r.Code == "license" && r.Count == 2);
+        var failed = PolicyEvaluator.Decide(AssessmentStatuses.Failed, [high], new CoverageSummary(), new PolicyOptions(), [], 1, 1);
+        Assert.Equal(PolicyStatuses.NotEvaluated, failed.Status);
+        Assert.Equal("unavailable", Assert.Single(failed.Reasons).Effect);
+    }
+
+    [Fact]
     public void Policy_thresholds_unknown_fixable_dev_and_coverage_gates()
     {
         var cov = new CoverageSummary();

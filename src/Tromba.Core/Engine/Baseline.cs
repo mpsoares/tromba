@@ -66,6 +66,16 @@ public static class Baseline
                 throw new BaselineException($"invalid baseline report \"{path}\": 'findings' must be a JSON array");
             }
 
+            if (!FullView(root, md, findings.GetArrayLength()))
+            {
+                throw new BaselineException($"invalid baseline report \"{path}\": filtered, split or inconsistent view. Export the full assessment with --report-scope full.");
+            }
+
+            if (!Complete(root))
+            {
+                throw new BaselineException($"invalid baseline report \"{path}\": assessmentStatus must be complete.");
+            }
+
             var list = new List<BaselineFinding>();
             foreach (var f in findings.EnumerateArray())
             {
@@ -93,7 +103,29 @@ public static class Baseline
         }
     }
 
-    /// <summary>True when <paramref name="path"/> is a readable Tromba JSON report whose <c>assessmentStatus</c> is <c>complete</c>.</summary>
+    private static bool Complete(JsonElement root) =>
+        string.Equals(JsonUtil.Str(root, "assessmentStatus"), AssessmentStatuses.Complete, StringComparison.Ordinal);
+
+    private static bool FullView(JsonElement root, JsonElement metadata, int count)
+    {
+        if (JsonUtil.TryObject(root, "metrics", out var metrics)
+            && (JsonUtil.Int(metrics, "filteredOutFindings") > 0
+                || JsonUtil.Int(metrics, "displayedFindings") < JsonUtil.Int(metrics, "totalFindings"))) return false;
+
+        if (metadata.TryGetProperty("reportView", out var view))
+        {
+            return view.ValueKind == JsonValueKind.Object && JsonUtil.Str(view, "kind") == "full"
+                && JsonUtil.Int(view, "visible") == count && JsonUtil.Int(view, "total") == count
+                && !view.TryGetProperty("splitKey", out _)
+                && view.TryGetProperty("filters", out var filters) && filters.ValueKind == JsonValueKind.Array && filters.GetArrayLength() == 0;
+        }
+
+        // Earlier reports could discard locations without changing the number of findings.
+        return !JsonUtil.TryObject(metadata, "effectiveOptions", out var options)
+            || (!JsonUtil.Bool(options, "excludeTestProjects") && string.IsNullOrEmpty(JsonUtil.Str(options, "splitBy")));
+    }
+
+    /// <summary>Only full, complete assessments may replace the last successful organization baseline.</summary>
     public static bool IsCompleteReport(string path)
     {
         try
@@ -101,7 +133,10 @@ public static class Baseline
             if (!File.Exists(path)) return false;
             using var doc = JsonDocument.Parse(FileUtil.ReadStripped(path), JsonUtil.DocOptions);
             return doc.RootElement.ValueKind == JsonValueKind.Object
-                && string.Equals(JsonUtil.Str(doc.RootElement, "assessmentStatus"), AssessmentStatuses.Complete, StringComparison.Ordinal);
+                && JsonUtil.TryObject(doc.RootElement, "metadata", out var metadata)
+                && doc.RootElement.TryGetProperty("findings", out var findings) && findings.ValueKind == JsonValueKind.Array
+                && FullView(doc.RootElement, metadata, findings.GetArrayLength())
+                && Complete(doc.RootElement);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

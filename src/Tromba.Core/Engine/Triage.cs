@@ -17,6 +17,24 @@ public sealed class FilterOptions
     public bool QuickWinsOnly { get; init; }
     public bool DirectOnly { get; init; }
     public bool HideUnreachable { get; init; }
+
+    public List<string> Predicates()
+    {
+        var filters = new List<string>();
+        if (Severities.Count > 0) filters.Add("severity=" + string.Join(',', Severities));
+        if (!string.IsNullOrEmpty(MinSeverity)) filters.Add("min-severity=" + MinSeverity);
+        if (FixableOnly) filters.Add("fixable-only");
+        if (UnfixableOnly) filters.Add("unfixable-only");
+        if (KevOnly) filters.Add("kev-only");
+        if (MinEpss > 0) filters.Add("min-epss=" + MinEpss.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (ProdOnly) filters.Add("prod-only");
+        if (ExcludeOptional) filters.Add("exclude-optional");
+        if (ExcludeTestProjects) filters.Add("exclude-test-projects");
+        if (QuickWinsOnly) filters.Add("quick-wins-only");
+        if (DirectOnly) filters.Add("direct-only");
+        if (HideUnreachable) filters.Add("hide-unreachable");
+        return filters;
+    }
 }
 
 public static class FindingFilter
@@ -224,50 +242,91 @@ public sealed class PolicyOptions
 
 public static class PolicyEvaluator
 {
-    public static string Evaluate(string assessmentStatus, IReadOnlyList<Finding> findings, CoverageSummary coverage, PolicyOptions opts)
+    public static string Evaluate(string assessmentStatus, IReadOnlyList<Finding> findings, CoverageSummary coverage, PolicyOptions opts) =>
+        Decide(assessmentStatus, findings, coverage, opts, []).Status;
+
+    public static PolicyDecision Decide(string assessmentStatus, IReadOnlyList<Finding> findings, CoverageSummary coverage,
+        PolicyOptions opts, IReadOnlyList<string> filters, int licenseViolations = 0, int healthViolations = 0)
     {
-        if (assessmentStatus == AssessmentStatuses.Failed) return PolicyStatuses.NotEvaluated;
-        if (opts.FailOnUnassessed && coverage.Unassessed > 0) return PolicyStatuses.Fail;
-        if (opts.MinCoverage > 0 && coverage.Discovered > 0 && coverage.CoveragePercent < opts.MinCoverage) return PolicyStatuses.Fail;
-
-        int? minRank = opts.FailOn.Trim().ToLowerInvariant() switch
+        var scope = filters.Count > 0 ? "scan-filters" : "all-active";
+        if (assessmentStatus == AssessmentStatuses.Failed)
         {
-            "low" => Severities.Rank(Severities.Low),
-            "medium" => Severities.Rank(Severities.Medium),
-            "critical" => Severities.Rank(Severities.Critical),
-            "none" => null,
-            _ => Severities.Rank(Severities.High),
-        };
-
-        foreach (var f in findings)
-        {
-            var devOnly = f.DependencyContext.IsDev == true;
-            if (opts.FailOnNewOnly && f.BaselineStatus == "existing")
-            {
-                if (f.NewlyKev && !(opts.IgnoreDevInPolicy && devOnly)) return PolicyStatuses.Fail;
-                continue;
-            }
-
-            if (opts.FailOnFixableOnly && !f.IsFixable) continue;
-            if (opts.IgnoreDevInPolicy && devOnly) continue;
-            if (opts.IgnoreUnreachableInPolicy && f.Reachability?.Status == ReachabilityStatuses.Unreachable)
-            {
-                // Static unreachability is not proof: a known-exploited vulnerability still fails --fail-on-kev.
-                if (opts.FailOnKev && f.ThreatIntel?.KnownExploited == true) return PolicyStatuses.Fail;
-                continue;
-            }
-
-            if (opts.FailOnKev && f.ThreatIntel?.KnownExploited == true) return PolicyStatuses.Fail;
-            if (opts.FailOnEpss > 0 && f.ThreatIntel?.EpssScore >= opts.FailOnEpss) return PolicyStatuses.Fail;
-            if (f.Severity.Normalized == Severities.Unknown)
-            {
-                if (opts.FailOnUnknown) return PolicyStatuses.Fail;
-                continue;
-            }
-
-            if (minRank is { } r && Severities.Rank(f.Severity.Normalized) >= r) return PolicyStatuses.Fail;
+            return new(PolicyStatuses.NotEvaluated, scope, 0, 0, filters,
+                [new PolicyReason("assessment-failed", "unavailable", 1, "Assessment failed")]);
         }
 
-        return PolicyStatuses.Pass;
+        var counts = new Dictionary<string, PolicyReason>(StringComparer.Ordinal);
+        void Record(string code, string effect, string description, int n = 1)
+        {
+            counts[code] = counts.TryGetValue(code, out var reason)
+                ? reason with { Count = reason.Count + n }
+                : new PolicyReason(code, effect, n, description);
+        }
+
+        if (opts.FailOnUnassessed && coverage.Unassessed > 0)
+            Record("unassessed", "block", "Unassessed projects", coverage.Unassessed);
+        if (opts.MinCoverage > 0 && coverage.Discovered > 0 && coverage.CoveragePercent < opts.MinCoverage)
+            Record("coverage", "block", FormattableString.Invariant($"Coverage {coverage.CoveragePercent}% below {opts.MinCoverage}%"));
+        if (licenseViolations > 0) Record("license", "block", "License violations", licenseViolations);
+        if (healthViolations > 0) Record("health", "block", "Package health violations", healthViolations);
+
+        var threshold = opts.FailOn.Trim().ToLowerInvariant();
+        var minRank = threshold switch
+        {
+            "none" => int.MaxValue,
+            "low" or "medium" or "critical" => Severities.Rank(threshold),
+            _ => Severities.Rank(Severities.High),
+        };
+        var blocking = 0;
+        foreach (var f in findings)
+        {
+            if (opts.IgnoreDevInPolicy && f.DependencyContext.IsDev == true)
+            {
+                Record("dev", "exclude", "Development only");
+                continue;
+            }
+
+            if (opts.FailOnNewOnly && f.BaselineStatus == "existing")
+            {
+                if (f.NewlyKev)
+                {
+                    Record("newly-kev", "block", "Newly listed in KEV");
+                    blocking++;
+                }
+                else Record("existing", "exclude", "Already in baseline");
+                continue;
+            }
+
+            if (opts.FailOnFixableOnly && !f.IsFixable)
+            {
+                Record("unfixable", "exclude", "No published fix");
+                continue;
+            }
+
+            var kev = opts.FailOnKev && f.ThreatIntel?.KnownExploited == true;
+            if (kev) Record("kev", "block", "Known exploited");
+            if (opts.IgnoreUnreachableInPolicy && f.Reachability?.Status == ReachabilityStatuses.Unreachable)
+            {
+                // A static negative never overrides a KEV block.
+                if (kev) blocking++;
+                else Record("unreachable", "exclude", "Statically unreachable");
+                continue;
+            }
+
+            var epss = opts.FailOnEpss > 0 && f.ThreatIntel?.EpssScore >= opts.FailOnEpss;
+            if (epss) Record("epss", "block", FormattableString.Invariant($"EPSS at least {opts.FailOnEpss}"));
+            var unknown = f.Severity.Normalized == Severities.Unknown;
+            var severity = unknown ? opts.FailOnUnknown : Severities.Rank(f.Severity.Normalized) >= minRank;
+            if (severity)
+            {
+                if (unknown) Record("unknown", "block", "Unknown severity");
+                else Record("severity", "block", $"Severity {threshold} or higher");
+            }
+
+            if (kev || epss || severity) blocking++;
+        }
+
+        var status = counts.Values.Any(r => r.Effect == "block") ? PolicyStatuses.Fail : PolicyStatuses.Pass;
+        return new(status, scope, findings.Count, blocking, filters, counts.Values.OrderBy(r => r.Code, StringComparer.Ordinal).ToList());
     }
 }

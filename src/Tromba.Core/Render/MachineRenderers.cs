@@ -364,6 +364,18 @@ public static class SarifRenderer
         w.WriteStartObject("properties");
         w.WriteString("assessmentStatus", r.AssessmentStatus);
         w.WriteString("policyStatus", r.PolicyStatus);
+        if (r.Metadata.AssessmentId is { } assessmentId) w.WriteString("assessmentId", assessmentId);
+        if (r.Metadata.SourceRevision is { } revision) w.WriteString("sourceRevision", revision);
+        if (r.Metadata.ReportView is { } view)
+        {
+            w.WriteString("reportKind", view.Kind);
+            w.WriteNumber("totalFindings", view.Total);
+            w.WriteNumber("visibleFindings", view.Visible);
+            w.WriteStartArray("filters");
+            foreach (var filter in view.Filters) w.WriteStringValue(filter);
+            w.WriteEndArray();
+        }
+        if (r.Metadata.PolicyDecision is { } gate) w.WriteString("policyScope", gate.Scope);
         w.WriteString("scanTimestamp", r.Metadata.ScanTimestamp);
         w.WriteString("targetPath", r.Metadata.TargetPath);
         w.WriteString("advisorySource", r.Metadata.AdvisorySource);
@@ -590,6 +602,18 @@ public static class CycloneDxRenderer
             w.WriteNumber("version", 1);
             w.WriteStartObject("metadata");
             w.WriteString("timestamp", r.Metadata.ScanTimestamp);
+            if (r.Metadata.ReportView is { } view)
+            {
+                w.WriteStartArray("properties");
+                if (r.Metadata.AssessmentId is { } id) Prop(w, "tromba:assessment-id", id);
+                if (r.Metadata.SourceRevision is { } revision) Prop(w, "tromba:source-revision", revision);
+                Prop(w, "tromba:report-kind", view.Kind);
+                Prop(w, "tromba:total-findings", view.Total.ToString(CultureInfo.InvariantCulture));
+                Prop(w, "tromba:visible-findings", view.Visible.ToString(CultureInfo.InvariantCulture));
+                foreach (var filter in view.Filters) Prop(w, "tromba:filter", filter);
+                if (r.Metadata.PolicyDecision is { } gate) Prop(w, "tromba:policy-scope", gate.Scope);
+                w.WriteEndArray();
+            }
             w.WriteStartObject("tools");
             w.WriteStartArray("components");
             w.WriteStartObject();

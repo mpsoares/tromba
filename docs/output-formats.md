@@ -1,18 +1,18 @@
 # Output formats
 
 ```
-tromba scan . --format <fmt> [--output <file>] [--emit <fmt>=<file> ...]
+tromba scan . --format <fmt> [--report-scope current|full] [--output <file>] [--emit <fmt>=<file> ...]
 ```
 
 - Without `--output` the report goes to stdout; warnings and errors always go to stderr.
 - `--output` writes atomically (temp file in the same directory, then replace). A failed write is exit 2.
-- `--emit <fmt>=<file>` (repeatable) writes extra formats from the same scan, so JSON, SARIF and the PR comment never disagree and advisory APIs are queried once.
-- All formats are deterministic (stable ordering, UTF-8 without BOM): repeated runs on identical inputs differ only in the scan timestamp.
+- `--emit <fmt>=<file>` (repeatable) writes extra formats from the same scan. All files share one policy decision and one set of advisory queries.
+- Reports use stable ordering and UTF-8 without a BOM. Timestamps, cache evidence and the assessment ID can change between scans.
 
 | Format | Content |
 | --- | --- |
 | `table` | Terminal report. `--view summary\|compact\|detailed`, `--limit <n>`, `--show-coverage summary\|gaps\|all`, `--max-width <cols>` (default 140, `0` = unlimited), `--group-by finding\|package\|project`, `--no-color`. |
-| `json` | Full report: metadata, coverage, findings with locations and introduction chains, metrics, policy result, baseline delta, licenses, health, reachability. Schema: [`schemas/report.v1.schema.json`](../schemas/report.v1.schema.json) (`metadata.schemaVersion` 1.4.0). Use it as `--baseline` input and for automation. |
+| `json` | Structured report with metadata, coverage, findings, metrics, policy reasons, baseline delta, licenses, health and reachability. The [schema](../schemas/report.v1.schema.json) keeps version 1.4.0 with additive metadata. Use a full assessment for `--baseline`. |
 | `markdown` / `md` | Findings and coverage as Markdown for wikis and issues. |
 | `action-md` | Remediation plan. One queue ordered by risk (KEV, severity, CVSS, EPSS, advisory count) with a global rank: **P0** = KEV or critical, **P1** high, **P2** medium, **P3** rest. Each item is tagged with the fix type (`patch`/`minor`/`major` upgrade for direct references, `pin` for transitive, or `no fix`), then per-package details, per-project checklists and fix commands, and a Definition of Done. |
 | `pr-comment` | Compact PR comment: policy verdict, severity counts, new / resolved findings against `--baseline`, coverage, top 5 actions (rest folded). Sized for a PR thread. Not valid with `--split-by`. |
@@ -20,6 +20,28 @@ tromba scan . --format <fmt> [--output <file>] [--emit <fmt>=<file> ...]
 | `sarif` | SARIF 2.1.0. Rules carry `security-severity` from CVSS; results have stable fingerprints and point at the line to edit (see below). License violations are rules `tromba/license/*`, health signals `tromba/health/*`. |
 | `csv` | One row per finding (locations joined), RFC 4180, CRLF. Cells starting with `= + - @` are prefixed with `'` (formula-injection guard). |
 | `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved component with dependency edges, scope, licenses, validated lockfile hashes (`SHA-512` / `SHA-384` / `SHA-256` / `SHA-1`), and embedded VEX `vulnerabilities` (active and suppressed findings, CVSS ratings, recommendations, and VEX `analysis` statements from `--reachability` and repository `suppressions` using `kind`: `risk-accepted`, `mitigated`, `not-affected`, or `false-positive`). Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`, `tromba:kev`, `tromba:epss`, `tromba:reachability`, `tromba:suppressed`, `tromba:suppression-kind`. |
+
+## Report scope
+
+The default `--report-scope current` exports the findings selected by scan filters. Use `--report-scope full` to export every active finding and its original locations. Both choices respect inventory exclusions, advisory exclusions and suppressions. The scope applies to the primary output and extra files by default. Split files always represent a subset.
+
+Use `--emit full:json=base.json` to save a full report alongside filtered outputs. For example, `tromba scan . --severity critical --format html --output critical.html --emit full:json=base.json` keeps the HTML focused on critical findings. Only use the JSON as a baseline if `assessmentStatus` is `complete`.
+
+```sh
+tromba scan . --severity critical --format html --output critical.html
+tromba scan . --report-scope full --format json --output baseline.json
+```
+
+In the TUI, press `i` for assessment details and `e` to export. Press `Tab` to change scope. The current view includes live search. If the destination already exists, press Enter again to replace it. Saving a suppression refreshes the policy decision, baseline counts and both export scopes.
+
+The JSON `metadata` object records how to interpret the report.
+
+- `assessmentId` links exports to one scan using its UTC timestamp and a digest of the target, source and assessed inventory hashes. `sourceRevision` is included when GitHub Actions, Azure Pipelines or GitLab CI supplies a commit hash and the target belongs to that checkout.
+- `reportView` records `kind` (`full`, `filtered` or `split`), `total` active findings, `visible` findings, `filters` and any `splitKey`. `effectiveOptions` describes the original scan. Coverage, baseline counts, license and health data refer to that scan. A full view can still have a partial or failed `assessmentStatus`.
+- `policyDecision` records the verdict, input count, distinct blocking findings, filters and rule counts. The finding scope is `all-active` unless `--filter-affects-policy` applies scan filters (`scan-filters`). Interactive filters and export choices leave this scope unchanged. One finding may trigger several rules. Coverage, license and health checks can independently fail policy with zero blocking vulnerability findings.
+- `providers` lists advisory, enrichment and registry sources. `checkedAt` identifies the scan time. `cacheHits` counts cache entry reads, which may include both match lists and advisory records. `oldestCachedAt` is the oldest known cache write time and is omitted when unavailable. These timestamps cannot establish the publication age of an upstream feed or local file. `not-queried` means the scan had no applicable input.
+
+SARIF run properties and CycloneDX metadata properties also identify the assessment and finding scope. CSV keeps its finding-only columns. For automation that needs the full policy record alongside CSV, add `--emit json=report.json`.
 
 ## Fix commands
 

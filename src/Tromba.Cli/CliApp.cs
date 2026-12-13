@@ -153,7 +153,8 @@ public static class CliApp
             return ExitCodes.OperationalError;
         }
 
-        var report = outcome.Report;
+        var fullReport = opts.ReportScope == "full" ? outcome.FullReport() : null;
+        var report = fullReport ?? outcome.Report;
         foreach (var e in report.OperationalErrors)
         {
             await stderr.WriteLineAsync($"warning: [{e.Code}] {TerminalText.Sanitize(e.Scope)}: {TerminalText.Sanitize(e.Message)}").ConfigureAwait(false);
@@ -196,7 +197,8 @@ public static class CliApp
         {
             try
             {
-                AtomicFile.Write(e.Path, ReportFormats.Render(report, e.Format, fileSettings, outcome.Occurrences));
+                var view = e.Full ? (fullReport ??= outcome.FullReport()) : report;
+                AtomicFile.Write(e.Path, ReportFormats.Render(view, e.Format, fileSettings, outcome.Occurrences));
                 Verbose($"wrote {e.Format} report atomically to {e.Path}");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

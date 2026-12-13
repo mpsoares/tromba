@@ -76,6 +76,7 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
     private readonly string _npm = Slash(string.IsNullOrWhiteSpace(npmBase) ? DefaultNpmBase : npmBase.Trim());
 
     public string Name => "NuGet/npm registry metadata";
+    internal Cache.CacheReads Reads { get; } = new();
 
     public static string Key(string ecosystem, string name) => ecosystem + "/" + (ecosystem == Ecosystems.NuGet ? name.ToLowerInvariant() : name);
 
@@ -87,7 +88,7 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
         using var gate = new SemaphoreSlim(MaxConcurrency);
         var tasks = todo.Select(async p =>
         {
-            if (cache is not null && cache.TryGet(CacheNamespace, p.Key, RegistryJsonContext.Default.PackageMetadata, out var cached))
+            if (cache is not null && cache.TryGet(CacheNamespace, p.Key, RegistryJsonContext.Default.PackageMetadata, out var cached, Reads))
             {
                 return (p.Key, Meta: (PackageMetadata?)cached, Error: (string?)null);
             }

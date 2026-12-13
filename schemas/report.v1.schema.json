@@ -32,6 +32,58 @@
         "schemaVersion": { "type": "string", "const": "1.4.0" },
         "toolVersion": { "type": "string" },
         "scanTimestamp": { "type": "string", "format": "date-time" },
+        "assessmentId": { "type": "string", "minLength": 1 },
+        "sourceRevision": { "type": "string", "pattern": "^([a-fA-F0-9]{40}|[a-fA-F0-9]{64})$" },
+        "reportView": {
+          "type": "object",
+          "required": ["kind", "total", "visible", "filters"],
+          "properties": {
+            "kind": { "enum": ["full", "filtered", "split"] },
+            "total": { "type": "integer", "minimum": 0 },
+            "visible": { "type": "integer", "minimum": 0 },
+            "filters": { "type": "array", "items": { "type": "string" } },
+            "splitKey": { "type": "string" }
+          }
+        },
+        "policyDecision": {
+          "type": "object",
+          "required": ["status", "scope", "inputFindings", "blockingFindings", "filters", "reasons"],
+          "properties": {
+            "status": { "enum": ["pass", "fail", "not-evaluated"] },
+            "scope": { "enum": ["all-active", "scan-filters"] },
+            "inputFindings": { "type": "integer", "minimum": 0 },
+            "blockingFindings": { "type": "integer", "minimum": 0 },
+            "filters": { "type": "array", "items": { "type": "string" } },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["code", "effect", "count", "description"],
+                "properties": {
+                  "code": { "type": "string" },
+                  "effect": { "enum": ["block", "exclude", "unavailable"] },
+                  "count": { "type": "integer", "minimum": 1 },
+                  "description": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "kind", "status", "checkedAt", "cacheHits"],
+            "properties": {
+              "name": { "type": "string" },
+              "kind": { "enum": ["advisory", "enrichment", "registry"] },
+              "status": { "enum": ["complete", "partial", "failed", "not-queried"] },
+              "checkedAt": { "type": "string", "format": "date-time" },
+              "cacheHits": { "type": "integer", "minimum": 0 },
+              "oldestCachedAt": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
         "targetPath": { "type": "string" },
         "configPath": { "type": "string" },
         "advisorySource": { "type": "string" },

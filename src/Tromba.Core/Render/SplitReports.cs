@@ -133,6 +133,9 @@ public static class SplitReports
                 var clone = f.ShallowClone();
                 clone.Locations = bySvc[svc];
                 clone.TestOnly = clone.Locations.Count > 0 && clone.Locations.All(l => l.IsTestProject);
+                (clone.DependencyContext, clone.DependencyPath) = FindingEngine.SummarizeContext(clone.Locations);
+                if (f.Reachability is { } reach)
+                    clone.Reachability = Reachability.ReachabilityAnalyzer.Rollup(clone.Locations, reach.Symbols ?? []);
                 Add(svc, clone);
             }
         }
@@ -142,11 +145,9 @@ public static class SplitReports
 
     public static AssessmentReport Scoped(AssessmentReport baseReport, string scopeKey, List<Finding> findings)
     {
-        var sub = baseReport.ShallowClone();
-        sub.Metadata = baseReport.Metadata.ShallowClone();
+        var sub = ReportViews.Project(baseReport, findings, baseReport.Metrics.TotalFindings,
+            baseReport.Metadata.ReportView?.Filters ?? [], scopeKey);
         sub.Metadata.TargetPath = scopeKey;
-        sub.Findings = findings;
-        sub.Metrics = MetricsCalculator.Compute(findings, findings.Count, baseReport.Metrics.Reachability is not null);
         return sub;
     }
 
@@ -228,6 +229,7 @@ public static class SplitReports
         b.Append(CultureInfo.InvariantCulture, $"# {ToolInfo.Name} Remediation Work-Item Index (split by {splitBy})\n\n");
         b.Append(CultureInfo.InvariantCulture, $"- **Target:** `{ReportText.MdCode(r.Metadata.TargetPath)}`\n");
         b.Append(CultureInfo.InvariantCulture, $"- **Timestamp (UTC):** `{ReportText.MdCode(r.Metadata.ScanTimestamp)}`\n");
+        foreach (var line in ReportText.AssessmentLines(r.Metadata)) b.Append("- ").Append(ReportText.Md(line)).Append('\n');
         b.Append(CultureInfo.InvariantCulture, $"- **Work Items Generated:** `{I(entries.Count)}` (covering `{I(r.Findings.Count)}` findings across `{I(r.Metrics.AffectedPackageVersions)}` packages)\n\n");
         if (entries.Count == 0)
         {
@@ -257,6 +259,7 @@ public static class SplitReports
         b.Append(CultureInfo.InvariantCulture,
             $"<div style=\"background:#0f172a;color:#f8fafc;padding:18px 24px;\"><h1 style=\"margin:0;font-size:20px;display:flex;align-items:center;\">{Brand.HeaderIcon(32)}<span>{H(ToolInfo.Name)} Remediation Digest (split by {H(splitBy)})</span></h1><div style=\"font-size:13px;color:#cbd5e1;margin-top:4px;\">Target: <code>{H(r.Metadata.TargetPath)}</code> &nbsp;|&nbsp; {H(r.Metadata.ScanTimestamp)} &nbsp;|&nbsp; {I(entries.Count)} work items</div></div>");
         b.Append("<div style=\"padding:20px 24px;\">");
+        foreach (var line in ReportText.AssessmentLines(r.Metadata)) b.Append("<div>").Append(H(line)).Append("</div>");
         if (entries.Count == 0)
         {
             b.Append("<p>No findings matched the active scope/filters; zero work items generated.</p>");

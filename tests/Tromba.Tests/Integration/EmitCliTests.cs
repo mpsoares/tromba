@@ -35,6 +35,34 @@ public sealed class EmitCliTests
     }
 
     [Fact]
+    public async Task Full_json_emit_preserves_filtered_outputs_and_can_baseline_an_unfiltered_scan()
+    {
+        var repo = CleanRepo();
+        var dir = TestSupport.NewTempDir();
+        var json = Path.Combine(dir, "tromba.json");
+        var sarif = Path.Combine(dir, "report.sarif");
+        var comment = Path.Combine(dir, "comment.md");
+        var scan = await TestSupport.RunCli("scan", repo, "--source", Src, "--enrich", "none",
+            "--severity", "low", "--filter-affects-policy", "--format", "html", "--emit", "full:json=" + json,
+            "--emit", "sarif=" + sarif, "--emit", "pr-comment=" + comment);
+        Assert.Equal(0, scan.ExitCode);
+        Assert.Contains("1 of 8 active findings", scan.Stdout, StringComparison.Ordinal);
+        Assert.Contains("1 of 8 active findings", File.ReadAllText(comment), StringComparison.Ordinal);
+        using var results = JsonDocument.Parse(File.ReadAllText(sarif));
+        Assert.Equal(1, results.RootElement.GetProperty("runs")[0].GetProperty("results").GetArrayLength());
+        using var full = JsonDocument.Parse(File.ReadAllText(json));
+        Assert.Equal(8, full.RootElement.GetProperty("findings").GetArrayLength());
+        Assert.Equal(1, full.RootElement.GetProperty("metadata").GetProperty("policyDecision").GetProperty("inputFindings").GetInt32());
+        Assert.Equal("pass", full.RootElement.GetProperty("policyStatus").GetString());
+
+        var next = await TestSupport.RunCli("scan", repo, "--source", Src, "--enrich", "none",
+            "--format", "json", "--baseline", json, "--fail-on-new-only");
+        Assert.Equal(0, next.ExitCode);
+        using var delta = JsonDocument.Parse(next.Stdout);
+        Assert.Equal(8, delta.RootElement.GetProperty("baselineSummary").GetProperty("existing").GetInt32());
+    }
+
+    [Fact]
     public async Task Primary_report_still_goes_to_stdout_when_only_emits_are_files()
     {
         var repo = CleanRepo();

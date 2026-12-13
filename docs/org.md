@@ -26,15 +26,16 @@ tromba org C:\src\repos --output-dir org-report --cache-dir .tromba-cache --enri
 | `index.html` | self-contained dashboard: org totals with deltas vs the previous run, trend chart (findings, critical+high, KEV), repositories ordered by risk with sparklines, vulnerable package versions shared by 2+ repositories |
 | `org-summary.json` | the same data, machine-readable (`--json` prints it to stdout) |
 | `history.json` | one entry per run, last `--keep-runs` (default 52) |
-| `repos/<name>/report.json` | full report per repository |
+| `repos/<name>/report.json` | latest scan with its display filters |
+| `repos/<name>/last-complete-report.json` | all active findings from the last complete assessment, used for comparisons |
 | `repos/<name>/report.html` | remediation plan per repository |
 
 - Each repository is scanned with the shared scan options plus its own `.tromba.yaml`.
-- The previous run's `repos/<name>/report.json` is that repository's baseline, so new / resolved come for free. `--no-diff` disables this. `--baseline` is not accepted.
+- Each repository uses its last complete, full report as the baseline. A failed or partial assessment leaves that file intact. `--no-diff` disables comparison for the current run. The org command manages baselines automatically and rejects `--baseline`.
 - `--parallel` (1–16, default 2) bounds concurrent scans. A failing repository is reported and never stops the others. Repositories with no NuGet/npm inputs are listed as empty and do not fail the run.
 - `--cache-dir` is recommended: repositories share most advisories.
 
-**Trends in CI:** persist the output folder between scheduled runs (pipeline cache or artifact download). `history.json` and `repos/*/report.json` are all that is needed. An unreadable `history.json` aborts the run instead of being overwritten.
+**Trends in CI** depend on persisting the output folder between scheduled runs. Retain `history.json` and `repos/*/last-complete-report.json`. An unreadable `history.json` aborts the run.
 
 ## Exit codes
 
