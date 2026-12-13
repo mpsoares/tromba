@@ -153,7 +153,8 @@ jobs:
           out/linux-x64/tromba scan src --no-tui --source osv --enrich kev --fail-on high --fail-on-kev \
             --format json --output dist/sbom/tromba-$VERSION.self-scan.json \
             --emit "cyclonedx-json=dist/sbom/tromba-$VERSION.cdx.json"
-          (cd dist && find nuget bin sbom -type f | sort | xargs sha256sum > SHA256SUMS)
+          # Bare file names, matching the release asset names, so `sha256sum -c SHA256SUMS` works on the downloads.
+          (cd dist && find nuget bin sbom -type f | sort | xargs sha256sum | sed -E 's#^([0-9a-f]+  )[^ ]*/#\1#' > SHA256SUMS)
 
       - name: Validate SBOM (attestation consumers require bomFormat, specVersion and serialNumber)
         shell: bash

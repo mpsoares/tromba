@@ -27,7 +27,7 @@ Releases: <https://github.com/mpsoares/tromba/releases>. Every merge to `main` i
 | `tromba-<version>-win-x64.zip`, `tromba-<version>-win-arm64.zip` | Windows |
 | `tromba-<version>-linux-x64.tar.gz`, `tromba-<version>-linux-arm64.tar.gz` | Linux, glibc 2.27+ (needs OpenSSL, like any .NET app) |
 | `Tromba.<version>.nupkg` | .NET tool (needs the .NET 10 runtime) |
-| `SHA256SUMS` | checksums for all of the above; entries carry the build path (`bin/tromba-…`, `nuget/…`, `sbom/…`), so verify one file with `awk`/`Select-String` rather than `sha256sum -c` against the downloaded names |
+| `SHA256SUMS` | checksums for all of the above, by asset name: `sha256sum -c --ignore-missing SHA256SUMS` in the download folder |
 
 **Package managers** (native binaries, upgraded with the package manager):
 

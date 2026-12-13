@@ -22,7 +22,7 @@ desc="Dependency vulnerability scanner for NuGet and npm: CLI gate and terminal 
 release_date=${RELEASE_DATE:-$(date -u +%F)}
 
 # sha <rid> <ext> -> lowercase hex digest, or empty when the release has no such asset.
-sha() { awk -v f="bin/tromba-$version-$1.$2" '$2 == f || $2 == "*" f { print tolower($1) }' "$sums"; }
+sha() { awk -v f="tromba-$version-$1.$2" '$2 == f || $2 == "*" f { print tolower($1) }' "$sums"; }
 url() { echo "$base/tromba-$version-$1.$2"; }
 
 win_x64=$(sha win-x64 zip) win_arm64=$(sha win-arm64 zip)
@@ -48,7 +48,7 @@ jq -n --arg v "$version" --arg desc "$desc" --arg home "$repo_url" \
         "64bit": {url: ($home + "/releases/download/v$version/tromba-$version-win-x64.zip")},
         arm64: {url: ($home + "/releases/download/v$version/tromba-$version-win-arm64.zip")}
       },
-      hash: {url: ($home + "/releases/download/v$version/SHA256SUMS"), regex: "$sha256\\s+\\*?bin/$basename"}
+      hash: {url: ($home + "/releases/download/v$version/SHA256SUMS"), regex: "$sha256\\s+\\*?$basename"}
     }
   }' > "$root/bucket/tromba.json"
 

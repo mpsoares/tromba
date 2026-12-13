@@ -37,7 +37,7 @@ steps:
       v="$(trombaVersion)"; asset="tromba-$v-linux-x64.tar.gz"
       curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/$asset"
       curl -sSfLO "https://github.com/mpsoares/tromba/releases/download/v$v/SHA256SUMS"
-      echo "$(awk -v f="bin/$asset" '$2 == f { print $1 }' SHA256SUMS)  $asset" | sha256sum -c -
+      awk -v f="$asset" '$2 == f || $2 == "bin/" f { print $1 "  " f }' SHA256SUMS | sha256sum -c -
       mkdir -p tromba-bin && tar -xzf "$asset" -C tromba-bin
     displayName: Download Tromba $(trombaVersion)
 

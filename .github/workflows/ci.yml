@@ -117,7 +117,7 @@ jobs:
         run: |
           v=9.8.7
           for a in linux-x64.tar.gz linux-arm64.tar.gz win-x64.zip win-arm64.zip osx-arm64.tar.gz; do
-            printf '%064d  bin/tromba-%s-%s\n' 1 "$v" "$a"
+            printf '%064d  tromba-%s-%s\n' 1 "$v" "$a"
           done > /tmp/SHA256SUMS
           ci/package-manifests.sh "$v" /tmp/SHA256SUMS /tmp/pkg /tmp/pkg/winget
           jq -e --arg v "$v" '.version == $v and (.architecture | has("64bit") and has("arm64"))' /tmp/pkg/bucket/tromba.json
