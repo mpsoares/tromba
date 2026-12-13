@@ -104,14 +104,28 @@ public static class FixExecutor
             }
 
             var findings = outcome.AllActiveFindings.Count > 0 ? outcome.AllActiveFindings : outcome.Report.Findings;
+            // Every occurrence of a targeted package@version counts, not only the projects the plan edited: a pin that does not
+            // flow to a project reached through a ProjectReference must fail verification.
             foreach (var t in plan.Targets)
             {
-                var still = findings.Any(f => Same(f.Package.Ecosystem, f.Package.Name, t.Ecosystem, t.Package)
-                    && f.Package.ResolvedVersion == t.ResolvedVersion
-                    && f.Locations.Any(l => l.ProjectPath == t.ProjectPath));
-                if (still)
+                if (Present(findings, t))
                 {
                     result.Remaining.Add(t);
+                }
+            }
+
+            foreach (var group in plan.Targets.DistinctBy(t => (t.Ecosystem, t.Package.ToLowerInvariant(), t.ResolvedVersion)))
+            {
+                foreach (var f in findings.Where(f => Same(f.Package.Ecosystem, f.Package.Name, group.Ecosystem, group.Package) && f.Package.ResolvedVersion == group.ResolvedVersion))
+                {
+                    foreach (var proj in f.Locations.Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+                    {
+                        var t = group with { ProjectPath = proj };
+                        if (!result.Remaining.Any(r => SameTarget(r, t)) && !plan.Untargeted.Any(u => SameTarget(u, t)))
+                        {
+                            result.Remaining.Add(t);
+                        }
+                    }
                 }
             }
 
@@ -147,6 +161,14 @@ public static class FixExecutor
             }
         }
     }
+
+    private static bool Present(IReadOnlyList<Finding> findings, FixTarget t) =>
+        findings.Any(f => Same(f.Package.Ecosystem, f.Package.Name, t.Ecosystem, t.Package)
+            && f.Package.ResolvedVersion == t.ResolvedVersion
+            && f.Locations.Any(l => l.ProjectPath == t.ProjectPath));
+
+    private static bool SameTarget(FixTarget a, FixTarget b) =>
+        Same(a.Ecosystem, a.Package, b.Ecosystem, b.Package) && a.ResolvedVersion == b.ResolvedVersion && a.ProjectPath == b.ProjectPath;
 
     private static bool Same(string eco1, string name1, string eco2, string name2) =>
         eco1 == eco2 && string.Equals(name1, name2, eco1 == Ecosystems.NuGet ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);

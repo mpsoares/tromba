@@ -27,7 +27,7 @@ Manual runs (*Actions > release > Run workflow*): `bump: dry-run` (default) buil
 | attest | GitHub build-provenance attestation (SLSA v1, Sigstore) for the nupkg and archives; SBOM attestation for the nupkg | attestations only (public transparency log) |
 | github-release | published release `vX.Y.Z` with all assets and generated notes (marked latest; pre-release for `-pre` tags); creates the tag | yes |
 | packages | Scoop manifest `bucket/tromba.json` and Homebrew formula `Formula/tromba.rb` regenerated from `SHA256SUMS` and committed to `main` (stable versions only, never downgraded); winget manifests as an artifact | commit to `main` |
-| winget | `wingetcreate submit` opens a PR on `microsoft/winget-pkgs` | only if `vars.WINGET_PUBLISH == 'true'` |
+| winget | `wingetcreate submit` opens a PR on `microsoft/winget-pkgs`; skipped while an earlier `mpsoares.Tromba` PR there is still open | only if `vars.WINGET_PUBLISH == 'true'` |
 | nuget | `dotnet nuget push` via NuGet.org trusted publishing (OIDC, 1 h key, no stored API key) | only if `vars.NUGET_PUBLISH == 'true'` |
 | container | `ghcr.io/mpsoares/tromba:<v>` and `:<major>.<minor>`, linux/amd64+arm64, BuildKit provenance (`mode=max`) and SBOM, plus a GitHub attestation pushed to the registry | only if `vars.CONTAINER_PUBLISH == 'true'` |
 
@@ -59,6 +59,7 @@ The `packages` commit is `chore(packaging): ... [skip release]`, pushed with `GI
 2. Repository secret `WINGET_TOKEN` = that PAT; repository variable `WINGET_PUBLISH=true`.
 3. The first PR adds a new package: sign the Microsoft CLA when the bot asks, and expect manual moderation (days). Later versions are validated automatically and usually merge within hours.
 4. Set the secret and variable before the next merge to `main`: that release's `winget` job submits the first version. Nothing earlier needs to be submitted.
+5. While any `mpsoares.Tromba` PR is open on `microsoft/winget-pkgs`, the `winget` job skips its version (job summary says which PR). The first release after that PR merges submits its own version; nothing is queued.
 
 Validate or install a release's winget manifests locally from its run's artifact (local manifests need `winget settings --enable LocalManifestFiles` once, as administrator):
 

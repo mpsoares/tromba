@@ -349,6 +349,16 @@ jobs:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
           if (-not $env:WINGET_TOKEN) { Write-Error "WINGET_PUBLISH is true but the WINGET_TOKEN secret is not set"; exit 1 }
+          # One submission at a time: while an earlier mpsoares.Tromba PR is still open (the first one waits for a moderator),
+          # a second PR would duplicate it and both would need review. Skip; the next release after it merges submits again.
+          $env:GH_TOKEN = $env:WINGET_TOKEN
+          $open = gh api -X GET search/issues -f q='repo:microsoft/winget-pkgs is:pr is:open "mpsoares.Tromba" in:title' --jq '.items[] | "#\(.number) \(.title)"'
+          if ($LASTEXITCODE -ne 0) { Write-Error "could not check microsoft/winget-pkgs for open mpsoares.Tromba PRs"; exit 1 }
+          if ($open) {
+            Write-Output "::notice title=winget submission skipped::open mpsoares.Tromba PR(s) in microsoft/winget-pkgs: $($open -join '; ')"
+            "### winget`n`nSkipped $env:VERSION: an earlier submission is still open: $($open -join '; ')" >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
           .\wingetcreate.exe submit --no-open --prtitle "New version: mpsoares.Tromba version $env:VERSION" --token $env:WINGET_TOKEN winget
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
