@@ -1,30 +1,56 @@
 # Releasing
 
-[`release.yml`](../.github/workflows/release.yml) runs on a `vX.Y.Z[-pre]` tag. `workflow_dispatch` is a dry run (build + artifacts only).
+[`release.yml`](../.github/workflows/release.yml) releases **every push to `main`**. A manually pushed `vX.Y.Z[-pre]` tag still releases that exact version.
+
+## Versioning
+
+[`ci/next-version.sh`](../ci/next-version.sh) takes the latest stable `vX.Y.Z` tag reachable from the commit and reads the [Conventional Commits](https://www.conventionalcommits.org/) since it, including PR titles and bodies in merge commits:
+
+| Commits since the last tag | Bump |
+| --- | --- |
+| `type!:` subject or `BREAKING CHANGE:` footer | minor while `0.x` (major from 1.0 on) |
+| `feat:` / `feat(scope):` | minor |
+| anything else | patch |
+
+- `[skip release]` in the head commit message skips that push. Its commits count toward the next release.
+- No new commits since the last tag means no release.
+- `1.0.0` is an explicit decision: run the workflow manually with `bump: major`.
+- Runs are serialized (`concurrency: release`), so back-to-back merges get consecutive versions.
+- The tag is created by the release step with `GITHUB_TOKEN`. Such tag pushes do not trigger workflows, so nothing runs twice. If any stage fails, no tag or release is created, and the next push includes those commits.
+
+Manual runs (*Actions > release > Run workflow*): `bump: dry-run` (default) builds and uploads artifacts only, with version `0.0.0-ci.<run>`, no attestations and no release. `auto`, `patch`, `minor` and `major` release immediately from the selected commit.
 
 | Stage | Output | Publishes? |
 | --- | --- | --- |
 | build | tests, `Tromba.<v>.nupkg`, NativeAOT `tromba-<v>-{linux,win}-{x64,arm64}` archives (Windows ones from the `windows-binaries` job; Linux ones against a glibc 2.27 sysroot), `SHA256SUMS` | no |
 | self-scan | Tromba scans its own `src/` inventory with OSV + KEV, fails on high/critical/KEV, writes `tromba-<v>.self-scan.json` and the CycloneDX SBOM `tromba-<v>.cdx.json` | no |
 | attest | GitHub build-provenance attestation (SLSA v1, Sigstore) for the nupkg and archives; SBOM attestation for the nupkg | attestations only (public transparency log) |
-| github-release | **draft** release with all assets; publish manually after review | draft only |
+| github-release | published release `vX.Y.Z` with all assets and generated notes (marked latest; pre-release for `-pre` tags); creates the tag | yes |
 | nuget | `dotnet nuget push` via NuGet.org trusted publishing (OIDC, 1 h key, no stored API key) | only if `vars.NUGET_PUBLISH == 'true'` |
 | container | `ghcr.io/mpsoares/tromba:<v>` and `:<major>.<minor>`, linux/amd64+arm64, BuildKit provenance (`mode=max`) and SBOM, plus a GitHub attestation pushed to the registry | only if `vars.CONTAINER_PUBLISH == 'true'` |
 
-The version comes from the tag (`-p:Version`); `tromba --version`, report `toolVersion` and the package version all follow it.
+The computed version is passed as `-p:Version`, and `tromba --version`, the report's `toolVersion` and the package version all follow it. Local builds report the `<Version>` in `Directory.Build.props`.
 
 ## One-time setup (owner)
 
 1. NuGet.org: reserve/own the `Tromba` package id; *Trusted Publishing* > add policy: owner `mpsoares`, repository `tromba`, workflow `release.yml`, environment `nuget-org`.
-2. GitHub > Settings > Environments > `nuget-org`: required reviewer (every push becomes an approval), deployment tag rule `v*`.
+2. GitHub > Settings > Environments > `nuget-org`: required reviewer (every push becomes an approval). Deployment branches and tags: allow branch `main` (automatic releases) and tags `v*` (manual tags). A tag-only rule blocks the automatic releases.
 3. Secret `NUGET_USER` (NuGet.org profile name, not email) in that environment.
 4. Variables: `NUGET_PUBLISH=true`, `CONTAINER_PUBLISH=true` when each channel should go live.
 5. After the first container push: ghcr package visibility (user-owned packages start private).
 
-## Cut a release (Windows terminal)
+## Cut a release
+
+Merge to `main`. To force a bump without a matching commit, or to release from a manual run:
 
 ```
-git switch main && git pull --ff-only && git tag -a v0.2.0 -m "Tromba 0.2.0" && git push origin v0.2.0
+gh workflow run release.yml -R mpsoares/tromba -f bump=minor
+```
+
+Dry run:
+
+```
+gh workflow run release.yml -R mpsoares/tromba
 ```
 
 ## Verify artifacts
