@@ -67,6 +67,11 @@ public sealed class OsvHttpProvider(AdvisoryHttp http, Func<DateTimeOffset> cloc
                 continue;
             }
 
+            finally
+            {
+                http.Policy.AdvisoryBatch?.Invoke(chunk.Count, 0);
+            }
+
             if (results.Count != chunk.Count)
             {
                 hadErrors = true;

@@ -109,9 +109,12 @@ public sealed class ConfigForm
     public string? LoadedConfigPath { get; set; }
 
     private readonly string _reportScope;
+    private readonly Func<string, string?> _env;
+    private bool _repositoryChanged;
 
-    public ConfigForm(ScanOptions display, IEnumerable<string> explicitFlags)
+    public ConfigForm(ScanOptions display, IEnumerable<string> explicitFlags, Func<string, string?>? env = null)
     {
+        _env = env ?? Environment.GetEnvironmentVariable;
         _reportScope = display.ReportScope;
         _explicitFlags = new HashSet<string>(explicitFlags, StringComparer.Ordinal);
         foreach (var f in Fields.Where(f => f.Kind != FieldKind.Button))
@@ -129,6 +132,7 @@ public sealed class ConfigForm
             {
                 _values[id] = value;
                 Modified.Add(id);
+                if (id is Target or "config") _repositoryChanged = true;
             }
         }
     }
@@ -137,7 +141,12 @@ public sealed class ConfigForm
 
     public ConfigField Current => Fields[Math.Clamp(Cursor, 0, Fields.Count - 1)];
 
-    public void Toggle(ConfigField f) => this[f.Id] = Bool(f.Id) ? "false" : "true";
+    public void Toggle(ConfigField f, bool? displayedValue = null)
+    {
+        this[f.Id] = B(!(displayedValue ?? Bool(f.Id)));
+        // Turning off a profile default may leave the underlying field unchanged.
+        Modified.Add(f.Id);
+    }
 
     public void Cycle(ConfigField f, int dir)
     {
@@ -146,10 +155,19 @@ public sealed class ConfigForm
         this[f.Id] = f.Choices[idx];
     }
 
-    private bool Applies(ConfigField f) => Modified.Contains(f.Id) || (f.Flag is not null && _explicitFlags.Contains(f.Flag));
+    private bool ExplicitCache => Modified.Contains(CacheDir) || _explicitFlags.Contains("--cache-dir") || _explicitFlags.Contains("--no-cache");
+
+    private bool Applies(ConfigField f) => f.Id == CacheDir ? ExplicitCache
+        : Modified.Contains(f.Id) || (f.Flag is not null && _explicitFlags.Contains(f.Flag));
 
     /// <summary>Validated options for a scan; throws <see cref="UsageException"/> with a user-facing message.</summary>
     public ScanOptions BuildOptions()
+    {
+        RefreshRepository();
+        return ReadOptions(refreshing: false);
+    }
+
+    private ScanOptions ReadOptions(bool refreshing)
     {
         var target = this[Target].Trim();
         if (target.Length == 0)
@@ -187,19 +205,13 @@ public sealed class ConfigForm
             o.ExplicitFlags.Add(f.Flag!);
         }
 
-        // The cache field is always explicit in the TUI: it shows the effective directory (user default, env or config).
-        var cache = this[CacheDir].Trim();
-        if (cache.Length > 0)
+        // During refresh, carry only explicit cache choices across repositories.
+        if (!refreshing || ExplicitCache)
         {
-            o.CacheDir = cache;
-            o.NoCache = false;
-            o.ExplicitFlags.Add("--cache-dir");
-        }
-        else
-        {
-            o.CacheDir = null;
-            o.NoCache = true;
-            o.ExplicitFlags.Add("--no-cache");
+            var cache = this[CacheDir].Trim();
+            o.NoCache = cache.Length == 0;
+            o.CacheDir = o.NoCache ? null : cache;
+            o.ExplicitFlags.Add(o.NoCache ? "--no-cache" : "--cache-dir");
         }
 
         if (o.FixableOnly && o.UnfixableOnly)
@@ -207,7 +219,7 @@ public sealed class ConfigForm
             throw new UsageException("Fixable only and Unfixable only cannot both be enabled");
         }
 
-        if (o.FailOnNewOnly && string.IsNullOrWhiteSpace(o.Baseline) && string.IsNullOrWhiteSpace(this["baseline"]))
+        if (!refreshing && o.FailOnNewOnly && string.IsNullOrWhiteSpace(o.Baseline) && string.IsNullOrWhiteSpace(this["baseline"]))
         {
             throw new UsageException("Fail on new only requires a Baseline report path");
         }
@@ -230,26 +242,38 @@ public sealed class ConfigForm
         return parserMessage;
     }
 
-    /// <summary>Config file the TUI writes: explicit path, else the loaded config, else <c>.tromba.yaml</c> in the target folder.</summary>
+    /// <summary>Use the explicit path, the current target's config or a new <c>.tromba.yaml</c> in the target folder.</summary>
     public string ResolveSavePath()
     {
-        if (this["config"].Trim() is { Length: > 0 } explicitPath)
+        var target = this[Target].Trim();
+        var path = Modified.Contains("config") || _explicitFlags.Contains("--config") ? this["config"] : null;
+        if (RepoConfig.Locate(target, path).Path is { } config)
         {
-            return Path.GetFullPath(explicitPath);
+            return Path.GetFullPath(config);
         }
 
-        if (LoadedConfigPath is { Length: > 0 } loaded)
-        {
-            return loaded;
-        }
-
-        var root = Path.GetFullPath(this[Target].Trim() is { Length: > 0 } t ? t : ".");
+        var root = Path.GetFullPath(target.Length > 0 ? target : ".");
         if (File.Exists(root))
         {
             root = Path.GetDirectoryName(root) ?? root;
         }
 
         return Path.Combine(root, RepoConfig.DotFileName);
+    }
+
+    // Moving to another target must not carry over implicit settings from the previous repository.
+    public void RefreshRepository()
+    {
+        if (!_repositoryChanged) return;
+        var o = ReadOptions(refreshing: true);
+        ScanPipeline.ApplyCacheEnvironment(o, _env);
+        var located = RepoConfig.Locate(o.Target, o.ConfigPath);
+        if (located.Path is { } path && File.Exists(path)) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
+        ApplyDisplayDefaults(o, _env);
+        LoadedConfigPath = located.Path;
+        foreach (var field in Fields.Where(f => f.Kind != FieldKind.Button && !Applies(f)))
+            _values[field.Id] = field.Read(o);
+        _repositoryChanged = false;
     }
 
     /// <summary>Persist the persisted fields with comment-preserving edits; validates first. Returns the written path.</summary>
@@ -334,7 +358,14 @@ public sealed class ConfigForm
             // keep as typed; the scan reports the target error
         }
 
-        if (!explicitFlags.Contains("--group-by", StringComparer.Ordinal) && o.GroupBy == "finding")
+        ApplyDisplayDefaults(o, env);
+        var form = new ConfigForm(o, explicitFlags, env) { LoadedConfigPath = loaded };
+        return (form, error, warnings);
+    }
+
+    private static void ApplyDisplayDefaults(ScanOptions o, Func<string, string?> env)
+    {
+        if (!o.ExplicitFlags.Contains("--group-by") && o.GroupBy == "finding")
         {
             o.GroupBy = "package";
         }
@@ -350,8 +381,5 @@ public sealed class ConfigForm
                 o.CacheDir = null;
             }
         }
-
-        var form = new ConfigForm(o, explicitFlags) { LoadedConfigPath = loaded };
-        return (form, error, warnings);
     }
 }

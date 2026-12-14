@@ -29,6 +29,8 @@ public sealed record HttpPayload(byte[] Body, string? LinkHeader);
 /// <summary>Retry/timeout policy shared by the network providers.</summary>
 public sealed class HttpPolicy
 {
+    public Action<bool>? Retrying { get; init; }
+    public Action<int, int>? AdvisoryBatch { get; init; }
     public const int DefaultMaxRetries = 3;
     public const long MaxResponseBytes = 32L * 1024 * 1024;
     public static readonly TimeSpan DefaultRetryBaseDelay = TimeSpan.FromMilliseconds(250);
@@ -91,6 +93,7 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
                 last = new AdvisoryHttpException($"HTTP {verb} {safeUrl} failed: {UrlRedaction.SanitizeErrorText(ex.Message)}");
                 if (attempt < Policy.MaxRetries)
                 {
+                    Policy.Retrying?.Invoke(false);
                     await Policy.Delay(Backoff(attempt, null), ct).ConfigureAwait(false);
                     continue;
                 }
@@ -114,6 +117,7 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
                     last = new AdvisoryHttpException($"HTTP {verb} {safeUrl} failed while reading response: {UrlRedaction.SanitizeErrorText(ex.Message)}");
                     if (attempt < Policy.MaxRetries)
                     {
+                        Policy.Retrying?.Invoke(false);
                         await Policy.Delay(Backoff(attempt, null), ct).ConfigureAwait(false);
                         continue;
                     }
@@ -127,6 +131,7 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
                     last = new AdvisoryHttpException($"HTTP {status} from {safeUrl}") { StatusCode = resp.StatusCode };
                     if (attempt < Policy.MaxRetries)
                     {
+                        Policy.Retrying?.Invoke(resp.StatusCode == HttpStatusCode.TooManyRequests);
                         await Policy.Delay(Backoff(attempt, resp.Headers.RetryAfter), ct).ConfigureAwait(false);
                         continue;
                     }

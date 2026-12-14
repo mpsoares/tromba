@@ -18,10 +18,10 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
     public Task<QueryResult> QueryAsync(IReadOnlyCollection<PackageCoordinate> coordinates, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(Query(coordinates));
+        return Task.FromResult(Query(coordinates, cancellationToken));
     }
 
-    private QueryResult Query(IReadOnlyCollection<PackageCoordinate> coordinates)
+    private QueryResult Query(IReadOnlyCollection<PackageCoordinate> coordinates, CancellationToken ct)
     {
         var res = new QueryResult();
         var unique = coordinates.Distinct().ToList();
@@ -33,7 +33,7 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
         List<string> files;
         try
         {
-            files = CollectJsonFiles(Path);
+            files = CollectJsonFiles(Path, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -51,11 +51,13 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
 
         foreach (var f in files)
         {
+            ct.ThrowIfCancellationRequested();
             try
             {
                 using var doc = JsonDocument.Parse(FileUtil.ReadStripped(f), JsonUtil.DocOptions);
                 foreach (var el in ExtractRecords(doc.RootElement))
                 {
+                    ct.ThrowIfCancellationRequested();
                     var rec = OsvJson.ToRecord(el, sourceLabel, now, out var isWithdrawn);
                     if (rec is null)
                     {
@@ -96,6 +98,7 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
 
         foreach (var rec in records)
         {
+            ct.ThrowIfCancellationRequested();
             var matched = false;
             foreach (var coord in unique)
             {
@@ -151,7 +154,7 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
         return false;
     }
 
-    private static List<string> CollectJsonFiles(string path)
+    private static List<string> CollectJsonFiles(string path, CancellationToken ct)
     {
         if (File.Exists(path))
         {
@@ -163,9 +166,13 @@ public sealed class LocalOsvProvider(string path, Func<DateTimeOffset> clock, Ac
             throw new IOException($"local advisory source \"{path}\" not accessible");
         }
 
-        var files = Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
-            .Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var files = new List<string>();
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var file in Directory.EnumerateFiles(path, "*", options))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) files.Add(file);
+        }
         files.Sort(StringComparer.Ordinal);
         return files;
     }

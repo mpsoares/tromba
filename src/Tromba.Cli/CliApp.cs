@@ -131,10 +131,23 @@ public static class CliApp
             }
         }
 
+        ScanProgress? previous = null;
+        void Progress(ScanProgress p)
+        {
+            if (previous?.Stage != p.Stage || previous.Retries != p.Retries ||
+                (p.Total > 0 && p.Processed == p.Total && previous.Processed != p.Total))
+            {
+                var count = p.Total > 0 ? $" {p.Processed}/{p.Total}" : "";
+                Verbose($"{p.Stage}{count} · cache hits {p.CacheHits}, retries {p.Retries}, rate limits {p.RateLimits}");
+            }
+            previous = p;
+        }
+
         ScanOutcome outcome;
         try
         {
-            outcome = await ScanPipeline.ExecuteAsync(opts, deps ?? new ScanDependencies(), Verbose, ct).ConfigureAwait(false);
+            outcome = await ScanPipeline.ExecuteAsync(opts, deps ?? new ScanDependencies(), Verbose, ct,
+                opts.Verbose ? Progress : null).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
