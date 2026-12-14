@@ -57,9 +57,10 @@ public static class OrgIndexRenderer
         Kpi(b, "Repos failing", failing, null, "#7c2d12", "#fff7ed");
         b.Append("</div>\n");
 
+        var hasManaged = s.Repos.Any(r => r.Report?.Managed is not null);
         if (s.History.Count >= 2)
         {
-            b.Append(CultureInfo.InvariantCulture, $"<h2>Trend (last {s.History.Count} runs)</h2>\n");
+            b.Append(CultureInfo.InvariantCulture, $"<h2>Trend (last {s.History.Count} runs{(hasManaged ? " · native dependency findings" : "")})</h2>\n");
             Trend(b, s.History);
         }
         else
@@ -67,14 +68,14 @@ public static class OrgIndexRenderer
             b.Append("<p class=\"muted\">First run in this output folder: the trend chart and new/resolved counts appear from the next run (keep <code>history.json</code> and <code>repos/*/report.json</code> between runs).</p>\n");
         }
 
-        b.Append("<h2>Repositories</h2>\n<table><thead><tr><th>Repository</th><th>Status</th><th class=\"n\">Crit</th><th class=\"n\">High</th><th class=\"n\">Med</th><th class=\"n\">Low</th><th class=\"n\">KEV</th><th class=\"n\">Findings</th><th class=\"n\">Fixable</th><th class=\"n\">Quick-win pkgs</th><th class=\"n\">Coverage</th><th class=\"n\">New</th><th class=\"n\">Resolved</th><th>Trend</th></tr></thead><tbody>\n");
+        b.Append($"<h2>Repositories</h2>\n<table><thead><tr><th>Repository</th><th>Status</th><th class=\"n\">Crit</th><th class=\"n\">High</th><th class=\"n\">Med</th><th class=\"n\">Low</th><th class=\"n\">KEV</th><th class=\"n\">Findings</th><th class=\"n\">Fixable</th><th class=\"n\">Quick-win pkgs</th><th class=\"n\">Coverage</th><th class=\"n\">New</th><th class=\"n\">Resolved</th>{(hasManaged ? "<th>Managed</th>" : "")}<th>Trend</th></tr></thead><tbody>\n");
         foreach (var r in s.ByRisk)
         {
             var link = r.Report is null ? Html(r.Repo.Name) : $"<a href=\"repos/{Html(r.Repo.Slug)}/report.html\">{Html(r.Repo.Name)}</a>";
             b.Append("<tr><td>").Append(link).Append("</td><td>").Append(Badge(r)).Append("</td>");
             if (r.Report is null)
             {
-                b.Append(CultureInfo.InvariantCulture, $"<td colspan=\"12\" class=\"muted\">{Html(Truncate(r.FatalError ?? "", 200))}</td></tr>\n");
+                b.Append(CultureInfo.InvariantCulture, $"<td colspan=\"{(hasManaged ? 13 : 12)}\" class=\"muted\">{Html(Truncate(r.FatalError ?? "", 200))}</td></tr>\n");
                 continue;
             }
 
@@ -89,6 +90,11 @@ public static class OrgIndexRenderer
             b.Append(CultureInfo.InvariantCulture, $"<td class=\"n\">{F1(r.Coverage)}%</td>");
             b.Append("<td class=\"n\">").Append(r.New is { } n ? (n > 0 ? $"<span class=\"up\">+{n}</span>" : "0") : "<span class=\"muted\">-</span>").Append("</td>");
             b.Append("<td class=\"n\">").Append(r.Resolved is { } res ? (res > 0 ? $"<span class=\"down\">-{res}</span>" : "0") : "<span class=\"muted\">-</span>").Append("</td>");
+            if (hasManaged)
+            {
+                b.Append("<td>").Append(ManagedCell(r)).Append("</td>");
+            }
+
             b.Append("<td>").Append(Spark(s.History.Select(h => h.Repos.TryGetValue(r.Repo.Slug, out var c) ? (int?)c.Findings : null).TakeLast(SparkPoints).ToList())).Append("</td></tr>\n");
         }
 
@@ -110,7 +116,7 @@ public static class OrgIndexRenderer
             b.Append("</tbody></table>\n");
         }
 
-        b.Append("<p class=\"muted\" style=\"margin-top:24px;font-size:12px\">Counts are findings within each repository's assessed scope, after its own configuration (suppressions, filters). Per-repository details: <code>repos/&lt;name&gt;/report.html</code> and <code>report.json</code>; machine-readable aggregate: <code>org-summary.json</code>; trend data: <code>history.json</code>.</p>\n");
+        b.Append($"<p class=\"muted\" style=\"margin-top:24px;font-size:12px\">Counts are findings within each repository's assessed scope, after its own configuration (suppressions, filters).{(hasManaged ? " Historical trend counts track native dependency findings only; per-repository managed status is shown in the Managed column." : "")} Per-repository details: <code>repos/&lt;name&gt;/report.html</code> and <code>report.json</code>; machine-readable aggregate: <code>org-summary.json</code>; trend data: <code>history.json</code>.</p>\n");
         b.Append("</div>\n</div>\n</body>\n</html>\n");
         return b.ToString();
     }
@@ -134,6 +140,18 @@ public static class OrgIndexRenderer
 
     private static void Num(StringBuilder b, int v, string? color) =>
         b.Append(color is null || v == 0 ? $"<td class=\"n\">{v.ToString(Inv)}</td>" : $"<td class=\"n\" style=\"color:{color};font-weight:600\">{v.ToString(Inv)}</td>");
+
+    private static string ManagedCell(OrgRepoResult r)
+    {
+        if (r.Report?.Managed is not { } m) return "<span class=\"muted\">-</span>";
+        var failed = m.Runs.Count(x => x.Status == ManagedRunStatuses.Failed);
+        var blocking = m.Findings.Count(mf => r.Report.Metadata.PolicyDecision?.BlocksManaged(mf) == true);
+        if (failed > 0) return $"<span class=\"b err\">{failed} failed</span>" + (m.Findings.Count > 0 ? $" · {m.Findings.Count}" : "");
+        if (blocking > 0) return $"<span class=\"b fail\">{blocking} blocking</span>" + (m.Findings.Count > blocking ? $" / {m.Findings.Count}" : "");
+        if (m.Findings.Count > 0) return $"{m.Findings.Count} finding(s)";
+        if (m.Runs.All(x => x.Status == ManagedRunStatuses.Inapplicable)) return "<span class=\"muted\">n/a</span>";
+        return "<span class=\"b pass\">clean</span>";
+    }
 
     private static string Badge(OrgRepoResult r)
     {

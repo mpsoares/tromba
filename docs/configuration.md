@@ -41,6 +41,7 @@ Tromba validates the file strictly and reports errors with line numbers. Support
 | `licenses` | map, see below | `--licenses`, `--fail-on-license`, `--deny-license`, `--allow-license` |
 | `reachability` | `enabled`, `symbols`, `hide_unreachable`, `ignore_unreachable_in_policy` | see [reachability.md](reachability.md) |
 | `health` | `checks`, `abandoned_after_days`, `fail_on` | see [package-health.md](package-health.md) |
+| `integrations.trivy` | `required`, `suppressions` (never enables execution or sets binary paths) | `--trivy` (opt-in only) |
 
 Filters change what is displayed. They affect the policy only with `filter_affects_policy` / `--filter-affects-policy`.
 
@@ -138,6 +139,33 @@ Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, r
 | `TROMBA_ADO_TOKEN` | Azure DevOps PAT for `tromba ado pr-comment` (wins over `SYSTEM_ACCESSTOKEN`) |
 | `SYSTEM_ACCESSTOKEN` | Azure Pipelines job token for `tromba ado pr-comment` |
 | `NO_COLOR` | disable colored terminal output (same as `--no-color`) |
+
+## Managed Trivy integration
+
+Managed Trivy checks (`--trivy secrets,iac,containers`) are strictly opt-in from the command line or interactive UI. Install and pin Trivy (`>= 0.58.0`, tested with `0.77.0`) separately on `PATH` or pass an absolute path via `--trivy-path <abs-path>`. Tromba never auto-installs Trivy, never resolves a binary inside the scanned target, scrubs uncontrolled `TRIVY_*` variables (preserving `TRIVY_CACHE_DIR` and registry auth variables), and disables implicit `.trivyignore` / `trivy.yaml` files.
+
+Run `tromba doctor --trivy [--trivy-path <abs-path>] [--json]` to verify binary resolution and version compatibility without running a scan, pulling images, or testing registry credentials.
+
+```yaml
+integrations:
+  trivy:
+    required: [secrets, iac]      # requires the caller to pass --trivy secrets,iac; never enables execution by itself
+    suppressions:                 # separate from native package suppressions; never accepts raw matched secret text
+      - category: iac             # secrets | iac | containers
+        rule: DS-0002             # scanner rule or advisory ID
+        target: Dockerfile        # repo-relative path (secrets/iac) or image reference (containers)
+        resource: "Dockerfile"    # optional (iac only)
+        kind: risk-accepted       # optional: risk-accepted (default) | mitigated | not-affected | false-positive
+        reason: "Base image drops privileges in entrypoint; tracked in OPS-42"
+        author: "team@example.com"
+        expires: "2027-01-12"     # YYYY-MM-DD, active through that day (UTC)
+```
+
+- **Targets:** `--trivy secrets` and `--trivy iac` scan the target directory (honouring `exclude_paths` / `--exclude-path`). `--trivy containers` scans built images passed explicitly via repeatable `--image <ref>` (remote OCI source only, no silent Docker daemon fallback) or `--image-tar <path>` (local pre-push OCI archive). Source dependencies are never scanned via `trivy fs --scanners vuln`.
+- **Policy & suppressions:** Managed findings respect `--fail-on`, `--fail-on-unknown`, and `--fail-on-new-only` (when baseline scopes are comparable). Native-only filters (`--prod-only`, `--fixable-only`, `--kev-only`, `--min-epss`, `--hide-unreachable`) never drop managed blockers. Native `suppressions` never suppress managed findings, and managed suppressions never excuse scanner failures (missing binary, timeout, overflow, inaccessible image, or malformed output always exits `2`).
+- **Baselines:** Managed findings compare only against complete full baselines that include comparable `(engine, category, target)` runs. `--fail-on-new-only` exits `2` immediately if a required managed category or image is missing from the baseline (including legacy native-only baselines). Missing findings after failed runs or scope changes are counted as `unconfirmed`, never `resolved`.
+- **Redaction:** Secret findings record only detector rule ID, category, severity, relative path, and line range — matched secret material, code snippets, raw descriptions, and stderr are never stored or rendered.
+- **Unsupported combinations:** `--split-by` is rejected with `--trivy`. `tromba org` supports filesystem categories (`secrets`, `iac`) and rejects container image flags (`containers`, `--image`, `--image-tar`).
 
 ## Missing restore output
 

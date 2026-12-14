@@ -12,15 +12,15 @@ tromba scan . --format <fmt> [--report-scope current|full] [--output <file>] [--
 | Format | Content |
 | --- | --- |
 | `table` | Terminal report. `--view summary\|compact\|detailed`, `--limit <n>`, `--show-coverage summary\|gaps\|all`, `--max-width <cols>` (default 140, `0` = unlimited), `--group-by finding\|package\|project`, `--no-color`. |
-| `json` | Structured report with metadata, coverage, findings, metrics, policy reasons, baseline delta, licenses, health and reachability. The [schema](../schemas/report.v1.schema.json) keeps version 1.4.0 with additive metadata. Use a full assessment for `--baseline`. |
-| `markdown` / `md` | Findings and coverage as Markdown for wikis and issues. |
+| `json` | Structured report with metadata, coverage, findings, metrics, policy reasons, baseline delta, licenses, health, reachability and optional `managed` Trivy runs/findings/metrics/suppressions/baseline. The [schema](../schemas/report.v1.schema.json) keeps version 1.4.0 with additive metadata. Use a full assessment for `--baseline`. |
+| `markdown` / `md` | Findings, managed scanner runs/findings and coverage as Markdown for wikis and issues. |
 | `action-md` | Remediation plan. One queue ordered by risk (KEV, severity, CVSS, EPSS, advisory count) with a global rank: **P0** = KEV or critical, **P1** high, **P2** medium, **P3** rest. Each item is tagged with the fix type (`patch`/`minor`/`major` upgrade for direct references, `pin` for transitive, or `no fix`), then per-package details, per-project checklists and fix commands, and a Definition of Done. |
-| `pr-comment` | Compact PR comment: policy verdict, severity counts, new / resolved findings against `--baseline`, coverage, top 5 actions (rest folded). Sized for a PR thread. Not valid with `--split-by`. |
-| `html` | Self-contained remediation queue with expandable package details. |
-| `suppressions-html` | A whole-scan register of configured suppression rules and the findings each rule suppressed. |
-| `sarif` | SARIF 2.1.0. Rules carry `security-severity` from CVSS; results have stable fingerprints and point at the line to edit (see below). License violations are rules `tromba/license/*`, health signals `tromba/health/*`. |
-| `csv` | One row per finding (locations joined), RFC 4180, CRLF. Cells starting with `= + - @` are prefixed with `'` (formula-injection guard). |
-| `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved component with dependency edges, scope, licenses, validated lockfile hashes (`SHA-512` / `SHA-384` / `SHA-256` / `SHA-1`), and embedded VEX `vulnerabilities` (active and suppressed findings, CVSS ratings, recommendations, and VEX `analysis` statements from `--reachability` and repository `suppressions` using `kind`: `risk-accepted`, `mitigated`, `not-affected`, or `false-positive`). Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`, `tromba:kev`, `tromba:epss`, `tromba:reachability`, `tromba:suppressed`, `tromba:suppression-kind`. |
+| `pr-comment` | Compact PR comment: policy verdict, severity counts, managed scanner summary, new / resolved findings against `--baseline`, coverage, top 5 actions (rest folded). Sized for a PR thread. Not valid with `--split-by`. |
+| `html` | Self-contained remediation queue with expandable package details and (when `--trivy` ran) expandable managed scanner sections by category. |
+| `suppressions-html` | A whole-scan register of configured native and managed suppression rules and the findings each rule suppressed. |
+| `sarif` | SARIF 2.1.0. Rules carry `security-severity` from CVSS; results have stable fingerprints and point at the line to edit (see below). License violations are rules `tromba/license/*`, health signals `tromba/health/*`, managed findings `trivy/<category>/<ruleId>` (relative file locations for secrets/IaC; `logicalLocations` for containers). |
+| `csv` | One row per finding (locations joined), RFC 4180, CRLF. Cells starting with `= + - @` are prefixed with `'` (formula-injection guard). When `--trivy` ran, appends `category` and `target` columns; native-only CSV columns remain unchanged. |
+| `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved native source component with dependency edges, scope, licenses, validated lockfile hashes (`SHA-512` / `SHA-384` / `SHA-256` / `SHA-1`), and embedded VEX `vulnerabilities` (active and suppressed findings, CVSS ratings, recommendations, and VEX `analysis` statements from `--reachability` and repository `suppressions` using `kind`: `risk-accepted`, `mitigated`, `not-affected`, or `false-positive`). Never invents components for secrets or IaC; when `--trivy` ran, emits `tromba:managed-scope-note` and `tromba:managed-categories`. Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`, `tromba:kev`, `tromba:epss`, `tromba:reachability`, `tromba:suppressed`, `tromba:suppression-kind`. |
 
 ## HTML reports
 
@@ -94,7 +94,7 @@ tromba scan . --split-by service --output-dir reports
 - `--split-by service`: one report per owning service. The service is the first path segment, or the first two when the first is a monorepo container folder (`services`, `apps`, `packages`, `nugetpackages`, `src`, `libs`, `modules`, `microservices`) and the path is deep enough.
 - `--split-by package`: one report per `ecosystem/name@version`.
 - Each report is scoped to its key (metrics recomputed); `index.md` (or `index.html` for `--format html`) lists all items by priority.
-- Default format with `--split-by` is `action-md`. Cannot be combined with `--output`, `cyclonedx-json`, `suppressions-html` or `pr-comment`.
+- Default format with `--split-by` is `action-md`. Cannot be combined with `--output`, `--trivy`, `cyclonedx-json`, `suppressions-html` or `pr-comment`.
 - The output directory is created if missing. File names are filesystem-safe and unique case-insensitively.
 
 ## Security of rendered output
