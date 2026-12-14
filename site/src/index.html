@@ -31,6 +31,7 @@
       <div class="card"><div class="ico">⚖</div><h3>License audits &amp; curation</h3><p>Dedicated <code>tromba licenses</code> compliance reports (interactive HTML, CSV, <code>THIRD-PARTY-NOTICES</code>), proprietary tier, <code>--suggest-overrides</code> and reviewed <code>.tromba.yaml</code> catalogs with full audit evidence.</p></div>
       <div class="card"><div class="ico">✚</div><h3>Supply-chain signals</h3><p>Malicious packages, deprecated, unlisted and abandoned versions, and typosquat-like names that advisories miss.</p></div>
       <div class="card"><div class="ico">↯</div><h3>Static reachability</h3><p>IL call graph for .NET, import graph for npm: see whether vulnerable code is reachable from your code before you spend the afternoon on it.</p></div>
+      <div class="card"><div class="ico">◈</div><h3>Managed Trivy checks</h3><p>Opt-in <code>--trivy secrets,iac,containers</code> (plus <code>--image</code> / <code>--image-tar</code>) using your installed Trivy binary with <code>tromba doctor --trivy</code>, strict secret redaction, isolated suppressions and unified policy gating.</p></div>
     </div>
   </div>
 </section>
@@ -48,7 +49,7 @@
         <ul>
           <li><b>Focus blockers</b> with <code>b</code>, inspect policy and provider evidence with <code>i</code>, or open <b>Diagnostics</b> on tab <code>5</code>.</li>
           <li><b>Act in context</b> with <code>Space</code>: trace every dependency path (<code>y</code>), preview the read-only fix diff or add a suppression straight into <code>.tromba.yaml</code>.</li>
-          <li><b>Curate licenses</b> on tab <code>3</code> with <code>o</code>, and export either the current view or full assessment with <code>e</code>.</li>
+          <li><b>Curate licenses</b> on tab <code>3</code> with <code>o</code>, review managed Trivy findings on tab <code>6</code>, and export either the current view or full assessment with <code>e</code>.</li>
         </ul>
         <a class="more" href="docs/tutorial.html#2-triage-in-the-terminal-ui">Walk through the UI →</a>
       </div>

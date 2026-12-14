@@ -45,6 +45,7 @@ jobs:
           "$t" why --help > "$RUNNER_TEMP/help/why.txt"
           "$t" licenses --help > "$RUNNER_TEMP/help/licenses.txt"
           "$t" org --help > "$RUNNER_TEMP/help/org.txt"
+          "$t" doctor --help > "$RUNNER_TEMP/help/doctor.txt"
           "$t" ado pr-comment --help > "$RUNNER_TEMP/help/ado.txt"
       - name: Build site
         working-directory: site

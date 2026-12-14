@@ -220,7 +220,24 @@ tromba licenses . --prod-only --format html --html-interactive --output licenses
 
 Details on all ten scan formats and interactive HTML: [output formats](output-formats.md). Full license audit, curation and `THIRD-PARTY-NOTICES` guide: [tromba licenses](licenses.md).
 
-## 7. Go further
+## 7. Optional: managed Trivy checks (secrets, IaC, containers)
+
+If you have Trivy (`>= 0.58.0`) installed separately on `PATH` (or via `--trivy-path <abs-path>`), first verify readiness without running a scan:
+
+```
+tromba doctor --trivy
+```
+
+Then opt in per run to include secret detection, Dockerfile/Kubernetes/Helm IaC misconfigurations, or built container images alongside native NuGet/npm findings in the same policy gate and reports:
+
+```
+tromba scan . --no-tui --trivy secrets,iac --format html --html-interactive --output findings.html --emit sarif=findings.sarif
+tromba scan . --no-tui --trivy containers --image-tar app.tar --format json --output container-report.json
+```
+
+Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration).
+
+## 8. Go further
 
 | Want | Use | Guide |
 | --- | --- | --- |
