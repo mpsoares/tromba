@@ -231,6 +231,7 @@ Details on all ten scan formats and interactive HTML: [output formats](output-fo
 | Fail on copyleft, proprietary or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
 | Interactive remediation plan or suppression register | `--html-interactive --format html --emit suppressions-html=suppressions.html` | [output formats](output-formats.md#html-reports) |
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
+| Managed Trivy checks (secrets, IaC, built images) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` | [configuration](configuration.md#managed-trivy-integration) |
 | CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
 
 Real outputs of all of these for the demo workspace are on the [samples page](https://mpsoares.github.io/tromba/docs/samples.html).

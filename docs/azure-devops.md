@@ -119,3 +119,15 @@ Build the image from the repository root and push it to your registry (`docker b
 ```
 
 The image runs as UID 1654: `/out` must be writable by it.
+
+## Managed Trivy checks in CI
+
+To add secret detection, IaC misconfiguration checks, or built-image vulnerability gating alongside native NuGet/npm scanning, provision a pinned Trivy binary (`>= 0.58.0`) on the agent and opt in explicitly:
+
+```yaml
+- script: |
+    tromba doctor --trivy --json
+    tromba scan . --no-tui --trivy secrets,iac --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md
+```
+
+For pre-push container image gating without a registry push, save the built OCI image tarball (`docker save -o app.tar app:ci`) and pass `--trivy containers --image-tar app.tar` (or `--image <registry/repo@sha256:...>` after push). Missing Trivy, unsupported versions, timeouts, or inaccessible images exit `2` so the pipeline never treats an incomplete managed check as a pass.

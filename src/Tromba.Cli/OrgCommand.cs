@@ -38,9 +38,10 @@ internal static class OrgCommand
           --json               Print org-summary.json to stdout instead of the text summary
           -h, --help           Show this help
 
-        Scan options (--source, --fail-on, --prod-only, --health, --licenses, --cache-dir, ...) apply to every repository;
-        each repository's own .tromba.yaml is honoured as in 'tromba scan'. --cache-dir is recommended: repositories
-        share most advisories. Report output options and --baseline are not accepted.
+        Scan options (--source, --fail-on, --prod-only, --health, --licenses, --trivy secrets,iac, --cache-dir, ...)
+        apply to every repository; each repository's own .tromba.yaml is honoured as in 'tromba scan'.
+        --cache-dir is recommended: repositories share most advisories. Report output options, --baseline, and
+        container image flags (--trivy containers, --image, --image-tar) are not accepted.
 
         EXIT CODES
           0  every repository passed      1  at least one repository failed its policy
@@ -112,9 +113,10 @@ internal static class OrgCommand
                 return await Usage(stderr, "report output options (--format, --output, --emit, --view, ...) are not accepted by org").ConfigureAwait(false);
             }
 
-            if (probe.Options.Trivy.Count > 0 || probe.Options.TrivyPath is not null)
+            if (probe.Options.Trivy.Contains(ManagedCategories.Containers, StringComparer.Ordinal)
+                || probe.Options.Images.Count > 0 || probe.Options.ImageArchives.Count > 0)
             {
-                return await Usage(stderr, "--trivy is not supported in org yet").ConfigureAwait(false);
+                return await Usage(stderr, "--trivy containers / --image / --image-tar is not supported in org until repository-to-image mapping exists (filesystem categories secrets, iac are supported)").ConfigureAwait(false);
             }
         }
         catch (UsageException ex)
@@ -184,7 +186,8 @@ internal static class OrgCommand
         var t = s.Totals;
         sb.Append(CultureInfo.InvariantCulture, $"{ToolInfo.Name} org: {s.Repos.Count} repositories, {t.Findings} findings{D(t.Findings, prev?.Findings)}: critical {t.Critical}{D(t.Critical, prev?.Critical)}, high {t.High}{D(t.High, prev?.High)}, KEV {t.Kev}{D(t.Kev, prev?.Kev)}, fixable {t.Fixable}\n\n");
         var w = Math.Max(10, s.Repos.Max(r => r.Repo.Name.Length));
-        sb.Append(CultureInfo.InvariantCulture, $"{"REPOSITORY".PadRight(w)}  {"STATUS",-8} {"CRIT",5} {"HIGH",5} {"MED",5} {"LOW",5} {"KEV",4} {"TOTAL",6} {"NEW",5} {"RESOLVED",8}\n");
+        var anyManaged = s.Repos.Any(r => r.Report?.Managed is not null);
+        sb.Append(CultureInfo.InvariantCulture, $"{"REPOSITORY".PadRight(w)}  {"STATUS",-8} {"CRIT",5} {"HIGH",5} {"MED",5} {"LOW",5} {"KEV",4} {"TOTAL",6} {"NEW",5} {"RESOLVED",8}{(anyManaged ? "  MANAGED" : "")}\n");
         foreach (var r in s.ByRisk)
         {
             var name = TerminalText.Sanitize(r.Repo.Name).PadRight(w);
@@ -194,7 +197,16 @@ internal static class OrgCommand
                 continue;
             }
 
-            sb.Append(CultureInfo.InvariantCulture, $"{name}  {r.Status,-8} {r.Critical,5} {r.High,5} {r.Medium,5} {r.Low,5} {r.Kev,4} {r.Findings,6} {(r.New?.ToString(CultureInfo.InvariantCulture) ?? "-"),5} {(r.Resolved?.ToString(CultureInfo.InvariantCulture) ?? "-"),8}\n");
+            var mCol = "";
+            if (anyManaged)
+            {
+                mCol = r.Report.Managed is not { } m ? "  -"
+                    : m.Runs.Any(x => x.Status == ManagedRunStatuses.Failed) ? $"  failed ({m.Findings.Count})"
+                    : m.Findings.Count > 0 ? $"  {m.Findings.Count} finding(s)"
+                    : "  clean";
+            }
+
+            sb.Append(CultureInfo.InvariantCulture, $"{name}  {r.Status,-8} {r.Critical,5} {r.High,5} {r.Medium,5} {r.Low,5} {r.Kev,4} {r.Findings,6} {(r.New?.ToString(CultureInfo.InvariantCulture) ?? "-"),5} {(r.Resolved?.ToString(CultureInfo.InvariantCulture) ?? "-"),8}{mCol}\n");
         }
 
         var shared = s.Shared.Count(p => p.Repos.Count > 1);

@@ -24,10 +24,13 @@ public sealed partial class TuiApp
         if (HasLicensesTab) tabs.Add(ResultsTab.Licenses);
         if (Outcome?.Report.Health is not null) tabs.Add(ResultsTab.Health);
         tabs.Add(ResultsTab.Diagnostics);
+        if (HasManagedTab) tabs.Add(ResultsTab.Managed);
         return tabs;
     }
 
     private bool Blocks(Finding f) => Outcome?.Report.Metadata.PolicyDecision?.Blocks(f) == true;
+
+    private bool BlocksManaged(ManagedFinding f) => Outcome?.Report.Metadata.PolicyDecision?.BlocksManaged(f) == true;
 
     private void ToggleBlockers()
     {
@@ -37,10 +40,16 @@ public sealed partial class TuiApp
         SwitchTab(ResultsTab.Findings);
         if (enable) GroupBy = "finding";
         Recompute();
+        if (enable && Filtered.Count == 0 && FilteredManaged.Count > 0)
+        {
+            SwitchTab(ResultsTab.Managed);
+        }
+
         if (enable)
         {
-            SetToast(Filtered.Count == 0 ? "No blocking findings. Check policy, coverage and diagnostics."
-                : $"Showing all {Filtered.Count} blocking findings. Display filters cleared.", error: false);
+            var totalBlock = Filtered.Count + FilteredManaged.Count;
+            SetToast(totalBlock == 0 ? "No blocking findings. Check policy, coverage and diagnostics."
+                : $"Showing all {totalBlock} blocking findings. Display filters cleared.", error: false);
         }
     }
 
@@ -56,6 +65,22 @@ public sealed partial class TuiApp
             rows.Add(new Panel(gap.Status, [gap.ProjectPath, gap.Reason ?? "", gap.Instructions ?? ""]));
         foreach (var s in report.SuppressedFindings ?? [])
             rows.Add(new Panel("Suppressed", [$"{s.RuleId} · {s.Package ?? "all packages"}", s.Reason, $"Owner {s.Author ?? "unspecified"} · expires {s.Expires}"]));
+        if (report.Managed is { } managed)
+        {
+            foreach (var run in managed.Runs)
+            {
+                var detail = run.Status == ManagedRunStatuses.Failed
+                    ? $"{run.ProblemCode}: {run.ProblemMessage}"
+                    : run.CoverageNote ?? $"{run.FindingCount} finding(s)";
+                rows.Add(new Panel($"Managed {run.Category}", [$"{run.Engine} {run.EngineVersion ?? ""} · {run.Status}", detail]));
+            }
+
+            foreach (var ms in managed.SuppressedFindings ?? [])
+            {
+                rows.Add(new Panel("Managed suppressed", [$"trivy/{ms.Category} · {ms.RuleId} · {ms.Target}", ms.Reason, $"Owner {ms.Author ?? "unspecified"} · expires {ms.Expires}"]));
+            }
+        }
+
         rows.Add(new Panel("Policy and provider evidence", [.. ReportText.AssessmentLines(report.Metadata)]));
         return rows;
     }
@@ -125,6 +150,7 @@ public sealed partial class TuiApp
         var title = _menuItem switch
         {
             Finding f => $"{f.Package.Name}@{f.Package.ResolvedVersion} · {f.Advisory.Id}",
+            ManagedFinding mf => $"trivy/{mf.Category} · {mf.RuleId} · {mf.Target}",
             PackageGroup g => $"{g.Name}@{g.ResolvedVersion} · {g.AdvisoryCount} advisories",
             ProjectGroup g => g.ProjectPath,
             _ => Tab.ToString(),

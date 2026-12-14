@@ -1594,6 +1594,273 @@ public sealed class ManagedScanTests
         Assert.Contains("--split-by", splitReject.Stderr);
     }
 
+    // ------------------------------------------------------------------ M08: doctor, TUI, and org
+
+    [Fact]
+    public async Task M08_doctor_trivy_probes_version_only_reports_unknowns_and_handles_failures()
+    {
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+        var calls = new List<IReadOnlyList<string>>();
+
+        var okRunner = new FakeProcessRunner((spec, _) =>
+        {
+            calls.Add(spec.Arguments);
+            return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(3));
+        });
+        var okScanner = new TrivyScanner(okRunner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+
+        var okText = await RunWith(ManagedDeps(okScanner), "doctor", "--trivy", "--trivy-path", trustedBin);
+        Assert.Equal(ExitCodes.Ok, okText.ExitCode);
+        Assert.Single(calls);
+        Assert.Equal("--version", calls[0][0]); // never runs fs or image!
+        Assert.Contains("0.77.0", okText.Stdout);
+        Assert.Contains("Registry reachability and DB freshness", okText.Stdout);
+
+        var okJson = await RunWith(ManagedDeps(okScanner), "doctor", "--trivy", "--trivy-path", trustedBin, "--json");
+        Assert.Equal(ExitCodes.Ok, okJson.ExitCode);
+        using (var doc = JsonDocument.Parse(okJson.Stdout))
+        {
+            Assert.Equal("ok", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal("0.77.0", doc.RootElement.GetProperty("version").GetString());
+            Assert.Contains("registryAccess", doc.RootElement.GetProperty("unknowns").EnumerateArray().Select(x => x.GetString()));
+        }
+
+        // Missing binary -> exit 2 with actionable guidance.
+        var missingScanner = new TrivyScanner(okRunner, fileExists: _ => false, controlledWorkingDir: cwd);
+        var missingRes = await RunWith(ManagedDeps(missingScanner), "doctor", "--trivy");
+        Assert.Equal(ExitCodes.OperationalError, missingRes.ExitCode);
+        Assert.Contains("TRIVY_NOT_FOUND", missingRes.Stdout);
+        Assert.Contains("Install Trivy", missingRes.Stdout);
+
+        // Incompatible old version -> exit 2.
+        var oldRunner = new FakeProcessRunner((_, _) => new ManagedProcessResult(false, false, false, false, false, 0,
+            Utf8("""{"Version":"0.50.0"}"""), "", TimeSpan.FromMilliseconds(2)));
+        var oldScanner = new TrivyScanner(oldRunner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+        var oldRes = await RunWith(ManagedDeps(oldScanner), "doctor", "--trivy", "--trivy-path", trustedBin);
+        Assert.Equal(ExitCodes.OperationalError, oldRes.ExitCode);
+        Assert.Contains("TRIVY_UNSUPPORTED_VERSION", oldRes.Stdout);
+
+        // Missing flag -> usage error exit 2.
+        Assert.Equal(ExitCodes.OperationalError, (await RunWith(ManagedDeps(okScanner), "doctor")).ExitCode);
+    }
+
+    [Fact]
+    public async Task M08_tui_preserves_managed_flags_never_saves_binary_path_renders_at_80x24_and_exports_without_rescanning()
+    {
+        const string Canary = "CANARY_TUI_SECRET_888";
+        var repo = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(repo, "Dockerfile"), "FROM ubuntu:latest\n");
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+            integrations:
+              trivy:
+                required: [secrets]
+            """);
+
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+
+        // 1) Explicit flags survive ConfigForm reconstruction; Form.Save() NEVER writes trivy or trivy-path to YAML.
+        var (formWithFlags, err1, _) = Tromba.Cli.Tui.ConfigForm.Create(
+            ["scan", repo, "--source", Src, "--enrich", "none", "--trivy", "secrets", "--trivy-path", trustedBin], _ => null);
+        Assert.Null(err1);
+        var built = formWithFlags.BuildOptions();
+        Assert.Equal(["secrets"], built.Trivy);
+        Assert.Equal(trustedBin, built.TrivyPath);
+        var savedPath = formWithFlags.Save();
+        var savedYaml = File.ReadAllText(savedPath);
+        Assert.DoesNotContain(trustedBin, savedYaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("trivy-path", savedYaml, StringComparison.Ordinal);
+
+        // 2) Compact setup surfaces required Trivy categories and 'm' opts in for the run.
+        var scanCalls = 0;
+        var secretPayload = Utf8($$"""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "app.env",
+                  "Class": "secret",
+                  "Secrets": [
+                    {"RuleID": "aws-access-key-id", "Category": "AWS", "Severity": "CRITICAL", "StartLine": 2, "EndLine": 2, "Match": "{{Canary}}"}
+                  ]
+                }
+              ]
+            }
+            """);
+        var runner = new FakeProcessRunner((spec, _) =>
+        {
+            if (spec.Arguments[0] == "--version")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(2));
+            }
+
+            scanCalls++;
+            return new ManagedProcessResult(false, false, false, false, false, 0, secretPayload, "", TimeSpan.FromMilliseconds(5));
+        });
+        var scanner = new TrivyScanner(runner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+        var deps = ManagedDeps(scanner);
+
+        var (form, _, _) = Tromba.Cli.Tui.ConfigForm.Create(["scan", repo, "--source", Src, "--enrich", "none", "--no-cache"], _ => null);
+        var app = new Tromba.Cli.Tui.TuiApp(form, (o, ct) =>
+        {
+            o.TrivyPath = trustedBin;
+            return ScanPipeline.ExecuteAsync(o, deps, _ => { }, ct);
+        }, () => TestSupport.FixedNow, color: false);
+
+        var setupFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("required: secrets", setupFrame);
+        Assert.Contains("press m to opt in", setupFrame);
+
+        // Move off Target row and press 'm' to opt in for this run, then start scan.
+        app.HandleKey(new ConsoleKeyInfo('\t', ConsoleKey.Tab, false, false, false));
+        app.HandleKey(new ConsoleKeyInfo('m', ConsoleKey.M, false, false, false));
+        Assert.Equal("secrets", app.Form["trivy"]);
+
+        app.StartScan();
+        await app.PendingScan!;
+        app.Poll();
+
+        Assert.Equal(1, scanCalls);
+        Assert.Equal(ExitCodes.PolicyFailure, app.ExitCode);
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Results, app.Screen);
+        Assert.Equal(Tromba.Cli.Tui.ResultsTab.Managed, app.Tab);
+
+        // 80x24 rendering: managed row visible, canary absent, package-only actions disabled.
+        var resultsFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("6 Managed (1)", resultsFrame);
+        Assert.Contains("aws-access-key-id", resultsFrame);
+        Assert.DoesNotContain(Canary, resultsFrame, StringComparison.Ordinal);
+
+        // Open detail and verify 'y' and 's' refuse package-only actions cleanly.
+        app.HandleKey(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Detail, app.Screen);
+        var detailFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("aws-access-key-id", detailFrame);
+        Assert.DoesNotContain(Canary, detailFrame, StringComparison.Ordinal);
+
+        Assert.False(app.OpenWhy(app.DetailItem, Tromba.Cli.Tui.TuiScreen.Detail));
+        Assert.False(app.OpenSuppress());
+        Assert.Contains("integrations.trivy.suppressions", app.Toast);
+
+        // Export from TUI writes JSON with managed evidence and NEVER rescans!
+        var exportFile = Path.Combine(TestSupport.NewTempDir(), "tui-export.json");
+        app.HandleKey(new ConsoleKeyInfo('e', ConsoleKey.E, false, false, false));
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Export, app.Screen);
+        // Switch format to json and set path
+        while (Tromba.Cli.Tui.TuiApp.ExportFormats[app.ExportFormatIndex] != ReportFormats.Json)
+        {
+            app.HandleKey(new ConsoleKeyInfo('\0', ConsoleKey.DownArrow, false, false, false));
+        }
+        // Clear path and type exportFile
+        app.HandleKey(new ConsoleKeyInfo('\u0015', ConsoleKey.U, false, false, true));
+        foreach (var ch in exportFile) app.HandleKey(new ConsoleKeyInfo(ch, ConsoleKey.A, false, false, false));
+        app.PerformExport();
+        Assert.Equal(1, scanCalls); // export never relaunched Trivy!
+        Assert.True(File.Exists(exportFile));
+        var exportedText = File.ReadAllText(exportFile);
+        Assert.Contains("aws-access-key-id", exportedText);
+        Assert.DoesNotContain(Canary, exportedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task M08_org_supports_filesystem_managed_checks_fails_iac_only_repo_and_preserves_last_complete_baseline()
+    {
+        var reposRoot = TestSupport.NewTempDir();
+        var nativeRepo = Path.Combine(reposRoot, "app-native");
+        Directory.CreateDirectory(nativeRepo);
+        var cleanSrc = CleanRepo();
+        foreach (var f in Directory.GetFiles(cleanSrc, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(cleanSrc, f);
+            var dst = Path.Combine(nativeRepo, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+            File.Copy(f, dst, overwrite: true);
+        }
+
+        // Infrastructure-only repo (0 native manifests, only Dockerfile).
+        var infraRepo = Path.Combine(reposRoot, "infra-only");
+        Directory.CreateDirectory(infraRepo);
+        File.WriteAllText(Path.Combine(infraRepo, "Dockerfile"), "FROM ubuntu:latest\n");
+
+        var outDir = TestSupport.NewTempDir();
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+
+        var iacFailPayload = Utf8("""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "Dockerfile",
+                  "Class": "config",
+                  "Type": "dockerfile",
+                  "MisconfSummary": {"Successes": 3, "Failures": 1, "Exceptions": 0},
+                  "Misconfigurations": [
+                    {"ID": "DS-0002", "Title": "Root user", "Severity": "HIGH", "Status": "FAIL", "CauseMetadata": {"StartLine": 1}}
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var failInfra = false;
+        var runner = new FakeProcessRunner((spec, _) =>
+        {
+            if (spec.Arguments[0] == "--version")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(2));
+            }
+
+            var target = spec.Arguments[^1];
+            if (target.EndsWith("infra-only", StringComparison.OrdinalIgnoreCase))
+            {
+                if (failInfra)
+                {
+                    return new ManagedProcessResult(false, false, false, false, false, 1, [], "engine error", TimeSpan.FromMilliseconds(5));
+                }
+
+                return new ManagedProcessResult(false, false, false, false, false, 0, iacFailPayload, "", TimeSpan.FromMilliseconds(8));
+            }
+
+            return new ManagedProcessResult(false, false, false, false, false, 0, Utf8("""{"SchemaVersion":2,"ArtifactType":"filesystem"}"""), "", TimeSpan.FromMilliseconds(5));
+        });
+        var scanner = new TrivyScanner(runner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+
+        // Run 1: infra-only repo has HIGH IaC finding -> org fails with PolicyFailure (exit 1), NOT treated as empty!
+        var run1 = await RunWith(ManagedDeps(scanner),
+            "org", reposRoot, "--output-dir", outDir, "--source", Src, "--enrich", "none",
+            "--trivy", "iac", "--trivy-path", trustedBin, "--fail-on", "high");
+        Assert.Equal(ExitCodes.PolicyFailure, run1.ExitCode);
+
+        var infraLastComplete = Path.Combine(outDir, "repos", "infra-only", Tromba.Org.OrgRunner.LastCompleteReportFile);
+        Assert.True(File.Exists(infraLastComplete));
+        var savedCompleteBytes = File.ReadAllBytes(infraLastComplete);
+
+        using (var sumDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, Tromba.Org.OrgRunner.SummaryFile))))
+        {
+            var infra = sumDoc.RootElement.GetProperty("repos").EnumerateArray().Single(r => r.GetProperty("name").GetString() == "infra-only");
+            Assert.Equal("fail", infra.GetProperty("status").GetString());
+            Assert.Equal(ExitCodes.PolicyFailure, infra.GetProperty("exitCode").GetInt32());
+            Assert.Equal(1, infra.GetProperty("managed").GetProperty("findings").GetInt32());
+            Assert.Equal(1, infra.GetProperty("managed").GetProperty("blocking").GetInt32());
+        }
+
+        var indexHtml = File.ReadAllText(Path.Combine(outDir, Tromba.Org.OrgRunner.IndexFile));
+        Assert.Contains("<th>Managed</th>", indexHtml);
+        Assert.Contains("1 blocking", indexHtml);
+        Assert.Contains("native dependency findings only", indexHtml);
+
+        // Run 2: managed check fails in infra-only -> overall org exit 2 AND last-complete-report.json is preserved!
+        failInfra = true;
+        var run2 = await RunWith(ManagedDeps(scanner),
+            "org", reposRoot, "--output-dir", outDir, "--source", Src, "--enrich", "none",
+            "--trivy", "iac", "--trivy-path", trustedBin, "--fail-on", "high");
+        Assert.Equal(ExitCodes.OperationalError, run2.ExitCode);
+        Assert.Equal(savedCompleteBytes, File.ReadAllBytes(infraLastComplete));
+    }
 
     // ------------------------------------------------------------------ M09: opt-in real process termination smoke test
 

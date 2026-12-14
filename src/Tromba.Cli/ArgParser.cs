@@ -583,11 +583,6 @@ public static class ArgParser
 
         if (o.Trivy.Count > 0)
         {
-            if (parsed.ForceTui || parsed.Command == CliCommand.Tui)
-            {
-                throw new UsageException("--trivy is not yet supported in interactive TUI mode (use --no-tui)");
-            }
-
             if (o.SplitBy is not null)
             {
                 throw new UsageException("--trivy cannot be combined with --split-by (managed findings are not partitioned per service or package)");

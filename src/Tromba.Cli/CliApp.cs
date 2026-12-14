@@ -47,6 +47,11 @@ public static class CliApp
             return await LicensesCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, stdoutIsTerminal, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
         }
 
+        if (args.Count > 0 && args[0] == "doctor")
+        {
+            return await DoctorCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
+        }
+
         ParsedArgs parsed;
         try
         {
@@ -72,7 +77,7 @@ public static class CliApp
         // TUI: forced by --tui or `tui`; by default for `tromba [target]` and `tromba scan` on an interactive terminal unless
         // --no-tui or explicit CLI output flags ask for plain output. `scan` and --tui run the scan immediately.
         var forced = parsed.ForceTui || parsed.Command == CliCommand.Tui;
-        var byDefault = parsed.Command is CliCommand.Interactive or CliCommand.Scan && !parsed.ExplicitCliOutput && !parsed.NoTui && parsed.Options.Trivy.Count == 0;
+        var byDefault = parsed.Command is CliCommand.Interactive or CliCommand.Scan && !parsed.ExplicitCliOutput && !parsed.NoTui;
         if (forced || (byDefault && terminal is not null))
         {
             if (terminal is null)
