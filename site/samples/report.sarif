@@ -6,8 +6,8 @@
       "tool": {
         "driver": {
           "name": "tromba",
-          "version": "0.3.2",
-          "semanticVersion": "0.3.2",
+          "version": "0.13.0",
+          "semanticVersion": "0.13.0",
           "informationUri": "https://github.com/mpsoares/tromba",
           "rules": [
             {
@@ -1398,7 +1398,7 @@
             "uri": "src/Shop.Api/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "ddcc1fb2a4354413b0cfa02a501eaaf385bbac0e33c72595a7f2cb081827a925"
+            "sha-256": "891533a2c4dc1da4ff397f40aa8e8b426395b518d30e47930c1fc5db4053985e"
           }
         },
         {
@@ -1406,7 +1406,7 @@
             "uri": "src/Shop.Worker/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "d3da42823b7e21725b360a5e05ce372936cfe1b57e8706c6a9ad4381ba1bae38"
+            "sha-256": "9821d3ccb4a231745069e761e1e1161ac990903f2ef8075d6cbc45ba42c736ab"
           }
         },
         {
@@ -1414,7 +1414,7 @@
             "uri": "tests/Shop.Api.Tests/obj/project.assets.json"
           },
           "hashes": {
-            "sha-256": "3aa50146226b8c5f1e593b00e189b9e0fe1e4de6fb74e6b67fb2afa021aa3199"
+            "sha-256": "29eb9b3b3fc78e0b714ee5a3d829a5fbc0202f7be3b58b48b6bc220fe39a5f2d"
           }
         },
         {
@@ -3979,8 +3979,14 @@
       "properties": {
         "assessmentStatus": "complete",
         "policyStatus": "fail",
-        "scanTimestamp": "2026-12-13T16:55:11Z",
-        "targetPath": "/tmp/demo/repos/shop",
+        "assessmentId": "2026-12-14T13:14:34Z/d85fc2ff050c36bad423992a",
+        "reportKind": "full",
+        "totalFindings": 80,
+        "visibleFindings": 80,
+        "filters": [],
+        "policyScope": "all-active",
+        "scanTimestamp": "2026-12-14T13:14:34Z",
+        "targetPath": "/tmp/demo/repos\\shop",
         "advisorySource": "Local (/tmp/demo/osv-snapshot)",
         "coveragePercent": 100,
         "operationalErrors": 0

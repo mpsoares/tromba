@@ -57,6 +57,8 @@ tromba scan . --source local:../advisories --licenses
 
 `tromba scan` opens the UI and runs immediately. Plain `tromba` starts with a compact setup screen. The quick inventory check samples up to 512 directory entries without parsing or restoring packages. The scan performs full discovery.
 
+![Compact setup screen](../site/assets/screens/tui-config.png)
+
 Use `Tab` to move from Target to Profile, then `←` and `→` to cycle profiles. Review the network, restore and filter settings before pressing `Enter`.
 
 | Profile | Effect |
@@ -92,7 +94,8 @@ The preview includes every active advisory and project for that package version,
 | `/` | search |
 | `x` | reset all filters |
 | `i` | inspect the policy verdict, blocking rules, exclusions and provider status |
-| `e` or `Ctrl+S` | open export, then use `Tab` to choose current view or full assessment and `↑` or `↓` to select a format |
+| `y` | trace every dependency path introducing the selected package (tree or flat paths) |
+| `e` or `Ctrl+S` | open export, then use `Tab` to choose current view or full assessment and `↑` or `↓` to select a format (including `html-interactive`) |
 | `c` / `r` | back to configuration / re-run the scan |
 | `?` or `F1` | all keys |
 
@@ -100,11 +103,15 @@ The preview includes every active advisory and project for that package version,
 
 ![Detail view](../site/assets/screens/tui-detail.png)
 
+Press `y` (from either the results table or detail view) to inspect the full dependency tree introducing a transitive package — the same offline graph as `tromba why <package>`:
+
+![Dependency path tree (why)](../site/assets/screens/tui-why.png)
+
 `/` filters as you type across package names, advisory ids and aliases:
 
 ![Search](../site/assets/screens/tui-search.png)
 
-With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft, proprietary and unknown tiers (`l` cycles the tier filter):
+With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft, proprietary and unknown tiers (`l` cycles the tier filter; `o` curates a missing license straight into `.tromba.yaml`):
 
 ![Licenses tab](../site/assets/screens/tui-licenses.png)
 
@@ -131,13 +138,14 @@ licenses:
   fail_on: [strong-copyleft, unknown]
 suppressions:
   - id: CVE-2023-28155
-    package: request
+    package: npm:request
+    kind: risk-accepted
     reason: "No fixed version; replacement tracked in SHOP-142"
     author: "platform-team@example.com"
     expires: "2027-03-31"
 ```
 
-Every key, suppressions, baselines, licenses, cache and environment variables: [configuration](configuration.md).
+`kind` (`risk-accepted`, `mitigated`, `not-affected`, `false-positive`) controls how the suppression maps into CycloneDX VEX output. To curate packages with missing license metadata, run `tromba licenses . --suggest-overrides` or add reviewed `licenses.overrides` rules; see [license curation](licenses.md#curating-missing-licenses). Every key, suppressions, baselines, licenses, cache and environment variables: [configuration](configuration.md).
 
 ## 4. Gate CI
 
@@ -182,17 +190,47 @@ When the plan looks right:
 tromba fix . --verify
 ```
 
-`--verify` applies the edits, restores and builds (or refreshes the npm lockfile), re-scans, and rolls everything back if any step fails or if any fixed package version is still resolved anywhere in the repository. Details: [tromba fix](fix.md).
+`--verify` applies the edits, restores and builds (or refreshes the npm lockfile), re-scans, and rolls everything back if any step fails, if the re-scan is incomplete, if any fixed package version is still resolved anywhere in the repository, or if an upgraded replacement version still has advisories. Details: [tromba fix](fix.md).
 
-## 6. Go further
+## 6. Reports for teams and auditors
+
+Generate offline, self-contained HTML reports for engineering teams and compliance reviewers from the same scan. All HTML reports are script-free by default; add `--html-interactive` for offline search, combined filters, sortable headings and clickable summary cards:
+
+```
+tromba scan . --no-tui --source local:../advisories --licenses --html-interactive \
+  --format html --output findings.html \
+  --emit suppressions-html=suppressions.html \
+  --emit cyclonedx-json=sbom.cdx.json
+```
+
+![Interactive HTML remediation plan](../site/assets/screens/html-report.png)
+
+The **suppression register** (`--format suppressions-html`) audits every configured suppression rule across the whole scan — separating applied, due-soon, expired and unmatched rules with affected locations, reasons, authors and expiry dates:
+
+![Interactive HTML suppression register](../site/assets/screens/suppressions-html.png)
+
+For third-party license audits and shipping attribution files, run the dedicated `tromba licenses` command (no vulnerability scan required):
+
+```
+tromba licenses . --prod-only --format html --html-interactive --output licenses.html \
+  --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt
+```
+
+![Interactive HTML license compliance report](../site/assets/screens/licenses-html.png)
+
+Details on all ten scan formats and interactive HTML: [output formats](output-formats.md). Full license audit, curation and `THIRD-PARTY-NOTICES` guide: [tromba licenses](licenses.md).
+
+## 7. Go further
 
 | Want | Use | Guide |
 | --- | --- | --- |
+| Trace every dependency path introducing a package (offline) | `tromba why form-data .` | [Command line](https://mpsoares.github.io/tromba/docs/cli.html#tromba-why) |
+| Third-party license audit, curation and `THIRD-PARTY-NOTICES` | `tromba licenses . --format html --html-interactive --emit notices=THIRD-PARTY-NOTICES.txt` | [tromba licenses](licenses.md) |
 | Know whether vulnerable code is actually called | `dotnet build` then `--reachability --sort reachability` | [reachability](reachability.md) |
 | Catch malicious, deprecated or abandoned packages | `--health all --fail-on-health malicious,deprecated` | [package health](package-health.md) |
-| Fail on copyleft or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
-| A remediation plan to hand to a team | `--format html --output plan.html`, or `--split-by service --output-dir reports` | [output formats](output-formats.md) |
+| Fail on copyleft, proprietary or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
+| Interactive remediation plan or suppression register | `--html-interactive --format html --emit suppressions-html=suppressions.html` | [output formats](output-formats.md#html-reports) |
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
-| An SBOM | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
+| CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
 
 Real outputs of all of these for the demo workspace are on the [samples page](https://mpsoares.github.io/tromba/docs/samples.html).

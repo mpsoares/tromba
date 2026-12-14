@@ -29,6 +29,7 @@ const NAV = [
   { group: 'Guides', items: [
     { slug: 'configuration', src: 'docs/configuration.md' },
     { slug: 'output-formats', src: 'docs/output-formats.md' },
+    { slug: 'licenses', src: 'docs/licenses.md', title: 'tromba licenses' },
     { slug: 'fix', src: 'docs/fix.md', title: 'tromba fix' },
     { slug: 'org', src: 'docs/org.md', title: 'tromba org' },
     { slug: 'reachability', src: 'docs/reachability.md' },
@@ -181,6 +182,8 @@ function cliPage(page) {
   const sections = [
     ['tromba', 'tromba.txt', 'Global usage and every scan option (`tromba --help`).'],
     ['tromba fix', 'fix.txt', 'Plan and apply upgrades (`tromba fix --help`).'],
+    ['tromba why', 'why.txt', 'Trace every dependency path introducing a package (`tromba why --help`).'],
+    ['tromba licenses', 'licenses.txt', 'License compliance reports, curation suggestions and THIRD-PARTY-NOTICES (`tromba licenses --help`).'],
     ['tromba org', 'org.txt', 'Scan many repositories into one dashboard (`tromba org --help`).'],
     ['tromba ado pr-comment', 'ado.txt', 'Azure DevOps PR comment and status (`tromba ado pr-comment --help`).'],
   ];
@@ -210,22 +213,28 @@ Every report here was produced by Tromba from the demo workspace in [site/demo](
 
 | Report | Produced by |
 | --- | --- |
-| <a href="../samples/report.html">HTML remediation plan</a> | \`tromba scan . --licenses --format html --output report.html\` |
+| <a href="../samples/report.html">HTML remediation plan (interactive)</a> | \`tromba scan . --licenses --html-interactive --format html --output report.html\` |
+| <a href="../samples/licenses.html">License compliance report (interactive)</a> | \`tromba licenses . --format html --html-interactive --output licenses.html\` |
+| <a href="../samples/THIRD-PARTY-NOTICES.txt">THIRD-PARTY-NOTICES</a> | \`tromba licenses . --format notices --output THIRD-PARTY-NOTICES.txt\` |
+| <a href="../samples/suppressions.html">Suppression register (interactive)</a> | \`tromba scan . --html-interactive --format suppressions-html --output suppressions.html\` |
 | <a href="../samples/org/index.html">Organization dashboard</a> (4 repositories, 3 runs) | \`tromba org repos --output-dir org-report\` |
 | <a href="pr-comment.html">PR comment</a> | \`--emit pr-comment=comment.md\` |
 | <a href="action-plan.html">Action plan (Markdown)</a> | \`--emit action-md=plan.md\` |
 | <a href="../samples/report.json">JSON report</a> | \`--emit json=report.json\` |
 | <a href="../samples/report.sarif">SARIF</a> | \`--emit sarif=report.sarif\` |
+| <a href="../samples/sbom.cdx.json">CycloneDX 1.5 SBOM + VEX</a> | \`--emit cyclonedx-json=sbom.cdx.json\` |
 
 ## Screenshots
 
 ### Terminal UI: results explorer
 
-![Results explorer grouped by package](../site/assets/screens/tui-results.png)
+![Results explorer grouped by package with BLOCK badges and policy summary](../site/assets/screens/tui-results.png)
 
-### Terminal UI: finding detail
+### Terminal UI: finding detail and dependency paths
 
 ![Detail view of one advisory](../site/assets/screens/tui-detail.png)
+
+![Dependency path tree (why)](../site/assets/screens/tui-why.png)
 
 ### Terminal UI: search and licenses
 
@@ -233,9 +242,9 @@ Every report here was produced by Tromba from the demo workspace in [site/demo](
 
 ![Licenses tab](../site/assets/screens/tui-licenses.png)
 
-### Terminal UI: configuration and keys
+### Terminal UI: compact setup and keys
 
-![Configuration screen](../site/assets/screens/tui-config.png)
+![Compact configuration screen](../site/assets/screens/tui-config.png)
 
 ![Help overlay](../site/assets/screens/tui-help.png)
 
@@ -247,9 +256,13 @@ Every report here was produced by Tromba from the demo workspace in [site/demo](
 
 ![Dry-run diff](../site/assets/screens/fix-dry-run.png)
 
-### HTML report and organization dashboard
+### Interactive HTML reports and organization dashboard
 
-![HTML remediation plan](../site/assets/screens/html-report.png)
+![Interactive HTML remediation plan](../site/assets/screens/html-report.png)
+
+![Interactive HTML license compliance report](../site/assets/screens/licenses-html.png)
+
+![Interactive HTML suppression register](../site/assets/screens/suppressions-html.png)
 
 ![Organization dashboard](../site/assets/screens/org-dashboard.png)
 `;
