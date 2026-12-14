@@ -34,6 +34,7 @@ internal static class LicensesCommand
           --emit <format>=<file>      Write extra license report(s) from the same run (repeatable), e.g.
                                       --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt
           --include-license-texts     Include raw licenseText / noticeText fields in JSON output
+          --html-interactive          Enable offline search, filters and sorting in HTML outputs only.
           --no-color                  Disable ANSI color
           --verbose                   Verbose diagnostics on stderr
 
@@ -78,7 +79,7 @@ internal static class LicensesCommand
         var allowLicenses = new List<string>();
         var format = "table";
         bool prodOnly = false, excludeTests = false, directOnly = false, fetchMetadata = false, allowRestore = false;
-        bool ignoreDevInPolicy = false, noCache = false, noColor = false, verbose = false, includeTexts = false;
+        bool ignoreDevInPolicy = false, noCache = false, noColor = false, htmlInteractive = false, verbose = false, includeTexts = false;
         bool explicitFailTiers = false, explicitDeny = false, explicitAllow = false, explicitCacheDir = false, explicitCacheTtl = false;
         int? timeout = null;
         var cacheTtl = DiskCache.DefaultTtl;
@@ -293,6 +294,10 @@ internal static class LicensesCommand
                     break;
                 }
 
+                case "--html-interactive":
+                    if (HasEq()) return await Usage(stderr, $"{name} does not take a value").ConfigureAwait(false);
+                    htmlInteractive = true;
+                    break;
                 case "--no-color":
                     if (HasEq()) return await Usage(stderr, $"{name} does not take a value").ConfigureAwait(false);
                     noColor = true;
@@ -493,7 +498,7 @@ internal static class LicensesCommand
             denyLicenses,
             allowLicenses,
             deps.Clock(),
-            registryMeta);
+            registryMeta, captureLocations: htmlInteractive);
 
         if (summary.ExpiredExceptions is { } expired)
         {
@@ -534,7 +539,7 @@ internal static class LicensesCommand
             AllowLicenses = allowLicenses,
         };
 
-        var fileRenderOpts = new LicenseRenderOptions { UseColor = false, IncludeLicenseTexts = includeTexts };
+        var fileRenderOpts = new LicenseRenderOptions { HtmlInteractive = htmlInteractive, UseColor = false, IncludeLicenseTexts = includeTexts };
         foreach (var (fmt, path) in emits)
         {
             try
@@ -550,7 +555,7 @@ internal static class LicensesCommand
         }
 
         var useColor = !noColor && output is null && stdoutIsTerminal && deps.GetEnvironmentVariable("NO_COLOR") is null;
-        var rendered = LicenseReportRenderer.Render(report, format, new LicenseRenderOptions { UseColor = useColor, IncludeLicenseTexts = includeTexts });
+        var rendered = LicenseReportRenderer.Render(report, format, new LicenseRenderOptions { HtmlInteractive = htmlInteractive, UseColor = useColor, IncludeLicenseTexts = includeTexts });
         try
         {
             if (output is not null)

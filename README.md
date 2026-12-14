@@ -14,7 +14,7 @@ Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn)
 - Reads committed lockfiles and restore outputs only: no build, no package-manager execution, nothing written into the repository.
 - Advisories from [OSV](https://osv.dev) (default), GitHub Advisory Database, or local OSV files (fully offline).
 - Optional CISA KEV and FIRST EPSS enrichment, license policy, package-health signals, static reachability.
-- 9 report formats: `table`, `json`, `markdown`, `action-md`, `pr-comment`, `html`, `sarif`, `csv`, `cyclonedx-json`.
+- 10 report formats: `table`, `json`, `markdown`, `action-md`, `pr-comment`, `html`, `suppressions-html`, `sarif`, `csv`, `cyclonedx-json`.
 - Baselines (gate only on new findings), time-bounded suppressions, repository config file.
 - `tromba fix` plans and applies version upgrades; `tromba why` traces every dependency path introducing a package; `tromba licenses` builds third-party license compliance reports and `THIRD-PARTY-NOTICES` files; `tromba org` scans many repositories into one dashboard.
 
@@ -96,6 +96,8 @@ tromba init
 | Only fixable findings, grouped by package | `tromba scan . --fixable-only --group-by package` |
 | GitHub advisories in addition to OSV | `set GITHUB_TOKEN=<token>` then `tromba scan . --source osv,ghsa` |
 | Fully offline | `tromba scan . --source local:C:\advisories` (OSV JSON file or directory) |
+| Searchable findings and suppression register from one scan | `tromba scan . --html-interactive --format html --output findings.html --emit suppressions-html=suppressions.html` |
+| Searchable license inventory | `tromba licenses . --format html --html-interactive --output licenses.html` |
 | HTML remediation plan | `tromba scan . --format html --output tromba.html` |
 | JSON + SARIF + PR comment from one scan | `tromba scan . --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md` |
 | One work-item report per service | `tromba scan . --split-by service --output-dir reports` |
@@ -210,7 +212,8 @@ SARIF results point at the line to edit (`PackageReference` in the `.csproj`, `P
 | `markdown` (`md`) | wiki / issue |
 | `action-md` | remediation plan: one risk-ordered queue (P0 = KEV or critical) with fix commands per project |
 | `pr-comment` | compact PR comment: verdict, severity counts, new / resolved vs baseline, top actions |
-| `html` | self-contained remediation plan (no scripts) |
+| `html` | Self-contained remediation plan with collapsible details. Use `--html-interactive` for offline search, filters and sorting. |
+| `suppressions-html` | Whole-scan suppression register with applied, expired and unmatched rules, affected locations, reasons, authors and expiry. |
 | `sarif` | SARIF 2.1.0 for code scanning |
 | `csv` | spreadsheet export |
 | `cyclonedx-json` (`cyclonedx`) | CycloneDX 1.5 SBOM + embedded VEX of every resolved component (hashes, dependency edges, vulnerabilities, reachability/suppression analysis) |

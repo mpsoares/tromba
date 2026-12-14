@@ -41,6 +41,7 @@ public sealed class ScanOptions
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
     public List<string> Enrichments { get; set; } = [];
+    public bool HtmlInteractive { get; set; }
     public string Format { get; set; } = "table";
     public string ReportScope { get; set; } = "current";
     public string? Output { get; set; }

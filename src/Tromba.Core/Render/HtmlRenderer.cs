@@ -6,7 +6,7 @@ using static Tromba.Render.ReportText;
 namespace Tromba.Render;
 
 /// <summary>
-/// Self-contained remediation report for email clients and issue trackers: inline CSS only, no &lt;script&gt;, no external
+/// Self-contained remediation report for email clients and issue trackers: script-free by default, no external
 /// assets, every untrusted value HTML-escaped, links restricted to http(s).
 /// </summary>
 public static class HtmlRenderer
@@ -15,7 +15,7 @@ public static class HtmlRenderer
 
     private static StringBuilder A(this StringBuilder b, string s) => b.Append(s);
 
-    public static string Render(AssessmentReport r, IManifestLocator? manifests = null)
+    public static string Render(AssessmentReport r, IManifestLocator? manifests = null, bool interactive = false)
     {
         var plan = ActionPlan.Build(r, manifests);
         var b = new StringBuilder();
@@ -23,7 +23,7 @@ public static class HtmlRenderer
         var title = $"{ToolInfo.Name} Security Remediation Plan" + (ScopeTitle(m.TargetPath) is { Length: > 0 } t ? " — " + t : "");
         b.A("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
             .A("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
-            .A($"<title>{Html(title)}</title>\n").A(Brand.FaviconLink).A("</head>\n")
+            .A($"<title>{Html(title)}</title>\n").A(Brand.FaviconLink).A(HtmlUi.Styles).A("</head>\n")
             .A("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
             .A("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
 
@@ -88,8 +88,11 @@ public static class HtmlRenderer
         }
         else
         {
-            Queue(b, plan);
-            Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items);
+            if (interactive) b.A(HtmlUi.Controls("packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
+            b.A(HtmlUi.Section($"Remediation Queue (highest risk first) · {plan.Items.Count} packages", open: true));
+            Queue(b, plan, interactive, m.PolicyDecision);
+            b.A(HtmlUi.End);
+            Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items, interactive);
         }
 
         b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
@@ -154,32 +157,29 @@ public static class HtmlRenderer
 
         if (r.SuppressedFindings is { Count: > 0 } sup)
         {
-            b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")
-                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#334155;\">Suppressed Findings ({sup.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;color:#475569;\">");
+            b.A(HtmlUi.Section($"Suppressed Findings ({sup.Count})")).A("<ul style=\"margin:0;padding-left:18px;font-size:12px;color:#475569;\">");
             foreach (var x in sup)
             {
                 b.A($"<li><code>{Html(x.Finding.Advisory.Id)}</code> on <code>{Html(x.Finding.Package.Name)}@{Html(x.Finding.Package.ResolvedVersion)}</code> — {Html(x.Reason)} (expires <code>{Html(x.Expires)}</code>{(x.Author is null ? "" : ", author: " + Html(x.Author))})</li>");
             }
 
-            b.A("</ul></div>");
+            b.A("</ul>").A(HtmlUi.End);
         }
 
         if (r.ExpiredSuppressions is { Count: > 0 } exp)
         {
-            b.A("<div style=\"background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:12px 16px;margin-top:16px;color:#92400e;\">")
-                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;\">Expired Suppressions Warning ({exp.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            b.A(HtmlUi.Section($"Expired Suppressions Warning ({exp.Count})", open: true)).A("<ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
             foreach (var x in exp)
             {
                 b.A($"<li><strong>EXPIRED {Html(x.Expires)}</strong> (<code>{Html(x.Id)}</code>): {Html(x.Message)}</li>");
             }
 
-            b.A("</ul></div>");
+            b.A("</ul>").A(HtmlUi.End);
         }
 
         if (r.OperationalErrors.Count > 0)
         {
-            b.A("<div style=\"background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:12px 16px;margin-top:16px;color:#991b1b;\">")
-                .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;\">Operational Errors ({r.OperationalErrors.Count})</h3><ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            b.A(HtmlUi.Section($"Operational Errors ({r.OperationalErrors.Count})")).A("<ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
             foreach (var e in r.OperationalErrors.Take(25))
             {
                 b.A(string.IsNullOrEmpty(e.Scope)
@@ -188,41 +188,54 @@ public static class HtmlRenderer
             }
 
             if (r.OperationalErrors.Count > 25) b.A($"<li>...and {r.OperationalErrors.Count - 25} more operational error(s)</li>");
-            b.A("</ul></div>");
+            b.A("</ul>").A(HtmlUi.End);
         }
 
         b.A($"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;\">{Html(m.ScopeDisclaimer)}<br>{Html(m.AssessmentBoundary)}</div>")
-            .A("</div></div></body></html>\n");
+            .A("</div></div>");
+        if (interactive && plan.Items.Count > 0) b.A(HtmlUi.Script);
+        b.A("</body></html>\n");
         return b.ToString();
     }
 
     private static void Kpi(StringBuilder b, string label, string value, string fg, string bg) =>
-        b.A($"<td width=\"16.6%\" style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;text-align:center;\">")
+        b.A($"<td {HtmlUi.Card(label)} style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;text-align:center;\">")
             .A($"<div style=\"font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;font-weight:600;\">{Html(label)}</div>")
             .A($"<div style=\"font-size:18px;font-weight:700;color:{fg};margin-top:2px;\">{Html(value)}</div></td>");
 
-    private static void Queue(StringBuilder b, ActionPlan plan)
+    private static void Queue(StringBuilder b, ActionPlan plan, bool interactive, PolicyDecision? decision)
     {
         const string Th = "text-align:left;padding:6px 8px;font-size:11px;color:#475569;text-transform:uppercase;border-bottom:2px solid #cbd5e1;";
         const string Td = "padding:6px 8px;font-size:13px;border-bottom:1px solid #e2e8f0;vertical-align:top;";
-        b.A("<h2 style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;\">Remediation Queue (highest risk first)</h2>")
-            .A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:10px;\">{Html(Strip(MarkdownRenderer.ActionSummary(plan)))}</div>")
-            .A("<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;margin-bottom:12px;\">")
-            .A($"<tr><th style=\"{Th}\">#</th><th style=\"{Th}\">Priority</th><th style=\"{Th}\">Package</th><th style=\"{Th}\">Version</th><th style=\"{Th}\">Fix</th><th style=\"{Th}\">Change</th></tr>");
+        b.A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:10px;\">{Html(Strip(MarkdownRenderer.ActionSummary(plan)))}</div>")
+            .A("<table data-grid width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;margin-bottom:12px;\">")
+            .A($"<thead><tr><th style=\"{Th}\">#</th><th style=\"{Th}\">Priority</th><th style=\"{Th}\">Package</th><th style=\"{Th}\">Version</th><th style=\"{Th}\">Fix</th><th style=\"{Th}\">Change</th></tr></thead><tbody>");
         foreach (var i in plan.Items)
         {
             var g = i.Group;
             var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + ReachTag(g.Reachability);
             var fix = g.TargetFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.TargetFix)}</code>";
-            b.A($"<tr><td style=\"{Td}\">{i.Rank}</td><td style=\"{Td}\"><strong>{Html(i.Priority)}</strong> {Html(sev)}</td><td style=\"{Td}\"><strong>{Html(g.Name)}</strong> <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
+            b.A($"<tr data-item data-key='{i.Rank}'><td style=\"{Td}\">{i.Rank}");
+            if (interactive)
+            {
+                var change = i.IsQuickWin ? "Quick win" : i.FixKind == FixKinds.NoFix ? "No fix" : "Major upgrade";
+                foreach (var f in g.Findings)
+                {
+                    var kev = f.ThreatIntel?.KnownExploited == true ? "Listed" : "Not flagged";
+                    var policy = decision?.Blocks(f) == true ? "Blocking" : "Not blocking";
+                    HtmlUi.FindingFacts(b, f, $"data-change='{change}' data-kev='{kev}' data-policy='{policy}' data-baseline='{Html(f.BaselineStatus ?? "Uncompared")}'");
+                }
+            }
+
+            b.A($"</td><td data-sort='{i.Priority}-{6 - Severities.Rank(g.MaxSeverity)}' style=\"{Td}\"><strong>{Html(i.Priority)}</strong> {Html(sev)}</td><td style=\"{Td}\"><strong>{Html(g.Name)}</strong> <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
         }
 
-        b.A("</table>");
+        b.A("</tbody></table>");
     }
 
     private static string Strip(string md) => md.Replace("`", "", StringComparison.Ordinal);
 
-    private static void Bucket(StringBuilder b, string title, string subtitle, string accent, List<ActionItem> items)
+    private static void Bucket(StringBuilder b, string title, string subtitle, string accent, List<ActionItem> items, bool interactive)
     {
         if (items.Count == 0) return;
         b.A($"<h2 style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;border-bottom:2px solid {accent};padding-bottom:6px;\">{Html(title)} ({items.Count})</h2>")
@@ -240,8 +253,8 @@ public static class HtmlRenderer
             };
             var sevText = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "");
             const string Badge = "display:inline-block;font-weight:700;font-size:11px;padding:2px 8px;border-radius:4px;margin-right:6px;";
-            b.A("<div style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;overflow:hidden;\">")
-                .A("<div style=\"background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;\">")
+            b.A($"<details data-mirror='{i.Rank}' style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;\">")
+                .A("<summary style=\"background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;\">")
                 .A($"<span style=\"{Badge}background:#0f172a;color:#ffffff;\">#{i.Rank}</span>")
                 .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
             if (g.HasKev) b.A($"<span style=\"{Badge}background:#7f1d1d;color:#ffffff;\">CISA KEV</span>");
@@ -269,7 +282,7 @@ public static class HtmlRenderer
                 b.A($" <span style=\"background:{bb};color:{bf};padding:1px 6px;border-radius:3px;font-size:11px;font-weight:700;\">{Html(Upper(st))}</span>");
             }
 
-            b.A($" <span style=\"color:#64748b;font-size:12px;\">({Html(g.Ecosystem)} · {Html(g.Relationship)}{(i.IsDev ? " · dev" : "")})</span> &nbsp; <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:4px;\">{Html(g.ResolvedVersion)}</code> &rarr; {target}</div></div>");
+            b.A($" <span style=\"color:#64748b;font-size:12px;\">({Html(g.Ecosystem)} · {Html(g.Relationship)}{(i.IsDev ? " · dev" : "")})</span> &nbsp; <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:4px;\">{Html(g.ResolvedVersion)}</code> &rarr; {target}</div></summary>");
 
             b.A("<div style=\"padding:12px 14px;\">")
                 .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {Html(Plural(g.AdvisoryCount, "advisory", "advisories"))} ({Html(Chips(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
@@ -279,7 +292,26 @@ public static class HtmlRenderer
             }
 
             if (i.Guidance.Length > 0) b.A($"<div style=\"margin-bottom:8px;font-size:13px;color:#334155;\"><strong>Action:</strong> {Html(i.Guidance)}</div>");
-            if (i.TopAdvisories.Count > 0)
+            if (interactive)
+            {
+                b.A($"<details><summary>All advisories and locations ({g.Findings.Count} findings)</summary>");
+                foreach (var f in g.Findings)
+                {
+                    var a = f.Advisory;
+                    var ids = string.Join(" / ", a.Aliases.Prepend(a.Id));
+                    var link = ActionPlan.BestAdvisoryUrl(a) is { } url ? $"<a href='{Html(url)}'>{Html(ids)}</a>" : Html(ids);
+                    b.A($"<p><strong>{link} · {Html(f.Severity.Normalized)}</strong> — {Html(a.Summary)}</p><ul>");
+                    foreach (var l in f.Locations)
+                    {
+                        b.A($"<li>{Html(l.ProjectPath)} · {Html(l.DependencyContext)} · {HtmlUi.Scope(l.IsDev, l.IsTestProject)}");
+                        if (l.LocalAlias is { } alias) b.A($" · {Html(alias)}");
+                        b.A("</li>");
+                    }
+                    b.A("</ul>");
+                }
+                b.A("</details>");
+            }
+            else if (i.TopAdvisories.Count > 0)
             {
                 b.A("<div style=\"margin-bottom:8px;\"><strong style=\"font-size:12px;color:#475569;\">Key Advisories:</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;font-size:13px;\">");
                 foreach (var a in i.TopAdvisories)
@@ -303,7 +335,7 @@ public static class HtmlRenderer
                 b.A($"<pre style=\"margin:8px 0 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:4px;{Mono}font-size:12px;overflow-x:auto;\">{string.Join("\n", i.FixCommands.Select(Html))}</pre>");
             }
 
-            b.A("</div></div>");
+            b.A("</div></details>");
         }
     }
 

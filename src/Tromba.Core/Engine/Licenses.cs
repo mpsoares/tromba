@@ -301,7 +301,7 @@ public static class LicenseInventory
     /// </summary>
     public static LicenseSummary Build(IReadOnlyList<PackageOccurrence> occurrences, IReadOnlyCollection<string> failOnTiers, bool ignoreDev, LicenseConfig? cfg,
         IReadOnlyCollection<string>? denyLicenses = null, IReadOnlyCollection<string>? allowLicenses = null, DateTimeOffset? now = null,
-        IReadOnlyDictionary<string, Health.PackageMetadata>? registryMeta = null)
+        IReadOnlyDictionary<string, Health.PackageMetadata>? registryMeta = null, bool captureLocations = false)
     {
         var overrides = (cfg?.Tiers ?? []).ToDictionary(t => t.Key.Trim().ToUpperInvariant(), t => t.Value.Trim().ToLowerInvariant(), StringComparer.Ordinal);
         var policy = new LicensePolicy(failOnTiers, denyLicenses ?? cfg?.DenyLicenses ?? [], allowLicenses ?? cfg?.AllowLicenses ?? [], overrides);
@@ -404,7 +404,9 @@ public static class LicenseInventory
                 b.AllOptional = false;
             }
 
-            b.AllTest &= o.IsTestProject || TestProjectDetector.IsTestPath(o.ProjectPath);
+            var test = o.IsTestProject || TestProjectDetector.IsTestPath(o.ProjectPath);
+            b.AllTest &= test;
+            if (captureLocations) (b.Locations ??= []).Add(new(o.ProjectPath, o.DependencyContext, o.IsDev, test));
 
             if (o.ProjectPath.Length > 0) a.Projects.Add(o.ProjectPath);
         }
@@ -427,6 +429,7 @@ public static class LicenseInventory
 
             if (!policy.IsActive || i.Allowed || (ignoreDev && i.IsDev == true))
             {
+                i.PolicyExcluded = policy.IsActive && !i.Allowed;
                 continue;
             }
 
@@ -505,6 +508,7 @@ public static class LicenseInventory
         public bool AllDev { get; set; } = true;
         public bool HasOptional { get; set; }
         public bool AllOptional { get; set; } = true;
+        public List<LicenseLocation>? Locations { get; set; }
         public bool AllTest { get; set; } = true;
         public PackageLicenseDetails Details { get; } = details;
 
@@ -521,6 +525,7 @@ public static class LicenseInventory
                 Relationship = Relationship,
                 IsDev = HasDev ? AllDev : null,
                 IsOptional = HasOptional ? AllOptional : null,
+                Locations = Locations?.Distinct().ToList() ?? [],
                 IsTestOnly = projects.Count > 0 && AllTest,
                 Projects = projects.Count > 0 ? projects : null,
                 Authors = Details.Authors,

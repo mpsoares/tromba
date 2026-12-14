@@ -60,6 +60,12 @@ suppressions:
 
 After `expires`, the finding reappears and the suppression is reported as expired with a warning. Suppressions can also be added from the interactive UI (detail view, `s`); the file is edited in place with comments preserved.
 
+### Reviewing suppressions
+
+Run `tromba scan . --format suppressions-html --output suppressions.html` to review every configured rule. Add `--html-interactive` to filter by author, decision, status, scope and expiration. An omitted `author` appears as **Not recorded**. The report displays the configured author without verifying identity. Rules with no package restriction are marked as broad.
+
+A finding goes to the first matching unexpired rule in configuration order. Another matching rule may therefore appear unmatched. Check exclusions, scan coverage and preceding rules before removing an unmatched rule. See [HTML reports](output-formats.md#html-reports) for examples.
+
 ## Baselines
 
 ```

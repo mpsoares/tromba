@@ -62,16 +62,19 @@ internal static class HelpText
 
         OUTPUT
           --format <fmt>               table (default) | json | markdown (md) | action-md | pr-comment | html |
-                                       sarif | csv | cyclonedx-json (cyclonedx). JSON follows schemas/report.v1.schema.json.
+                                       suppressions-html | sarif | csv | cyclonedx-json (cyclonedx).
+                                       JSON follows schemas/report.v1.schema.json.
+                                       suppressions-html covers all configured rules, independent of display filters.
                                        pr-comment: compact gate + baseline delta + top actions for a PR comment.
           --output <file>              Write atomically to <file> instead of stdout.
           --report-scope <scope>       current (default) | full. Export all active findings with full, keeping the scan policy.
+          --html-interactive           Enable offline search, filters and sorting in HTML outputs only.
           --emit <format>=<file>       Also write <format> to <file> from the same scan (repeatable), e.g.
                                        --format html --output r.html --emit sarif=r.sarif --emit full:json=base.json
                                        Prefix a format with full: to export all active findings to that file.
           --split-by service|package   One work-item report per service or package version, plus an index
           --output-dir <dir>           (index.md, or index.html for html); both flags required together.
-                                       Default format with --split-by: action-md. Not with --output, cyclonedx-json or pr-comment.
+                                       Default format with --split-by: action-md. Not with --output, cyclonedx-json, suppressions-html or pr-comment.
           --view summary|compact|detailed   --limit <n>   --show-coverage summary|gaps|all
           --max-width <cols>           Default 140; 0 = unlimited; minimum 60.   --no-color   --verbose
           --sort cvss|severity|package|count|epss|reachability

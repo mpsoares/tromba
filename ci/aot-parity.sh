@@ -88,6 +88,9 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
     run scan . --source "$src" --format "$fmt" --fail-on high --no-color --view detailed --show-coverage all
   done
   run scan . --source "$src" --format json --output "$out/report.json" --emit sarif="$out/report.sarif" --emit html="$out/report.html"
+  printf 'suppressions:\n  - id: CVE-2021-23337\n    reason: parity\n    expires: "2099-01-01"\n' > "$out/audit.yaml"
+  run scan . --source "$src" --config "$out/audit.yaml" --format suppressions-html --html-interactive --emit html="$out/interactive.html"
+  run licenses web --format html --html-interactive
   run scan . --source "$src" --format pr-comment --baseline "$out/report.json"
   run scan web --source "$src" --severity critical --format pr-comment --emit full:json="$out/baseline.json"
   run scan web --source "$src" --format json --baseline "$out/baseline.json" --fail-on-new-only

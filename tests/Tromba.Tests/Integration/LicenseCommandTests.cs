@@ -202,6 +202,7 @@ public sealed class LicenseCommandTests
         var html = File.ReadAllText(htmlOut);
         Assert.StartsWith("<!DOCTYPE html>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<summary>Complete Third-Party Package Inventory", html, StringComparison.Ordinal);
         Assert.Contains("Third-Party License Compliance Report", html, StringComparison.Ordinal);
         Assert.Contains("Compliance Obligations Summary", html, StringComparison.Ordinal);
         Assert.Contains("License Distribution", html, StringComparison.Ordinal);
@@ -580,5 +581,23 @@ public sealed class LicenseCommandTests
         Assert.Contains("Author(s):  Babel Team", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("APPENDIX: STANDARD LICENSE REFERENCES", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("https://spdx.org/licenses/MIT.html", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Interactive_licenses_filter_inventory_and_keep_csv_unchanged()
+    {
+        var repo = TestSupport.CopyToTemp(TestSupport.Mixed);
+        var path = Path.Combine(TestSupport.NewTempDir(), "licenses.html");
+        var csv = await Run(null, "licenses", repo, "--format", "csv", "--deny-license", "MIT");
+        var result = await Run(null, "licenses", repo, "--format", "csv", "--deny-license", "MIT", "--html-interactive", "--emit", "html=" + path);
+        Assert.Equal(csv.Stdout, result.Stdout);
+        Assert.Equal(csv.ExitCode, result.ExitCode);
+        var html = File.ReadAllText(path);
+        foreach (var field in new[] { "<script>", "data-license='MIT'", "data-tier='unknown'", "data-status='violation'", "data-environment=", "data-relationship=", "data-project=", "data-mirror=" })
+            Assert.Contains(field, html, StringComparison.Ordinal);
+        var direct = await Run(null, "licenses", repo, "--format", "html", "--html-interactive");
+        Assert.Contains("data-status='informational'", direct.Stdout, StringComparison.Ordinal);
+        var invalid = await Run(null, "licenses", repo, "--html-interactive=false");
+        Assert.Contains("does not take a value", invalid.Stderr, StringComparison.Ordinal);
     }
 }

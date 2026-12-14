@@ -4,23 +4,33 @@ using Tromba.Model;
 
 namespace Tromba.Engine;
 
-public sealed record SuppressionOutcome(List<Finding> Active, List<SuppressedFinding> Suppressed, List<ExpiredSuppression> Expired);
+public sealed record SuppressionOutcome(List<Finding> Active, List<SuppressedFinding> Suppressed, List<ExpiredSuppression> Expired)
+{
+    public IReadOnlyList<SuppressionDecision> Decisions { get; init; } = [];
+}
 
 /// <summary>Time-bounded suppressions: active through the UTC end of <c>expires</c>; expired rules warn and suppress nothing.</summary>
 public static class Suppressions
 {
     public static SuppressionOutcome Apply(IReadOnlyList<Finding> findings, IReadOnlyList<SuppressionRule> rules, DateTimeOffset now)
     {
-        var today = now.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var active = new List<SuppressionRule>();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var decisions = new List<SuppressionDecision>(rules.Count);
+        var active = new List<(SuppressionRule Rule, SuppressionDecision Decision)>();
         var expired = new List<ExpiredSuppression>();
         foreach (var r in rules)
         {
             var exp = r.Expires.Trim();
-            if (exp.Length > 0 && string.CompareOrdinal(today, exp) > 0)
+            var id = r.Id.Trim();
+            var pkg = string.IsNullOrWhiteSpace(r.Package) ? null : r.Package.Trim();
+            var decision = new SuppressionDecision(id, pkg,
+                string.IsNullOrWhiteSpace(r.Kind) ? "risk-accepted" : r.Kind.Trim().ToLowerInvariant(),
+                r.Reason.Trim(), string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim(), exp,
+                DateOnly.TryParseExact(exp, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+                    ? end.DayNumber - today.DayNumber : null);
+            decisions.Add(decision);
+            if (decision.Expired)
             {
-                var id = r.Id.Trim();
-                var pkg = string.IsNullOrWhiteSpace(r.Package) ? null : r.Package.Trim();
                 expired.Add(new ExpiredSuppression
                 {
                     Id = id,
@@ -35,26 +45,27 @@ public static class Suppressions
                 continue;
             }
 
-            active.Add(r);
+            active.Add((r, decision));
         }
 
         expired = expired.OrderBy(e => e.Expires, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal).ThenBy(e => e.Package ?? "", StringComparer.Ordinal).ToList();
         if (active.Count == 0)
         {
-            return new SuppressionOutcome([.. findings], [], expired);
+            return new SuppressionOutcome([.. findings], [], expired) { Decisions = decisions };
         }
 
         var kept = new List<Finding>();
         var suppressed = new List<SuppressedFinding>();
         foreach (var f in findings)
         {
-            var rule = active.FirstOrDefault(r => Matches(r, f));
+            var (rule, applied) = active.FirstOrDefault(r => Matches(r.Rule, f));
             if (rule is null)
             {
                 kept.Add(f);
                 continue;
             }
 
+            applied.Matches.Add(f);
             suppressed.Add(new SuppressedFinding
             {
                 Finding = f,
@@ -67,7 +78,7 @@ public static class Suppressions
             });
         }
 
-        return new SuppressionOutcome(kept, suppressed, expired);
+        return new SuppressionOutcome(kept, suppressed, expired) { Decisions = decisions };
     }
 
     /// <summary>id matches advisory id or any alias (case-insensitive); optional package is "name" or "ecosystem:name".</summary>

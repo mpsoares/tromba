@@ -21,10 +21,11 @@ public sealed class ScanOutcome
     public AssessmentReport FullReport() => ReportViews.Project(Report,
         FindingSorter.Sort(AllActiveFindings, Report.Metadata.EffectiveOptions.Sort), AllActiveFindings.Count, []);
 
-    public void ApplySuppressions(List<Finding> remaining, IReadOnlyList<SuppressedFinding> suppressed)
+    public void ApplySuppressions(List<Finding> remaining, IReadOnlyList<SuppressedFinding> suppressed, IReadOnlyList<SuppressionDecision> decisions)
     {
         if (suppressed.Count == 0) return;
         Report.SuppressedFindings = [.. Report.SuppressedFindings ?? [], .. suppressed];
+        Report.SuppressionDecisions = [.. Report.SuppressionDecisions, .. decisions];
         if (!ReferenceEquals(remaining, AllActiveFindings))
         {
             AllActiveFindings.Clear();
@@ -291,6 +292,7 @@ public static class ScanPipeline
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
             tracker?.Stage(ScanStage.Rendering, "Preparing results");
+            report.SuppressionDecisions = Suppressions.Apply([], opts.Suppressions, deps.Clock()).Decisions;
             ReportViews.Evaluate(report, []);
             report.Metadata.Providers.AddRange(new QueryResult().Evidence(provider.Name, 0).Select(p => p with { CheckedAt = scanTs }));
             return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
@@ -316,6 +318,7 @@ public static class ScanPipeline
         if (opts.Suppressions.Count > 0)
         {
             var sup = Suppressions.Apply(active, opts.Suppressions, deps.Clock());
+            report.SuppressionDecisions = sup.Decisions;
             active = sup.Active;
             report.SuppressedFindings = sup.Suppressed.Count > 0 ? sup.Suppressed : null;
             report.ExpiredSuppressions = sup.Expired.Count > 0 ? sup.Expired : null;

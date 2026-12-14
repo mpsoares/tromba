@@ -36,7 +36,7 @@ public static class ArgParser
     {
         "--fail-on-unknown", "--fail-on-fixable-only", "--ignore-dev-in-policy", "--fail-on-unassessed", "--filter-affects-policy",
         "--fixable-only", "--unfixable-only", "--prod-only", "--exclude-dev", "--exclude-optional", "--exclude-test-projects",
-        "--quick-wins-only", "--direct-only", "--no-color", "--verbose", "--no-tui",
+        "--quick-wins-only", "--direct-only", "--no-color", "--html-interactive", "--verbose", "--no-tui",
         "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--allow-restore", "--tui",
         "--reachability", "--hide-unreachable", "--ignore-unreachable-in-policy",
     };
@@ -492,6 +492,10 @@ public static class ArgParser
             {
                 throw new UsageException("--split-by does not support --format cyclonedx-json (an SBOM describes the whole target; use --output)");
             }
+            else if (o.Format == ReportFormats.SuppressionsHtml)
+            {
+                throw new UsageException("--split-by does not support --format suppressions-html (the register covers the whole scan)");
+            }
             else if (o.Format == ReportFormats.PrComment)
             {
                 throw new UsageException("--split-by does not support --format pr-comment (one comment summarises the whole change; use --output)");
@@ -545,6 +549,7 @@ public static class ArgParser
             case "--exclude-test-projects": o.ExcludeTestProjects = true; break;
             case "--quick-wins-only": o.QuickWinsOnly = true; break;
             case "--direct-only": o.DirectOnly = true; break;
+            case "--html-interactive": o.HtmlInteractive = true; break;
             case "--no-color": o.NoColor = true; break;
             case "--verbose": o.Verbose = true; break;
             case "--no-tui": parsed.NoTui = true; break;
