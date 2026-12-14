@@ -50,7 +50,7 @@ tromba scan . --severity critical --format html --output critical.html
 tromba scan . --report-scope full --format json --output baseline.json
 ```
 
-In the TUI, press `i` for assessment details and `e` to export. Press `Tab` to change scope. Use Up or Down to change format. The filename extension follows the selected format even after you edit the directory or filename. The current view includes live search. If the destination already exists, press Enter again to replace it. Saving a suppression refreshes the policy decision, baseline counts and both export scopes.
+In the TUI, press `i` for assessment details and `e` to export. Press `Tab` to change scope. Use Up or Down to change format. Choose `html-interactive` for the HTML report with the `--html-interactive` controls. The default filename follows the report type, for example `tromba-action-plan.md` or `tromba-findings.sarif`. After you edit the directory or filename, only the extension follows the selected format. The current view includes live search. If the destination already exists, press Enter again to replace it. Saving a suppression refreshes the policy decision, baseline counts and both export scopes.
 
 The JSON `metadata` object records how to interpret the report.
 

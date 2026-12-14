@@ -507,7 +507,7 @@ public sealed partial class TuiTests
         {
             app.HandleKey(K(ConsoleKey.UpArrow));
             var format = TuiApp.ExportFormats[app.ExportFormatIndex];
-            Assert.Equal(stem + Tromba.Render.ReportFormats.FileExtension(format), app.ExportPath);
+            Assert.Equal(stem + TuiApp.ExportExtension(format), app.ExportPath);
         }
 
         app.HandleKey(K(ConsoleKey.Home));
@@ -519,15 +519,32 @@ public sealed partial class TuiTests
     }
 
     [Fact]
+    public async Task Export_default_name_follows_the_report_type_until_edited()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('e'));
+        foreach (var expected in new[] { "tromba-pr-comment.md", "tromba-report.html", "tromba-report-interactive.html", "tromba-report.json" })
+        {
+            app.HandleKey(K(ConsoleKey.DownArrow));
+            Assert.Equal(expected, app.ExportPath);
+        }
+
+        app.HandleKey(K(ConsoleKey.Home));
+        Type(app, "q4-");
+        app.HandleKey(K(ConsoleKey.DownArrow)); // markdown
+        Assert.Equal("q4-tromba-report.md", app.ExportPath);
+    }
+
+    [Fact]
     public async Task Export_format_change_keeps_dotted_and_compound_stems()
     {
         var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
         app.HandleKey(C('e'));
         app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
         Type(app, "audit.cdx.md");
-        foreach (var expected in new[] { "audit.cdx.md", "audit.cdx.html", "audit.cdx.json", "audit.cdx.md" })
+        foreach (var expected in new[] { "audit.cdx.md", "audit.cdx.html", "audit.cdx.html", "audit.cdx.json", "audit.cdx.md" })
         {
-            app.HandleKey(K(ConsoleKey.DownArrow)); // pr-comment, html, json, markdown
+            app.HandleKey(K(ConsoleKey.DownArrow)); // pr-comment, html, html-interactive, json, markdown
             Assert.Equal(expected, app.ExportPath);
         }
 
@@ -560,13 +577,13 @@ public sealed partial class TuiTests
         app.HandleKey(C('v')); // HIGH+ => 4 findings
         app.HandleKey(C('e'));
         Assert.Equal(TuiScreen.Export, app.Screen);
-        Assert.Equal("tromba-report.md", app.ExportPath);
+        Assert.Equal("tromba-action-plan.md", app.ExportPath);
         while (TuiApp.ExportFormats[app.ExportFormatIndex] != "sarif")
         {
             app.HandleKey(K(ConsoleKey.RightArrow));
         }
 
-        Assert.Equal("tromba-report.sarif", app.ExportPath); // default name follows the format
+        Assert.Equal("tromba-findings.sarif", app.ExportPath); // default name follows the report type
         var dest = Path.Combine(TestSupport.NewTempDir(), "out.sarif");
         app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
         Type(app, dest);
@@ -579,7 +596,7 @@ public sealed partial class TuiTests
 
         foreach (var fmt in TuiApp.ExportFormats)
         {
-            var p = Path.Combine(TestSupport.NewTempDir(), "r" + Tromba.Render.ReportFormats.FileExtension(fmt));
+            var p = Path.Combine(TestSupport.NewTempDir(), "r" + TuiApp.ExportExtension(fmt));
             app.HandleKey(C('e'));
             while (TuiApp.ExportFormats[app.ExportFormatIndex] != fmt)
             {
@@ -590,6 +607,7 @@ public sealed partial class TuiTests
             Type(app, p);
             app.HandleKey(K(ConsoleKey.Enter, '\r'));
             Assert.True(File.Exists(p), fmt);
+            Assert.Equal(fmt == TuiApp.InteractiveHtml, File.ReadAllText(p).Contains("<script>", StringComparison.Ordinal));
         }
     }
 
