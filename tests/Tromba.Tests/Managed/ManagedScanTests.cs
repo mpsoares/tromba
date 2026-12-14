@@ -1354,6 +1354,514 @@ public sealed class ManagedScanTests
         }
     }
 
+    [Fact]
+    public async Task M07_all_renderers_agree_emit_does_not_rescan_canary_absent_and_formats_valid()
+    {
+        const string Canary = "CANARY_M07_SECRET_TOKEN_999";
+        var repo = CleanRepo();
+        File.WriteAllText(Path.Combine(repo, "Dockerfile"), "FROM ubuntu:latest\n");
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+            integrations:
+              trivy:
+                suppressions:
+                  - category: iac
+                    rule: DS-0099
+                    target: Dockerfile
+                    kind: risk-accepted
+                    reason: accepted test rule
+                    author: sec@example.com
+                    expires: 2026-12-31
+            """);
+
+        var trustedDir = TestSupport.NewTempDir();
+        var trustedBin = Path.Combine(trustedDir, OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+
+        var secretPayload = Utf8($$"""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "config/app.env",
+                  "Class": "secret",
+                  "Secrets": [
+                    {
+                      "RuleID": "aws-access-key-id",
+                      "Category": "AWS",
+                      "Severity": "CRITICAL",
+                      "Title": "Leaked {{Canary}}",
+                      "StartLine": 4,
+                      "EndLine": 4,
+                      "Match": "{{Canary}}",
+                      "Code": {"Lines": [{"Number": 4, "Content": "KEY={{Canary}}"}]}
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var iacPayload = Utf8($$$"""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "Dockerfile",
+                  "Class": "config",
+                  "Type": "dockerfile",
+                  "MisconfSummary": {"Successes": 3, "Failures": 2, "Exceptions": 0},
+                  "Misconfigurations": [
+                    {
+                      "ID": "DS-0002",
+                      "Title": "=HYPERLINK(\"http://bad\") Root user",
+                      "Resolution": "Add non-root USER instruction",
+                      "Severity": "HIGH",
+                      "Status": "FAIL",
+                      "CauseMetadata": {"StartLine": 1, "Code": {"Lines": [{"Content": "{{{Canary}}}"}]}}
+                    },
+                    {
+                      "ID": "DS-0099",
+                      "Title": "Suppressed IaC rule",
+                      "Severity": "MEDIUM",
+                      "Status": "FAIL",
+                      "CauseMetadata": {"StartLine": 2}
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var imgPayload = Utf8($$"""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "container_image",
+              "Metadata": {
+                "OS": {"Family": "debian", "Name": "12.8"},
+                "ImageConfig": {"os": "linux", "architecture": "amd64"},
+                "RepoDigests": ["registry.example/team/api@sha256:abcdef"]
+              },
+              "Results": [
+                {
+                  "Target": "debian 12.8",
+                  "Class": "os-pkgs",
+                  "Type": "debian",
+                  "Packages": [{"Name": "openssl", "Version": "3.0.11"}],
+                  "Vulnerabilities": [
+                    {"VulnerabilityID": "CVE-2024-5555", "PkgName": "openssl", "InstalledVersion": "3.0.11", "FixedVersion": "3.0.12", "Severity": "HIGH", "Title": "OpenSSL vuln"}
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var scanInvocations = 0;
+        var runner = new FakeProcessRunner((spec, _) =>
+        {
+            if (spec.Arguments[0] == "--version")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(2));
+            }
+
+            scanInvocations++;
+            if (spec.Arguments[0] == "image")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, imgPayload, Canary, TimeSpan.FromMilliseconds(8));
+            }
+
+            var isSecret = spec.Arguments.Contains("secret");
+            return new ManagedProcessResult(false, false, false, false, false, 0, isSecret ? secretPayload : iacPayload, Canary, TimeSpan.FromMilliseconds(8));
+        });
+        var scanner = new TrivyScanner(runner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+
+        var outDir = TestSupport.NewTempDir();
+        var fTable = Path.Combine(outDir, "r.txt");
+        var fHtml = Path.Combine(outDir, "r.html");
+        var fMd = Path.Combine(outDir, "r.md");
+        var fAction = Path.Combine(outDir, "action.md");
+        var fPr = Path.Combine(outDir, "pr.md");
+        var fSarif = Path.Combine(outDir, "r.sarif");
+        var fCsv = Path.Combine(outDir, "r.csv");
+        var fCdx = Path.Combine(outDir, "r.cdx.json");
+        var fSup = Path.Combine(outDir, "sup.html");
+
+        var res = await RunWith(ManagedDeps(scanner),
+            "scan", repo, "--no-tui", "--source", Src, "--enrich", "none",
+            "--trivy", "secrets,iac,containers", "--image", "registry.example/team/api:1.0", "--trivy-path", trustedBin,
+            "--format", "json",
+            "--emit", $"table={fTable}",
+            "--emit", $"html={fHtml}",
+            "--emit", $"markdown={fMd}",
+            "--emit", $"action-md={fAction}",
+            "--emit", $"pr-comment={fPr}",
+            "--emit", $"sarif={fSarif}",
+            "--emit", $"csv={fCsv}",
+            "--emit", $"cyclonedx-json={fCdx}",
+            "--emit", $"suppressions-html={fSup}");
+
+        Assert.Equal(ExitCodes.PolicyFailure, res.ExitCode);
+        Assert.Equal(3, scanInvocations); // secrets + iac + containers ONCE; --emit never rescans!
+
+        // Synthetic canary must NEVER appear in stdout, stderr, or ANY emitted file!
+        Assert.DoesNotContain(Canary, res.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(Canary, res.Stderr, StringComparison.Ordinal);
+        foreach (var path in new[] { fTable, fHtml, fMd, fAction, fPr, fSarif, fCsv, fCdx, fSup })
+        {
+            var text = File.ReadAllText(path);
+            Assert.DoesNotContain(Canary, text, StringComparison.Ordinal);
+        }
+
+        // Static HTML: script-free, has managed sections and findings, no misleading green empty banner.
+        var staticHtml = File.ReadAllText(fHtml);
+        Assert.DoesNotContain("<script>", staticHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Managed Scanners", staticHtml);
+        Assert.Contains("Managed Secrets", staticHtml);
+        Assert.Contains("Managed IaC Misconfigurations", staticHtml);
+        Assert.Contains("Managed Container Vulnerabilities", staticHtml);
+        Assert.Contains("aws-access-key-id", staticHtml);
+        Assert.Contains("DS-0002", staticHtml);
+        Assert.Contains("CVE-2024-5555", staticHtml);
+
+        // Interactive HTML includes script + engine/category filter facts while keeping policy unchanged.
+        var fInteractive = Path.Combine(outDir, "r-interactive.html");
+        var interRes = await RunWith(ManagedDeps(scanner),
+            "scan", repo, "--no-tui", "--source", Src, "--enrich", "none",
+            "--trivy", "secrets,iac,containers", "--image", "registry.example/team/api:1.0", "--trivy-path", trustedBin,
+            "--format", "html", "--html-interactive", "--output", fInteractive);
+        Assert.Equal(ExitCodes.PolicyFailure, interRes.ExitCode);
+        var interHtml = File.ReadAllText(fInteractive);
+        Assert.Contains("<script>", interHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("data-engine='trivy'", interHtml);
+        Assert.Contains("data-category='secrets'", interHtml);
+        Assert.Contains("data-category='iac'", interHtml);
+        Assert.Contains("data-category='containers'", interHtml);
+        Assert.DoesNotContain(Canary, interHtml, StringComparison.Ordinal);
+
+        // SARIF 2.1.0: namespaced rules, real physical locations for secrets/IaC, logicalLocations (no fake physicalLocation) for containers.
+        using (var sarifDoc = JsonDocument.Parse(File.ReadAllText(fSarif)))
+        {
+            var run = sarifDoc.RootElement.GetProperty("runs")[0];
+            var ruleIds = run.GetProperty("tool").GetProperty("driver").GetProperty("rules").EnumerateArray()
+                .Select(x => x.GetProperty("id").GetString()).ToList();
+            Assert.Contains("trivy/secrets/aws-access-key-id", ruleIds);
+            Assert.Contains("trivy/iac/DS-0002", ruleIds);
+            Assert.Contains("trivy/containers/CVE-2024-5555", ruleIds);
+
+            var results = run.GetProperty("results").EnumerateArray().ToList();
+            var secResult = results.Single(x => x.GetProperty("ruleId").GetString() == "trivy/secrets/aws-access-key-id");
+            Assert.Equal("config/app.env", secResult.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("artifactLocation").GetProperty("uri").GetString());
+            Assert.Equal(4, secResult.GetProperty("locations")[0].GetProperty("physicalLocation").GetProperty("region").GetProperty("startLine").GetInt32());
+
+            var imgResult = results.Single(x => x.GetProperty("ruleId").GetString() == "trivy/containers/CVE-2024-5555");
+            Assert.False(imgResult.GetProperty("locations")[0].TryGetProperty("physicalLocation", out _));
+            Assert.True(imgResult.GetProperty("locations")[0].TryGetProperty("logicalLocations", out _));
+        }
+
+        // CSV: managed mode adds category,target and neutralizes spreadsheet formulas ('=HYPERLINK...).
+        var managedCsv = File.ReadAllText(fCsv);
+        Assert.Contains(",category,target\r\n", managedCsv);
+        Assert.Contains("'=HYPERLINK", managedCsv);
+        Assert.Contains(",secrets,config/app.env\r\n", managedCsv);
+
+        // Native-only CSV must stay unchanged (no category/target columns).
+        var nativeCsvRes = await RunWith(ManagedDeps(new TrivyScanner(new FakeProcessRunner((_, _) => throw new InvalidOperationException("never")), fileExists: _ => false, controlledWorkingDir: cwd)),
+            "scan", repo, "--no-tui", "--source", Src, "--enrich", "none", "--format", "csv");
+        Assert.DoesNotContain(",category,target", nativeCsvRes.Stdout);
+
+        // CycloneDX: native SBOM only, explicit scope note, no invented secret/IaC components.
+        using (var cdxDoc = JsonDocument.Parse(File.ReadAllText(fCdx)))
+        {
+            var props = cdxDoc.RootElement.GetProperty("metadata").GetProperty("properties").EnumerateArray().ToList();
+            Assert.Contains(props, p => p.GetProperty("name").GetString() == "tromba:managed-scope-note");
+            var compNames = cdxDoc.RootElement.GetProperty("components").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
+            Assert.DoesNotContain("Dockerfile", compNames);
+            Assert.DoesNotContain("config/app.env", compNames);
+        }
+
+        // Markdown / action-md / PR comment / suppressions-html all include managed context cleanly.
+        Assert.Contains("## Managed Scanners", File.ReadAllText(fMd));
+        Assert.Contains("## Managed Scanners", File.ReadAllText(fAction));
+        Assert.Contains("Managed scanners:", File.ReadAllText(fPr));
+        Assert.Contains("DS-0099", File.ReadAllText(fSup));
+        Assert.Contains("Managed Applied rules", File.ReadAllText(fSup));
+
+        // --split-by with --trivy is rejected clearly.
+        var splitReject = await RunWith(ManagedDeps(scanner),
+            "scan", repo, "--no-tui", "--trivy", "secrets", "--split-by", "service", "--output-dir", outDir);
+        Assert.Equal(ExitCodes.OperationalError, splitReject.ExitCode);
+        Assert.Contains("--split-by", splitReject.Stderr);
+    }
+
+    // ------------------------------------------------------------------ M08: doctor, TUI, and org
+
+    [Fact]
+    public async Task M08_doctor_trivy_probes_version_only_reports_unknowns_and_handles_failures()
+    {
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+        var calls = new List<IReadOnlyList<string>>();
+
+        var okRunner = new FakeProcessRunner((spec, _) =>
+        {
+            calls.Add(spec.Arguments);
+            return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(3));
+        });
+        var okScanner = new TrivyScanner(okRunner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+
+        var okText = await RunWith(ManagedDeps(okScanner), "doctor", "--trivy", "--trivy-path", trustedBin);
+        Assert.Equal(ExitCodes.Ok, okText.ExitCode);
+        Assert.Single(calls);
+        Assert.Equal("--version", calls[0][0]); // never runs fs or image!
+        Assert.Contains("0.77.0", okText.Stdout);
+        Assert.Contains("Registry reachability and DB freshness", okText.Stdout);
+
+        var okJson = await RunWith(ManagedDeps(okScanner), "doctor", "--trivy", "--trivy-path", trustedBin, "--json");
+        Assert.Equal(ExitCodes.Ok, okJson.ExitCode);
+        using (var doc = JsonDocument.Parse(okJson.Stdout))
+        {
+            Assert.Equal("ok", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal("0.77.0", doc.RootElement.GetProperty("version").GetString());
+            Assert.Contains("registryAccess", doc.RootElement.GetProperty("unknowns").EnumerateArray().Select(x => x.GetString()));
+        }
+
+        // Missing binary -> exit 2 with actionable guidance.
+        var missingScanner = new TrivyScanner(okRunner, fileExists: _ => false, controlledWorkingDir: cwd);
+        var missingRes = await RunWith(ManagedDeps(missingScanner), "doctor", "--trivy");
+        Assert.Equal(ExitCodes.OperationalError, missingRes.ExitCode);
+        Assert.Contains("TRIVY_NOT_FOUND", missingRes.Stdout);
+        Assert.Contains("Install Trivy", missingRes.Stdout);
+
+        // Incompatible old version -> exit 2.
+        var oldRunner = new FakeProcessRunner((_, _) => new ManagedProcessResult(false, false, false, false, false, 0,
+            Utf8("""{"Version":"0.50.0"}"""), "", TimeSpan.FromMilliseconds(2)));
+        var oldScanner = new TrivyScanner(oldRunner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+        var oldRes = await RunWith(ManagedDeps(oldScanner), "doctor", "--trivy", "--trivy-path", trustedBin);
+        Assert.Equal(ExitCodes.OperationalError, oldRes.ExitCode);
+        Assert.Contains("TRIVY_UNSUPPORTED_VERSION", oldRes.Stdout);
+
+        // Missing flag -> usage error exit 2.
+        Assert.Equal(ExitCodes.OperationalError, (await RunWith(ManagedDeps(okScanner), "doctor")).ExitCode);
+    }
+
+    [Fact]
+    public async Task M08_tui_preserves_managed_flags_never_saves_binary_path_renders_at_80x24_and_exports_without_rescanning()
+    {
+        const string Canary = "CANARY_TUI_SECRET_888";
+        var repo = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(repo, "Dockerfile"), "FROM ubuntu:latest\n");
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+            integrations:
+              trivy:
+                required: [secrets]
+            """);
+
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+
+        // 1) Explicit flags survive ConfigForm reconstruction; Form.Save() NEVER writes trivy or trivy-path to YAML.
+        var (formWithFlags, err1, _) = Tromba.Cli.Tui.ConfigForm.Create(
+            ["scan", repo, "--source", Src, "--enrich", "none", "--trivy", "secrets", "--trivy-path", trustedBin], _ => null);
+        Assert.Null(err1);
+        var built = formWithFlags.BuildOptions();
+        Assert.Equal(["secrets"], built.Trivy);
+        Assert.Equal(trustedBin, built.TrivyPath);
+        var savedPath = formWithFlags.Save();
+        var savedYaml = File.ReadAllText(savedPath);
+        Assert.DoesNotContain(trustedBin, savedYaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("trivy-path", savedYaml, StringComparison.Ordinal);
+
+        // 2) Compact setup surfaces required Trivy categories and 'm' opts in for the run.
+        var scanCalls = 0;
+        var secretPayload = Utf8($$"""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "app.env",
+                  "Class": "secret",
+                  "Secrets": [
+                    {"RuleID": "aws-access-key-id", "Category": "AWS", "Severity": "CRITICAL", "StartLine": 2, "EndLine": 2, "Match": "{{Canary}}"}
+                  ]
+                }
+              ]
+            }
+            """);
+        var runner = new FakeProcessRunner((spec, _) =>
+        {
+            if (spec.Arguments[0] == "--version")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(2));
+            }
+
+            scanCalls++;
+            return new ManagedProcessResult(false, false, false, false, false, 0, secretPayload, "", TimeSpan.FromMilliseconds(5));
+        });
+        var scanner = new TrivyScanner(runner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+        var deps = ManagedDeps(scanner);
+
+        var (form, _, _) = Tromba.Cli.Tui.ConfigForm.Create(["scan", repo, "--source", Src, "--enrich", "none", "--no-cache"], _ => null);
+        var app = new Tromba.Cli.Tui.TuiApp(form, (o, ct) =>
+        {
+            o.TrivyPath = trustedBin;
+            return ScanPipeline.ExecuteAsync(o, deps, _ => { }, ct);
+        }, () => TestSupport.FixedNow, color: false);
+
+        var setupFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("required: secrets", setupFrame);
+        Assert.Contains("press m to opt in", setupFrame);
+
+        // Move off Target row and press 'm' to opt in for this run, then start scan.
+        app.HandleKey(new ConsoleKeyInfo('\t', ConsoleKey.Tab, false, false, false));
+        app.HandleKey(new ConsoleKeyInfo('m', ConsoleKey.M, false, false, false));
+        Assert.Equal("secrets", app.Form["trivy"]);
+
+        app.StartScan();
+        await app.PendingScan!;
+        app.Poll();
+
+        Assert.Equal(1, scanCalls);
+        Assert.Equal(ExitCodes.PolicyFailure, app.ExitCode);
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Results, app.Screen);
+        Assert.Equal(Tromba.Cli.Tui.ResultsTab.Managed, app.Tab);
+
+        // 80x24 rendering: managed row visible, canary absent, package-only actions disabled.
+        var resultsFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("6 Managed (1)", resultsFrame);
+        Assert.Contains("aws-access-key-id", resultsFrame);
+        Assert.DoesNotContain(Canary, resultsFrame, StringComparison.Ordinal);
+
+        // Open detail and verify 'y' and 's' refuse package-only actions cleanly.
+        app.HandleKey(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Detail, app.Screen);
+        var detailFrame = string.Join("\n", app.Render(80, 24));
+        Assert.Contains("aws-access-key-id", detailFrame);
+        Assert.DoesNotContain(Canary, detailFrame, StringComparison.Ordinal);
+
+        Assert.False(app.OpenWhy(app.DetailItem, Tromba.Cli.Tui.TuiScreen.Detail));
+        Assert.False(app.OpenSuppress());
+        Assert.Contains("integrations.trivy.suppressions", app.Toast);
+
+        // Export from TUI writes JSON with managed evidence and NEVER rescans!
+        var exportFile = Path.Combine(TestSupport.NewTempDir(), "tui-export.json");
+        app.HandleKey(new ConsoleKeyInfo('e', ConsoleKey.E, false, false, false));
+        Assert.Equal(Tromba.Cli.Tui.TuiScreen.Export, app.Screen);
+        // Switch format to json and set path
+        while (Tromba.Cli.Tui.TuiApp.ExportFormats[app.ExportFormatIndex] != ReportFormats.Json)
+        {
+            app.HandleKey(new ConsoleKeyInfo('\0', ConsoleKey.DownArrow, false, false, false));
+        }
+        // Clear path and type exportFile
+        app.HandleKey(new ConsoleKeyInfo('\u0015', ConsoleKey.U, false, false, true));
+        foreach (var ch in exportFile) app.HandleKey(new ConsoleKeyInfo(ch, ConsoleKey.A, false, false, false));
+        app.PerformExport();
+        Assert.Equal(1, scanCalls); // export never relaunched Trivy!
+        Assert.True(File.Exists(exportFile));
+        var exportedText = File.ReadAllText(exportFile);
+        Assert.Contains("aws-access-key-id", exportedText);
+        Assert.DoesNotContain(Canary, exportedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task M08_org_supports_filesystem_managed_checks_fails_iac_only_repo_and_preserves_last_complete_baseline()
+    {
+        var reposRoot = TestSupport.NewTempDir();
+        var nativeRepo = Path.Combine(reposRoot, "app-native");
+        Directory.CreateDirectory(nativeRepo);
+        var cleanSrc = CleanRepo();
+        foreach (var f in Directory.GetFiles(cleanSrc, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(cleanSrc, f);
+            var dst = Path.Combine(nativeRepo, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+            File.Copy(f, dst, overwrite: true);
+        }
+
+        // Infrastructure-only repo (0 native manifests, only Dockerfile).
+        var infraRepo = Path.Combine(reposRoot, "infra-only");
+        Directory.CreateDirectory(infraRepo);
+        File.WriteAllText(Path.Combine(infraRepo, "Dockerfile"), "FROM ubuntu:latest\n");
+
+        var outDir = TestSupport.NewTempDir();
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var cwd = TestSupport.NewTempDir();
+
+        var iacFailPayload = Utf8("""
+            {
+              "SchemaVersion": 2,
+              "ArtifactType": "filesystem",
+              "Results": [
+                {
+                  "Target": "Dockerfile",
+                  "Class": "config",
+                  "Type": "dockerfile",
+                  "MisconfSummary": {"Successes": 3, "Failures": 1, "Exceptions": 0},
+                  "Misconfigurations": [
+                    {"ID": "DS-0002", "Title": "Root user", "Severity": "HIGH", "Status": "FAIL", "CauseMetadata": {"StartLine": 1}}
+                  ]
+                }
+              ]
+            }
+            """);
+
+        var failInfra = false;
+        var runner = new FakeProcessRunner((spec, _) =>
+        {
+            if (spec.Arguments[0] == "--version")
+            {
+                return new ManagedProcessResult(false, false, false, false, false, 0, Utf8(Trivy077VersionJson), "", TimeSpan.FromMilliseconds(2));
+            }
+
+            var target = spec.Arguments[^1];
+            if (target.EndsWith("infra-only", StringComparison.OrdinalIgnoreCase))
+            {
+                if (failInfra)
+                {
+                    return new ManagedProcessResult(false, false, false, false, false, 1, [], "engine error", TimeSpan.FromMilliseconds(5));
+                }
+
+                return new ManagedProcessResult(false, false, false, false, false, 0, iacFailPayload, "", TimeSpan.FromMilliseconds(8));
+            }
+
+            return new ManagedProcessResult(false, false, false, false, false, 0, Utf8("""{"SchemaVersion":2,"ArtifactType":"filesystem"}"""), "", TimeSpan.FromMilliseconds(5));
+        });
+        var scanner = new TrivyScanner(runner, fileExists: p => p == trustedBin, controlledWorkingDir: cwd);
+
+        // Run 1: infra-only repo has HIGH IaC finding -> org fails with PolicyFailure (exit 1), NOT treated as empty!
+        var run1 = await RunWith(ManagedDeps(scanner),
+            "org", reposRoot, "--output-dir", outDir, "--source", Src, "--enrich", "none",
+            "--trivy", "iac", "--trivy-path", trustedBin, "--fail-on", "high");
+        Assert.Equal(ExitCodes.PolicyFailure, run1.ExitCode);
+
+        var infraLastComplete = Path.Combine(outDir, "repos", "infra-only", Tromba.Org.OrgRunner.LastCompleteReportFile);
+        Assert.True(File.Exists(infraLastComplete));
+        var savedCompleteBytes = File.ReadAllBytes(infraLastComplete);
+
+        using (var sumDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, Tromba.Org.OrgRunner.SummaryFile))))
+        {
+            var infra = sumDoc.RootElement.GetProperty("repos").EnumerateArray().Single(r => r.GetProperty("name").GetString() == "infra-only");
+            Assert.Equal("fail", infra.GetProperty("status").GetString());
+            Assert.Equal(ExitCodes.PolicyFailure, infra.GetProperty("exitCode").GetInt32());
+            Assert.Equal(1, infra.GetProperty("managed").GetProperty("findings").GetInt32());
+            Assert.Equal(1, infra.GetProperty("managed").GetProperty("blocking").GetInt32());
+        }
+
+        var indexHtml = File.ReadAllText(Path.Combine(outDir, Tromba.Org.OrgRunner.IndexFile));
+        Assert.Contains("<th>Managed</th>", indexHtml);
+        Assert.Contains("1 blocking", indexHtml);
+        Assert.Contains("native dependency findings only", indexHtml);
+
+        // Run 2: managed check fails in infra-only -> overall org exit 2 AND last-complete-report.json is preserved!
+        failInfra = true;
+        var run2 = await RunWith(ManagedDeps(scanner),
+            "org", reposRoot, "--output-dir", outDir, "--source", Src, "--enrich", "none",
+            "--trivy", "iac", "--trivy-path", trustedBin, "--fail-on", "high");
+        Assert.Equal(ExitCodes.OperationalError, run2.ExitCode);
+        Assert.Equal(savedCompleteBytes, File.ReadAllBytes(infraLastComplete));
+    }
+
     // ------------------------------------------------------------------ M09: opt-in real process termination smoke test
 
     [Fact]

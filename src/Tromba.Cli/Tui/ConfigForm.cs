@@ -98,6 +98,12 @@ public sealed class ConfigForm
         new() { Id = "exclude-package", Label = "Exclude packages", Section = "Exclusions", Kind = FieldKind.Text, Flag = "--exclude-package", ConfigKey = ["exclude_packages"], IsList = true, Read = o => L(o.ExcludePackages.Select(p => p.Raw)), Hint = "nuget:<glob> or npm:<glob>" },
         new() { Id = "exclude-advisory", Label = "Exclude advisories", Section = "Exclusions", Kind = FieldKind.Text, Flag = "--exclude-advisory", ConfigKey = ["exclude_advisories"], IsList = true, Read = o => L(o.ExcludeAdvisories) },
 
+        // Run-only managed scanner options: ConfigKey is intentionally null so binary paths and opt-in flags are never saved to source control.
+        new() { Id = "trivy", Label = "Trivy categories", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--trivy", IsList = true, Read = o => L(o.Trivy), Hint = "secrets, iac, containers (per-run opt-in; never saved)" },
+        new() { Id = "image", Label = "Container images", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--image", IsList = true, Read = o => L(o.Images), Hint = "remote OCI refs, comma-separated (requires containers)" },
+        new() { Id = "image-tar", Label = "Image tar archives", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--image-tar", IsList = true, Read = o => L(o.ImageArchives), Hint = "local OCI tar paths, comma-separated (requires containers)" },
+        new() { Id = "trivy-path", Label = "Trivy executable", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--trivy-path", Read = o => o.TrivyPath ?? "", Hint = "absolute path to trivy binary (never saved)" },
+
         new() { Id = Run, Label = "[ Run scan ]", Section = "", Kind = FieldKind.Button },
     ];
 
@@ -184,8 +190,19 @@ public sealed class ConfigForm
                 continue;
             }
 
-            args.Add(f.Flag!);
-            args.Add(v);
+            if (f.Id is "image" or "image-tar")
+            {
+                foreach (var item in v.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    args.Add(f.Flag!);
+                    args.Add(item);
+                }
+            }
+            else
+            {
+                args.Add(f.Flag!);
+                args.Add(v);
+            }
         }
 
         ScanOptions o;

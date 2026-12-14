@@ -10,6 +10,7 @@ internal static class SuppressionHtmlRenderer
     internal static string Render(AssessmentReport report, bool interactive)
     {
         var rules = report.SuppressionDecisions;
+        var managedRules = report.Managed?.SuppressionDecisions ?? [];
         var m = report.Metadata;
         var b = new StringBuilder();
         b.Append("<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>")
@@ -27,17 +28,19 @@ internal static class SuppressionHtmlRenderer
             b.Append("<p class='warning'><strong>Incomplete assessment.</strong> Matches may be missing. Review coverage before changing any rule.</p>");
         }
 
-        b.Append($"<p><strong>{rules.Count} configured rules</strong> · {rules.Sum(d => d.Matches.Count)} suppressed findings · {rules.Sum(d => d.Matches.Sum(f => f.Locations.Count))} locations</p>")
+        var totalRules = rules.Count + managedRules.Count;
+        var totalSuppressed = rules.Sum(d => d.Matches.Count) + managedRules.Sum(d => d.Matches.Count);
+        b.Append($"<p><strong>{totalRules} configured rules</strong> ({rules.Count} native{(managedRules.Count > 0 ? $", {managedRules.Count} managed" : "")}) · {totalSuppressed} suppressed findings · {rules.Sum(d => d.Matches.Sum(f => f.Locations.Count))} native locations</p>")
             .Append("<p>All rules in this scan, before display filters. Dates are inclusive through the end of the UTC day. Review flags can overlap.</p>");
-        if (rules.Count == 0) b.Append("<p>No suppression rules configured.</p>");
+        if (totalRules == 0) b.Append("<p>No suppression rules configured.</p>");
         else
         {
             b.Append("<div class='cards'>");
-            Card("Applied", rules.Count(d => d.Status == "Applied"), "status", "Applied");
-            Card("Expires in 0–30 days", rules.Count(d => d.ExpiringSoon), "expiry", "Due soon");
-            Card("Expired", rules.Count(d => d.Expired), "status", "Expired");
-            Card("Unmatched", rules.Count(d => d.Status == "Unmatched"), "status", "Unmatched");
-            Card("Missing author", rules.Count(d => d.Author is null), "attribution", "Missing");
+            Card("Applied", rules.Count(d => d.Status == "Applied") + managedRules.Count(d => d.Status == "Applied"), "status", "Applied");
+            Card("Expires in 0–30 days", rules.Count(d => d.ExpiringSoon) + managedRules.Count(d => d.ExpiringSoon), "expiry", "Due soon");
+            Card("Expired", rules.Count(d => d.Expired) + managedRules.Count(d => d.Expired), "status", "Expired");
+            Card("Unmatched", rules.Count(d => d.Status == "Unmatched") + managedRules.Count(d => d.Status == "Unmatched"), "status", "Unmatched");
+            Card("Missing author", rules.Count(d => d.Author is null) + managedRules.Count(d => d.Author is null), "attribution", "Missing");
             Card("Broad scope", rules.Count(d => d.Package is null), "scope", "All packages");
             b.Append("</div>");
             if (interactive) b.Append(HtmlUi.Controls("rules"));
@@ -51,10 +54,21 @@ internal static class SuppressionHtmlRenderer
                 foreach (var rule in group.OrderBy(d => d.Expires, StringComparer.Ordinal)) Row(b, rule, interactive);
                 b.Append("</tbody></table>").Append(HtmlUi.End);
             }
+
+            if (managedRules.Count > 0)
+            {
+                foreach (var group in managedRules.GroupBy(d => d.Status).OrderBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    b.Append(HtmlUi.Section($"Managed {group.Key} rules ({group.Count()})", open: true));
+                    b.Append("<table data-grid><thead><tr><th>Managed rule and scope</th><th>Findings</th><th>Decision</th><th>Author</th><th>Expires (UTC)</th></tr></thead><tbody>");
+                    foreach (var rule in group.OrderBy(d => d.Expires, StringComparer.Ordinal)) ManagedRow(b, rule, interactive);
+                    b.Append("</tbody></table>").Append(HtmlUi.End);
+                }
+            }
         }
 
         b.Append("</article></main>");
-        if (interactive && rules.Count > 0) b.Append(HtmlUi.Script);
+        if (interactive && totalRules > 0) b.Append(HtmlUi.Script);
         return b.Append("</body></html>\n").ToString();
 
         void Card(string label, int count, string field, string value) =>
@@ -92,6 +106,39 @@ internal static class SuppressionHtmlRenderer
             }
             b.Append("</div>");
         }
+        b.Append($"</details></td><td>{rule.Matches.Count}</td><td>{Html(rule.Kind)}</td><td>{Html(rule.Author ?? "Not recorded")}</td>")
+            .Append($"<td data-sort='{Html(rule.Expires)}'>{Html(rule.Expires)}<br><small{(rule.ExpiringSoon || rule.Expired ? " class='due'" : "")}>{days}</small></td></tr>");
+    }
+
+    private static void ManagedRow(StringBuilder b, ManagedSuppressionDecision rule, bool interactive)
+    {
+        var days = rule.DaysRemaining switch
+        {
+            null => "Unknown",
+            < 0 => "Expired",
+            0 => "Expires today",
+            1 => "1 day left",
+            var n => n.Value.ToString(CultureInfo.InvariantCulture) + " days left",
+        };
+        var scope = $"trivy/{rule.Category} · {rule.Target}"
+            + (rule.Resource is null ? "" : $" · {rule.Resource}")
+            + (rule.Package is null ? "" : $" · {rule.Package}");
+        b.Append($"<tr data-item><td data-sort='{Html(rule.RuleId)}'>");
+        if (interactive)
+        {
+            var expiry = rule.Expired ? "Expired" : rule.ExpiringSoon ? "Due soon" : "Later";
+            b.Append($"<span hidden data-fact data-engine='trivy' data-category='{Html(rule.Category)}' data-author='{Html(rule.Author ?? "Not recorded")}' data-kind='{Html(rule.Kind)}' data-expiry='{expiry}' data-status='{rule.Status}' data-attribution='{(rule.Author is null ? "Missing" : "Recorded")}' data-search='{Html($"{rule.Category} {rule.RuleId} {rule.Target} {rule.Reason}")}'></span>");
+        }
+
+        b.Append($"<details><summary>{Html(rule.RuleId)}<br><small>{Html(scope)}</small></summary>")
+            .Append($"<p><strong>Reason</strong> {Html(rule.Reason)}</p>");
+        foreach (var mf in rule.Matches)
+        {
+            var loc = mf.StartLine is { } sl ? $"{mf.Target}:{sl}" : mf.Target;
+            b.Append($"<div class='evidence'><strong>{Html(mf.RuleId)} · {Html(mf.Severity)}</strong>")
+                .Append($"<br>trivy/{Html(mf.Category)} · {Html(loc)}<p>{Html(mf.Title)}</p></div>");
+        }
+
         b.Append($"</details></td><td>{rule.Matches.Count}</td><td>{Html(rule.Kind)}</td><td>{Html(rule.Author ?? "Not recorded")}</td>")
             .Append($"<td data-sort='{Html(rule.Expires)}'>{Html(rule.Expires)}<br><small{(rule.ExpiringSoon || rule.Expired ? " class='due'" : "")}>{days}</small></td></tr>");
     }

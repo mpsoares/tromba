@@ -583,27 +583,9 @@ public static class ArgParser
 
         if (o.Trivy.Count > 0)
         {
-            if (parsed.ForceTui || parsed.Command == CliCommand.Tui)
-            {
-                throw new UsageException("--trivy is not yet supported in interactive TUI mode (use --no-tui)");
-            }
-
             if (o.SplitBy is not null)
             {
                 throw new UsageException("--trivy cannot be combined with --split-by (managed findings are not partitioned per service or package)");
-            }
-
-            if (o.Format is not (ReportFormats.Table or ReportFormats.Json))
-            {
-                throw new UsageException($"--trivy does not support --format \"{o.Format}\" yet (currently supported: table, json)");
-            }
-
-            foreach (var em in o.Emits)
-            {
-                if (em.Format is not (ReportFormats.Table or ReportFormats.Json))
-                {
-                    throw new UsageException($"--trivy does not support --emit format \"{em.Format}\" yet (currently supported: table, json)");
-                }
             }
         }
 

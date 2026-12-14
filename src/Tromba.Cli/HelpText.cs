@@ -19,6 +19,8 @@ internal static class HelpText
                                              see 'tromba why --help')
           tromba licenses [target] [options] third-party license compliance audit & attribution notices
                                              (table, html, markdown, csv, json, notices; see 'tromba licenses --help')
+          tromba doctor --trivy [--trivy-path <abs-path>] [--json]
+                                             verify managed Trivy readiness without running a scan (see 'tromba doctor --help')
           tromba cache info|clean [--expired-only] [--cache-dir <path>] [--format table|json]
           tromba [target] [options]          interactive UI (configuration screen first); CLI output when piped,
                                              with --no-tui, or with explicit output flags (--format, --output, ...)

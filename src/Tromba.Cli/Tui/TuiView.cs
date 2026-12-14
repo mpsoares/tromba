@@ -307,14 +307,17 @@ public sealed partial class TuiApp
         var tabs = Tab_(ResultsTab.Findings, "1 Findings") + Tab_(ResultsTab.Coverage, "2 Coverage") + (HasLicensesTab ? Tab_(ResultsTab.Licenses, "3 Licenses") : "");
         if (r.Health is not null) tabs += Tab_(ResultsTab.Health, "4 Health");
         tabs += Tab_(ResultsTab.Diagnostics, "5 Diagnostics");
+        if (HasManagedTab) tabs += Tab_(ResultsTab.Managed, $"6 Managed ({FilteredManaged.Count})");
         body.Add(tabs);
-        if (Tab is ResultsTab.Findings or ResultsTab.Coverage or ResultsTab.Licenses) body.Add(FilterChips());
+        if (Tab is ResultsTab.Findings or ResultsTab.Coverage or ResultsTab.Licenses or ResultsTab.Managed) body.Add(FilterChips());
 
         var compact = width < 116;
         var header = Tab switch
         {
             ResultsTab.Diagnostics => "   DIAGNOSTIC          DETAILS",
             ResultsTab.Health => "   GATE   SIGNAL          PACKAGE                  EVIDENCE",
+            ResultsTab.Managed when compact => $"   GATE  SEVERITY CAT   {Pad("RULE", 18)} TARGET",
+            ResultsTab.Managed => $"   GATE  {"SEVERITY",-9} {"CATEGORY",-10} {"RULE",-22} {"TARGET",-36} TITLE",
             ResultsTab.Findings when compact => CompactHeader(width),
             ResultsTab.Licenses when compact => "   TIER              LICENSE         PACKAGE",
             ResultsTab.Coverage when compact => "   STATUS      ECO   PROJECT",
@@ -419,6 +422,15 @@ public sealed partial class TuiApp
                 var health = Outcome!.Report.Health!;
                 return health.Signals.Select(h =>
                     $"   {(health.PolicyViolations?.Contains(h) == true ? "BLOCK" : "-    ")}  {Pad(S(h.Kind), 15)} {Pad(S($"{h.Package}@{h.ResolvedVersion}"), 24)} {S(h.Message)}");
+            case ResultsTab.Managed when width < 116:
+                return FilteredManaged.Select(mf =>
+                {
+                    var cat = mf.Category.Length > 5 ? mf.Category[..5] : mf.Category;
+                    return $"   {Gate(BlocksManaged(mf))} {_theme.Severity(mf.Severity, Pad(mf.Severity.ToUpperInvariant(), 8))} {Pad(cat, 5)} {Pad(S(mf.RuleId), 18)} {S(mf.Target)}";
+                });
+            case ResultsTab.Managed:
+                return FilteredManaged.Select(mf =>
+                    $"   {Gate(BlocksManaged(mf))} {_theme.Severity(mf.Severity, Pad(mf.Severity.ToUpperInvariant(), 9))} {Pad(S(mf.Category), 10)} {Pad(S(mf.RuleId), 22)} {Pad(S(mf.Target), 36)} {S(mf.Title)}");
             case ResultsTab.Findings when width < 116:
                 return CompactRows(width);
             case ResultsTab.Coverage:
@@ -574,6 +586,9 @@ public sealed partial class TuiApp
             case Finding f:
                 FindingDetail(raw, f);
                 break;
+            case ManagedFinding mf:
+                ManagedDetail(raw, mf);
+                break;
             case PackageGroup g:
                 raw.Add(_theme.Bold($"{S(g.Name)} {S(g.ResolvedVersion)}") + $"  ({S(g.Ecosystem)}, {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)})");
                 raw.Add($"Advisories: {g.AdvisoryCount}   Severities: {Grouping.Chips(g.Counts)}   Fixable: {g.FixableCount}/{g.AdvisoryCount}" + (g.HasKev ? "   " + _theme.Kev("CISA KEV") : ""));
@@ -707,6 +722,35 @@ public sealed partial class TuiApp
         }
 
         raw.Add($"Sources: {string.Join(", ", f.Advisory.Sources.Select(S))}" + (f.Advisory.Published is { } pub ? $"   Published {S(pub)}" : "") + (f.Advisory.Modified is { } mod ? $"   Modified {S(mod)}" : ""));
+    }
+
+    private void ManagedDetail(List<string> raw, ManagedFinding mf)
+    {
+        if (BlocksManaged(mf)) raw.Add(_theme.Error("BLOCK · this managed finding fails the scan policy"));
+        raw.Add(_theme.Bold($"trivy/{S(mf.Category)} · {S(mf.RuleId)}") + $"   ({_theme.Severity(mf.Severity, mf.Severity.ToUpperInvariant())})");
+        raw.Add($"Title:    {S(mf.Title)}");
+        var loc = mf.StartLine is { } sl
+            ? mf.EndLine is { } el && el != sl ? $"{mf.Target}:{sl}-{el}" : $"{mf.Target}:{sl}"
+            : mf.Target;
+        raw.Add($"Target:   {S(loc)}" + (mf.BaselineStatus is { } bs ? $"   Baseline: {S(bs)}" : ""));
+        if (!string.IsNullOrEmpty(mf.Resource)) raw.Add($"Resource: {S(mf.Resource)}");
+        if (!string.IsNullOrEmpty(mf.ArtifactType)) raw.Add($"Type:     {S(mf.ArtifactType)}");
+        if (!string.IsNullOrEmpty(mf.DetectorCategory)) raw.Add($"Detector: {S(mf.DetectorCategory)}");
+        if (!string.IsNullOrEmpty(mf.PackageName))
+        {
+            raw.Add($"Package:  {S(mf.PackageType)}:{S(mf.PackageName)}@{S(mf.InstalledVersion)}   Fix: {S(mf.FixedVersion ?? "none listed")}");
+        }
+
+        if (!string.IsNullOrEmpty(mf.ResolvedDigest)) raw.Add($"Digest:   {S(mf.ResolvedDigest)}");
+        if (!string.IsNullOrEmpty(mf.Os) || !string.IsNullOrEmpty(mf.Platform))
+        {
+            raw.Add($"Image:    {S(mf.Os ?? "")} {S(mf.Platform ?? "")}".TrimEnd());
+        }
+
+        if (!string.IsNullOrEmpty(mf.Guidance)) raw.Add($"Guidance: {S(mf.Guidance)}");
+        raw.Add("");
+        raw.Add(_theme.Dim("Package-only actions (dependency paths, fix preview, native suppress) do not apply to managed findings."));
+        raw.Add(_theme.Dim("To suppress this finding, add an entry under integrations.trivy.suppressions in .tromba.yaml."));
     }
 
     private static void Wrap(string line, int width, List<string> output)

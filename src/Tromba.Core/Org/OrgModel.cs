@@ -28,7 +28,10 @@ public sealed class OrgRepoResult
     public double Coverage => Report?.Coverage.CoveragePercent ?? 0;
     public int? New => Report?.BaselineSummary?.NewCount;
     public int? Resolved => Report?.BaselineSummary?.ResolvedCount;
-    public bool Empty => Report is { Coverage.Discovered: 0 };
+    public int ManagedFindings => Report?.Managed?.Findings.Count ?? 0;
+    public bool ManagedFailed => Report?.Managed?.Runs.Any(x => x.Status == ManagedRunStatuses.Failed) == true;
+    public bool Empty => Report is { Coverage.Discovered: 0 }
+        && (Report.Managed is null || Report.Managed.Runs.All(x => x.Status == ManagedRunStatuses.Inapplicable));
     public string Status => FatalError is not null ? "error" : Empty ? "empty" : Report!.AssessmentStatus != AssessmentStatuses.Complete ? Report.AssessmentStatus : Report.PolicyStatus;
 }
 
@@ -60,11 +63,12 @@ public sealed class OrgSummary
     /// <summary>Repositories ordered by risk: errors and policy failures first, then KEV, critical, high, findings, name.</summary>
     public IEnumerable<OrgRepoResult> ByRisk => Repos
         .OrderByDescending(r => r.FatalError is not null)
+        .ThenByDescending(r => r.ManagedFailed)
         .ThenByDescending(r => r.Report?.PolicyStatus == PolicyStatuses.Fail)
         .ThenByDescending(r => r.Kev)
         .ThenByDescending(r => r.Critical)
         .ThenByDescending(r => r.High)
-        .ThenByDescending(r => r.Findings)
+        .ThenByDescending(r => r.Findings + r.ManagedFindings)
         .ThenBy(r => r.Empty)
         .ThenBy(r => r.Repo.Name, StringComparer.OrdinalIgnoreCase);
 

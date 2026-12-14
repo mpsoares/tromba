@@ -220,7 +220,24 @@ tromba licenses . --prod-only --format html --html-interactive --output licenses
 
 Details on all ten scan formats and interactive HTML: [output formats](output-formats.md). Full license audit, curation and `THIRD-PARTY-NOTICES` guide: [tromba licenses](licenses.md).
 
-## 7. Go further
+## 7. Optional: managed Trivy checks (secrets, IaC, containers)
+
+If you have Trivy (`>= 0.58.0`) installed separately on `PATH` (or via `--trivy-path <abs-path>`), first verify readiness without running a scan:
+
+```
+tromba doctor --trivy
+```
+
+Then opt in per run to include secret detection, Dockerfile/Kubernetes/Helm IaC misconfigurations, or built container images alongside native NuGet/npm findings in the same policy gate and reports:
+
+```
+tromba scan . --no-tui --trivy secrets,iac --format html --html-interactive --output findings.html --emit sarif=findings.sarif
+tromba scan . --no-tui --trivy containers --image-tar app.tar --format json --output container-report.json
+```
+
+Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration).
+
+## 8. Go further
 
 | Want | Use | Guide |
 | --- | --- | --- |
@@ -231,6 +248,7 @@ Details on all ten scan formats and interactive HTML: [output formats](output-fo
 | Fail on copyleft, proprietary or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
 | Interactive remediation plan or suppression register | `--html-interactive --format html --emit suppressions-html=suppressions.html` | [output formats](output-formats.md#html-reports) |
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
+| Managed Trivy checks (secrets, IaC, built images) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` | [configuration](configuration.md#managed-trivy-integration) |
 | CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
 
 Real outputs of all of these for the demo workspace are on the [samples page](https://mpsoares.github.io/tromba/docs/samples.html).

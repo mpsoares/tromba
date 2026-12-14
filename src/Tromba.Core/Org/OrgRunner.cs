@@ -118,9 +118,12 @@ public static class OrgRunner
 
         AtomicFile.Write(Path.Combine(dir, "report.html"), FileUtil.Utf8NoBom.GetBytes(HtmlRenderer.Render(report, FileManifestLocator.ForTarget(repo.Path))));
         var plan = ActionPlan.Build(report);
-        // A repository with no NuGet/npm inputs at all (docs, infrastructure) is reported as empty, not as a failed scan.
-        var exit = report.Coverage.Discovered == 0 ? ExitCodes.Ok : ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
-        progress($"{repo.Name}: {report.Findings.Count} finding(s), assessment {report.AssessmentStatus}, policy {report.PolicyStatus} ({sw.Elapsed.TotalSeconds:0.0}s)");
+        // A repository with no NuGet/npm inputs AND no applicable/failed managed scanner work is reported as empty.
+        var isEmpty = report.Coverage.Discovered == 0
+            && (report.Managed is null || report.Managed.Runs.All(x => x.Status == ManagedRunStatuses.Inapplicable));
+        var exit = isEmpty ? ExitCodes.Ok : ExitCodes.Compute(report.AssessmentStatus, report.PolicyStatus);
+        var mNote = report.Managed is { } ms ? $", managed {ms.Findings.Count} finding(s)" : "";
+        progress($"{repo.Name}: {report.Findings.Count} finding(s){mNote}, assessment {report.AssessmentStatus}, policy {report.PolicyStatus} ({sw.Elapsed.TotalSeconds:0.0}s)");
         return new OrgRepoResult
         {
             Repo = repo,
@@ -175,6 +178,16 @@ public static class OrgRunner
                     w.WriteNumber("coveragePercent", Math.Round(r.Coverage, 1));
                     if (r.New is { } n) w.WriteNumber("new", n);
                     if (r.Resolved is { } res) w.WriteNumber("resolved", res);
+                    if (r.Report.Managed is { } mSec)
+                    {
+                        w.WriteStartObject("managed");
+                        w.WriteNumber("runs", mSec.Runs.Count);
+                        w.WriteNumber("failedRuns", mSec.Runs.Count(x => x.Status == ManagedRunStatuses.Failed));
+                        w.WriteNumber("findings", mSec.Findings.Count);
+                        w.WriteNumber("blocking", mSec.Findings.Count(mf => r.Report.Metadata.PolicyDecision?.BlocksManaged(mf) == true));
+                        w.WriteEndObject();
+                    }
+
                     w.WriteString("report", $"repos/{r.Repo.Slug}/report.json");
                     w.WriteString("html", $"repos/{r.Repo.Slug}/report.html");
                 }

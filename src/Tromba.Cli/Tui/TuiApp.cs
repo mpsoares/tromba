@@ -29,6 +29,7 @@ public enum ResultsTab
     Licenses,
     Health,
     Diagnostics,
+    Managed,
 }
 
 /// <summary>
@@ -58,6 +59,7 @@ public sealed partial class TuiApp
     private DateTimeOffset _scanStarted;
     private DateTimeOffset _lastSpin;
     private List<Finding> _active = [];
+    private List<ManagedFinding> _activeManaged = [];
 
     public TuiApp(ConfigForm form, Func<ScanOptions, CancellationToken, Task<ScanOutcome>> scanner, Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
         : this(form, (options, _, ct) => scanner(options, ct), clock, color, initialError, initialWarnings) { }
@@ -122,6 +124,7 @@ public sealed partial class TuiApp
     public int Cursor { get; private set; }
     public int Scroll { get; private set; }
     public List<Finding> Filtered { get; private set; } = [];
+    public List<ManagedFinding> FilteredManaged { get; private set; } = [];
     public Metrics FilteredMetrics { get; private set; } = new();
     public List<PackageGroup> PackageGroups { get; private set; } = [];
     public List<ProjectGroup> ProjectGroups { get; private set; } = [];
@@ -260,8 +263,9 @@ public sealed partial class TuiApp
         }
 
         _active = [.. outcome.AllActiveFindings];
+        _activeManaged = outcome.Report.Managed is null ? [] : [.. (outcome.AllActiveManagedFindings ?? outcome.Report.Managed.Findings)];
         _diagnostics = Diagnostics(outcome);
-        Tab = ResultsTab.Findings;
+        Tab = _active.Count == 0 && _activeManaged.Count > 0 ? ResultsTab.Managed : ResultsTab.Findings;
         BlockingOnly = false;
         InitTriage(LastOptions!);
         Recompute();
@@ -276,7 +280,8 @@ public sealed partial class TuiApp
         }
         else
         {
-            SetToast($"Scan complete in {(int)ScanElapsedAt(now).TotalSeconds}s: {outcome.AllActiveFindings.Count} active finding(s)", error: false);
+            var mText = _activeManaged.Count > 0 ? $", {_activeManaged.Count} managed" : "";
+            SetToast($"Scan complete in {(int)ScanElapsedAt(now).TotalSeconds}s: {outcome.AllActiveFindings.Count} active finding(s){mText}", error: false);
         }
     }
 
@@ -329,7 +334,8 @@ public sealed partial class TuiApp
     /// <summary>Re-apply triage toggles, search and sort to the active findings (instant; no network).</summary>
     public void Recompute()
     {
-        var list = FindingFilter.Apply(_active, CurrentFilters());
+        var filters = CurrentFilters();
+        var list = FindingFilter.Apply(_active, filters);
         if (BlockingOnly) list.RemoveAll(f => !Blocks(f));
         var q = Search.Trim();
         if (q.Length > 0)
@@ -341,8 +347,23 @@ public sealed partial class TuiApp
         FilteredMetrics = MetricsCalculator.Compute(Filtered, _active.Count, HasReachability);
         PackageGroups = Grouping.ByPackage(Filtered, Sort);
         ProjectGroups = Grouping.ByProject(Filtered, Sort);
+
+        var mList = ReportViews.FilterManaged(_activeManaged, filters);
+        if (BlockingOnly) mList.RemoveAll(mf => !BlocksManaged(mf));
+        if (q.Length > 0)
+        {
+            mList = mList.Where(mf => MatchesManaged(mf, q)).ToList();
+        }
+
+        FilteredManaged = mList;
         ClampCursor();
         Dirty = true;
+    }
+
+    public static bool MatchesManaged(ManagedFinding f, string q)
+    {
+        bool Has(string? s) => s is not null && s.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return Has(f.Engine) || Has(f.Category) || Has(f.RuleId) || Has(f.Title) || Has(f.Target) || Has(f.Resource) || Has(f.PackageName) || Has(f.Guidance);
     }
 
     public static bool Matches(Finding f, string q)
@@ -367,12 +388,15 @@ public sealed partial class TuiApp
 
     public bool HasLicensesTab => Outcome?.Report.Licenses is not null;
 
+    public bool HasManagedTab => Outcome?.Report.Managed is not null;
+
     public int RowCount => Tab switch
     {
         ResultsTab.Coverage => VisibleCoverage().Count,
         ResultsTab.Diagnostics => _diagnostics.Count,
         ResultsTab.Health => Outcome?.Report.Health?.Signals.Count ?? 0,
         ResultsTab.Licenses => VisibleLicenses().Count,
+        ResultsTab.Managed => FilteredManaged.Count,
         _ => GroupBy switch { "finding" => Filtered.Count, "project" => ProjectGroups.Count, _ => PackageGroups.Count },
     };
 
@@ -389,6 +413,7 @@ public sealed partial class TuiApp
             ResultsTab.Diagnostics => _diagnostics[Cursor],
             ResultsTab.Health => Outcome!.Report.Health!.Signals[Cursor],
             ResultsTab.Licenses => VisibleLicenses()[Cursor],
+            ResultsTab.Managed => FilteredManaged[Cursor],
             _ => GroupBy switch { "finding" => Filtered[Cursor], "project" => ProjectGroups[Cursor], _ => PackageGroups[Cursor] },
         };
     }
@@ -679,6 +704,7 @@ public sealed partial class TuiApp
             case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
             case '4' when Outcome?.Report.Health is not null: SwitchTab(ResultsTab.Health); return;
             case '5': SwitchTab(ResultsTab.Diagnostics); return;
+            case '6' when HasManagedTab: SwitchTab(ResultsTab.Managed); return;
             case 'b': ToggleBlockers(); return;
             case '/': _editing = null; Searching = true; return;
             case 'v': SeveritiesFilter = []; SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
@@ -905,6 +931,12 @@ public sealed partial class TuiApp
         }
 
         _editing = null;
+        if (DetailItem is ManagedFinding)
+        {
+            SetToast("Managed findings use integrations.trivy.suppressions in .tromba.yaml", error: true);
+            return false;
+        }
+
         if (SuppressTarget() is not { } f)
         {
             SetToast("Suppression applies to a finding or package; open one first", error: true);
@@ -1096,7 +1128,9 @@ public sealed partial class TuiApp
     }
 
     /// <summary>The report as currently triaged: filtered findings and their metrics (export and on-screen KPIs).</summary>
-    public AssessmentReport ViewReport() => ReportViews.Project(Outcome!.Report, Filtered, _active.Count, ViewPredicates());
+    public AssessmentReport ViewReport() => ReportViews.Project(Outcome!.Report, Filtered, _active.Count, ViewPredicates(),
+        visibleManaged: Outcome.Report.Managed is null ? null : FilteredManaged,
+        totalManaged: Outcome.Report.Managed is null ? null : _activeManaged.Count);
 
     public void PerformExport()
     {

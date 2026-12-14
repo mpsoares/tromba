@@ -63,7 +63,37 @@ public sealed partial class TuiApp
                 StartScan();
                 return true;
             default:
+                if (_entryRow != 0 && k.KeyChar is 'm' or 'M')
+                {
+                    OptInRequiredTrivy();
+                    return true;
+                }
+
                 return _entryRow != 0 && k.Key != ConsoleKey.Escape;
+        }
+    }
+
+    private void OptInRequiredTrivy()
+    {
+        try
+        {
+            var o = ProfileOptions();
+            var located = RepoConfig.Locate(o.Target, o.ConfigPath);
+            if (located.Path is { } path) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
+            if (o.RequiredTrivy.Count == 0)
+            {
+                SetToast("No required Trivy categories configured; press F3 to choose manually.", error: false);
+                return;
+            }
+
+            var merged = o.Trivy.Concat(o.RequiredTrivy).Distinct(StringComparer.Ordinal).ToList();
+            Form["trivy"] = string.Join(",", merged);
+            ConfigError = null;
+            SetToast($"Enabled Trivy ({Form["trivy"]}) for this run only.", error: false);
+        }
+        catch (Exception ex) when (ex is UsageException or ConfigException or IOException or UnauthorizedAccessException)
+        {
+            SetToast(ex.Message, error: true);
         }
     }
 
@@ -106,6 +136,7 @@ public sealed partial class TuiApp
             var network = o.Sources.Where(s => !s.StartsWith("local:", StringComparison.OrdinalIgnoreCase)).Concat(o.Enrichments).ToList();
             if (o.Health.Any(HealthKinds.NeedsRegistry)) network.Add("package registries");
             if (o.AllowRestore) network.Add("dotnet restore");
+            if (o.Trivy.Count > 0) network.Add(o.Trivy.Contains(ManagedCategories.Containers) ? "trivy DB/registry" : "trivy DB/checks");
             var filters = ReportViews.ScanFilters(o.ToEffectiveOptions()).Predicates();
             body.Add($"   Network    {(network.Count == 0 ? "offline" : S(string.Join(", ", network)))}");
             body.Add($"   Restore    {(o.AllowRestore ? "enabled" : "off")}    Cache {(o.CacheEnabled ? "on" : "off")}    Ecosystem {S(o.Ecosystem)}");
@@ -113,6 +144,16 @@ public sealed partial class TuiApp
                 (o.FailOnUnassessed ? " · fail if unassessed" : "") + (o.FailOnNewOnly ? " · new only" : ""));
             body.Add($"   Filters    {(filters.Count == 0 ? "none" : S(string.Join(", ", filters)))}");
             body.Add($"   Analysis   licenses {(o.Licenses ? "on" : "off")} · reachability {(o.Reachability ? "on" : "off")} · health {(o.Health.Count == 0 ? "off" : S(string.Join(",", o.Health)))}");
+            var missingReq = o.RequiredTrivy.Where(c => !o.Trivy.Contains(c, StringComparer.Ordinal)).ToList();
+            if (missingReq.Count > 0)
+            {
+                body.Add(_theme.Warn($"   Trivy      required: {S(string.Join(",", o.RequiredTrivy))} · press m to opt in for this run"));
+            }
+            else if (o.Trivy.Count > 0)
+            {
+                var targets = o.Images.Count + o.ImageArchives.Count;
+                body.Add($"   Trivy      {S(string.Join(",", o.Trivy))}{(targets > 0 ? $" · {targets} image target(s)" : "")}");
+            }
             body.Add($"   Sources    {S(string.Join(", ", o.Sources))}");
             body.Add("   Config     " + S(located.Path ?? "repository defaults"));
             body.Add("");
