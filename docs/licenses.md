@@ -3,7 +3,7 @@
 Generate third-party license compliance audits, full all-package spreadsheets, and shipping `THIRD-PARTY-NOTICES` attribution files without running a vulnerability scan.
 
 ```
-tromba licenses [target] [--format table|html|markdown|csv|json|notices] [--output <file>] [--emit <fmt>=<file> ...] [--html-interactive]
+tromba licenses [target] [--format table|html|markdown|csv|json|notices | --suggest-overrides] [--output <file>] [--emit <fmt>=<file> ...] [--html-interactive]
 ```
 
 ## Common workflows
@@ -14,6 +14,69 @@ tromba licenses [target] [--format table|html|markdown|csv|json|notices] [--outp
 | Generate HTML + CSV spreadsheet + `THIRD-PARTY-NOTICES.txt` in one run | `tromba licenses . --prod-only --exclude-test-projects --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt` |
 | Resolve missing pnpm/Yarn or unrestored NuGet licenses via cached registries | `tromba licenses . --fetch-metadata --cache-dir .tromba-cache --format html --output licenses.html` |
 | CI license compliance gate | `tromba licenses . --fail-on-license strong-copyleft,unknown --deny-license AGPL-3.0-only,SSPL-1.0` |
+
+## Curating missing licenses
+
+To list unresolved packages by vendor or npm scope, run
+
+~~~sh
+tromba licenses . --suggest-overrides --output suggested-overrides.yaml
+~~~
+
+Every line is commented out. Review the terms and replace placeholders before copying individual entries. The command keeps the normal policy exit code. Use `--emit` for additional reports. Suggestions replace the main output format.
+
+For a single package, press `o` in the TUI Licenses tab. Use Tab to move between fields. Enter previews the exact package version, project count, tier and policy impact. Press Enter again to save to the repository config and rescan. Esc returns to editing, then cancels. Edit broad rules and tier mappings through a reviewed YAML change.
+
+### Example with a local catalog
+
+Use this pattern in `.tromba.yaml` after verifying the relevant packages and terms. The identifiers and evidence below are illustrative.
+
+~~~yaml
+licenses:
+  enabled: true
+  fail_on: [strong-copyleft, unknown, proprietary]
+  allow_licenses: [LicenseRef-DevExpress-Commercial, LicenseRef-Incadea-Internal]
+  overrides_file: .tromba/license-catalog.yaml
+~~~
+
+Commit the catalog alongside the config. Only `tiers` and `overrides` are permitted in this file. For a single-file setup, nest both keys under `licenses` and omit `overrides_file`. The path must stay under the config directory. Tromba rejects links, parent traversal, absolute paths and URLs. Missing or invalid catalogs stop the scan.
+
+~~~yaml
+tiers:
+  LicenseRef-DevExpress-Commercial: proprietary
+  LicenseRef-Incadea-Internal: proprietary
+overrides:
+  - package: "nuget:DevExpress.*"
+    version: "24.1.*"
+    license: LicenseRef-DevExpress-Commercial
+    reason: "Reviewed the bundled EULA for this release family"
+    author: "reviewer@example.com"
+    reference: "SEC-123"
+    review_by: "2027-06-30"
+  - package: "npm:@incadea/*"
+    license: LicenseRef-Incadea-Internal
+    reason: "Internal packages covered by the reviewed policy"
+    reference: "SEC-124"
+~~~
+
+The `proprietary` tier is opt-in through `tiers`. An unmapped custom ID stays in `unknown`. Each effective license passes through the usual deny, allow and tier checks. In the example, removing either ID from `allow_licenses` makes its proprietary packages fail the gate. A proprietary package carries the `commercial-review` obligation. A `licenses.allow` exception bypasses policy for one package and requires an exact name.
+
+### Matching and review
+
+- Supply an ecosystem-qualified package pattern with a literal prefix, a single license ID and a reason. Author, reference, version, review date and expiry are optional for ordinary rules. NuGet names ignore case. npm names are case-sensitive. Versions match exactly or by a numeric prefix ending in `.*`. Omit the version to cover every version.
+- By default `when: unknown-only` fills missing or `UNKNOWN` metadata after normal collection. A named declaration, including an unclassified ID, always wins. A new GPL declaration therefore remains visible to policy.
+- For `UNLICENSED` or unresolved `SEE LICENSE IN ...`, verify the upstream terms first. Use `when: always` with an exact package, exact version, author and verification reference. This mode still preserves named declarations.
+- Exact package names take priority over patterns, followed by pinned versions, longer numeric prefixes and unversioned rules. Inline rules win remaining ties with catalog rules. Inline tiers also take priority. Equal-priority matches within the same source produce a conflict and leave the detected license in effect.
+- `review_by` and `expires` are inclusive UTC calendar dates. After either passes, Tromba stops applying the rule without falling back to broader matches. Review diagnostics include conflicts, stale dates and unused patterns in the selected inventory. A diagnostic alone does not fail CI. Gate `unknown` to block unresolved packages.
+- Avoid putting secrets in evidence fields. Reports include review details. The notices file keeps original license and NOTICE text and omits the internal review notes.
+
+If projects disagree about a package version, Tromba prioritizes a declaration that violates policy, then the more restrictive tier. The inventory and CycloneDX use the selected declaration. Notices keep other declarations and their upstream texts separate. With `--include-license-texts`, the license JSON report lists those alternatives in `additionalEvidence`.
+
+### Reading the audit
+
+Expand a package's curation status to compare detected and effective licenses, source, selector, proposed replacement, reviewer, evidence and dates. Interactive HTML supports filters for metadata resolution, license source, curation status, missing authors and review date. The cards count packages. An overdue rule can leave a package unresolved, so these counts can overlap.
+
+JSON keeps `license` and `tier` as the effective values. Applied rules set `licenseSource` to `config`. The optional `curation` object records the detected value and source, rule and decision. The summary includes `curationDiagnostics` when needed. CSV appends 13 evidence columns after `projects`. Dev packages excluded from an active gate have status `excluded`.
 
 ## Interactive HTML
 
@@ -39,7 +102,7 @@ Tromba collects license expressions, authors, copyright notices, project/reposit
 | `table` (default) | Terminal summary, policy violations, expired exceptions, license distribution, and full package inventory |
 | `html` | Self-contained auditor dashboard (script-free by default) with KPI cards, violations, compliance obligations, license distribution bars, approved exceptions sign-off table, complete package inventory, and assessed lockfile SHA-256 digests |
 | `markdown` (`md`) | Compliance audit document for wikis, release notes, or PR reviews |
-| `csv` | Full all-packages RFC 4180 spreadsheet with formula-injection protection (23 columns: license, tier, policy verdict, obligations, scope, authors, copyright, URLs, source, exceptions, projects) |
+| `csv` | Full all-packages RFC 4180 spreadsheet with formula-injection protection (36 columns covering the inventory, policy, projects and curation evidence) |
 | `notices` | `THIRD-PARTY-NOTICES` attribution file listing every component with author/copyright/URL, verbatim upstream `NOTICE` excerpts, a SHA-256-deduplicated Appendix of local license texts, and a Standard License References appendix for packages without local license files on disk |
 | `json` | Machine-readable `tromba-licenses/1` report (add `--include-license-texts` to embed raw license/notice text) |
 

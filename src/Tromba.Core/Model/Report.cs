@@ -464,24 +464,33 @@ public sealed class ExpiredSuppression
 
 public sealed class LicenseTierCounts
 {
+    public int Proprietary { get; set; }
     public int Permissive { get; set; }
     public int WeakCopyleft { get; set; }
     public int StrongCopyleft { get; set; }
     public int Unknown { get; set; }
 }
 
+public sealed record LicenseCuration(string DetectedLicense, string? DetectedSource, string Status,
+    string? Package, string? Version, string? Catalog, string? Reason, string? Author, string? Reference,
+    string? ReviewBy, string? Expires, string? When, string? Replacement);
+
+internal sealed record LicenseEvidence(string License, string? LicenseText, string? NoticeText);
+
 internal sealed record LicenseLocation(string Project, string Relationship, bool? Dev, bool Test);
 
 public sealed class LicenseInventoryItem
 {
+    public LicenseCuration? Curation { get; init; }
+    internal IReadOnlyList<LicenseEvidence> AdditionalEvidence { get; init; } = [];
     internal IReadOnlyList<LicenseLocation> Locations { get; init; } = [];
-    /// <summary>Dev-only package skipped by an active license policy; HTML reports it apart from compliant packages.</summary>
-    internal bool PolicyExcluded { get; set; }
+    /// <summary>Dev-only package skipped by an active license policy; reports distinguish it apart from compliant packages.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool PolicyExcluded { get; internal set; }
     public required string Ecosystem { get; init; }
     public required string Name { get; init; }
     public required string ResolvedVersion { get; init; }
     public required string License { get; init; }
-    /// <summary>permissive | weak-copyleft | strong-copyleft | unknown.</summary>
+    /// <summary>permissive | weak-copyleft | strong-copyleft | proprietary | unknown.</summary>
     public required string Tier { get; init; }
     public required string Relationship { get; init; }
     public bool? IsDev { get; init; }
@@ -493,7 +502,7 @@ public sealed class LicenseInventoryItem
     public string? ProjectUrl { get; init; }
     public string? RepositoryUrl { get; init; }
     public string? LicenseUrl { get; init; }
-    /// <summary>Where license metadata came from: lockfile | nuspec | node_modules | license-file | registry.</summary>
+    /// <summary>Where license metadata came from: lockfile | nuspec | node_modules | license-file | registry | config.</summary>
     public string? LicenseSource { get; init; }
     public List<string>? Obligations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Allowed { get; init; }
@@ -533,6 +542,7 @@ public sealed class ExpiredLicenseException
 
 public sealed class LicenseSummary
 {
+    public List<string>? CurationDiagnostics { get; set; }
     public int TotalPackages { get; set; }
     public LicenseTierCounts ByTier { get; set; } = new();
     public List<LicenseViolation>? PolicyViolations { get; set; }

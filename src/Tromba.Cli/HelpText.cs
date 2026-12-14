@@ -114,7 +114,7 @@ internal static class HelpText
 
         LICENSES (zero network: npm lockfile metadata + local NuGet .nuspec)
           --licenses                   Add a license inventory classified into permissive / weak-copyleft /
-                                       strong-copyleft / unknown tiers.
+                                       strong-copyleft / proprietary / unknown tiers.
           --fail-on-license <tiers>    Comma-separated tiers that fail the policy (implies --licenses).
           --deny-license <ids>         Comma-separated SPDX ids that always fail the policy (implies --licenses).
           --allow-license <ids>        Comma-separated SPDX ids exempt from --fail-on-license tiers. Per SPDX leaf:

@@ -30,6 +30,7 @@ internal static class LicensesCommand
           --format <fmt>              table (default) | html | markdown (md) | csv | json | notices
                                       notices generates a THIRD-PARTY-NOTICES attribution file with deduplicated
                                       license texts and upstream NOTICE excerpts.
+          --suggest-overrides         Emit commented YAML for unresolved packages, grouped by vendor
           --output <file>             Write atomically to <file> instead of stdout
           --emit <format>=<file>      Write extra license report(s) from the same run (repeatable), e.g.
                                       --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt
@@ -56,7 +57,7 @@ internal static class LicensesCommand
 
         POLICY
           --fail-on-license <tiers>   Comma-separated tiers that fail the gate:
-                                      permissive, weak-copyleft, strong-copyleft, unknown
+                                      permissive, weak-copyleft, strong-copyleft, proprietary, unknown
           --deny-license <ids>        Comma-separated SPDX ids that always fail the gate
           --allow-license <ids>       Comma-separated SPDX ids exempt from --fail-on-license tiers
           --ignore-dev-in-policy      Exempt dev-only packages from license policy failures
@@ -78,6 +79,7 @@ internal static class LicensesCommand
         var denyLicenses = new List<string>();
         var allowLicenses = new List<string>();
         var format = "table";
+        bool suggest = false, explicitFormat = false;
         bool prodOnly = false, excludeTests = false, directOnly = false, fetchMetadata = false, allowRestore = false;
         bool ignoreDevInPolicy = false, noCache = false, noColor = false, htmlInteractive = false, verbose = false, includeTexts = false;
         bool explicitFailTiers = false, explicitDeny = false, explicitAllow = false, explicitCacheDir = false, explicitCacheTtl = false;
@@ -97,6 +99,10 @@ internal static class LicensesCommand
                 case "-h" or "--help":
                     await stdout.WriteAsync(Help).ConfigureAwait(false);
                     return ExitCodes.Ok;
+                case "--suggest-overrides":
+                    if (HasEq()) return await Usage(stderr, $"{name} does not take a value").ConfigureAwait(false);
+                    suggest = true;
+                    break;
                 case "--format":
                 {
                     var v = Value();
@@ -106,6 +112,7 @@ internal static class LicensesCommand
                         return await Usage(stderr, $"invalid --format \"{v}\" for licenses (expected table, html, markdown, csv, json or notices)").ConfigureAwait(false);
                     }
 
+                    explicitFormat = true;
                     format = norm;
                     break;
                 }
@@ -322,6 +329,7 @@ internal static class LicensesCommand
             }
         }
 
+        if (suggest && explicitFormat) return await Usage(stderr, "--suggest-overrides replaces --format").ConfigureAwait(false);
         // Fail fast on unwritable output paths before discovering or hitting the network.
         foreach (var (flag, path) in emits.Select(e => ("--emit", (string?)e.Path)).Prepend(("--output", output)))
         {
@@ -399,7 +407,9 @@ internal static class LicensesCommand
                     }
                 }
 
-                if (!explicitFailTiers && cfg.Licenses.FailOn is { Count: > 0 } fo) failOnTiers.AddRange(fo);
+                if (!explicitFailTiers && cfg.Licenses.FailOn is { Count: > 0 } fo)
+                    foreach (var raw in fo)
+                        failOnTiers.AddRange(LicenseTiers.ParseList(raw, "licenses.fail_on", m => new ConfigException(m)));
                 if (!explicitDeny && cfg.Licenses.DenyLicenses is { Count: > 0 } dl) denyLicenses.AddRange(dl);
                 if (!explicitAllow && cfg.Licenses.AllowLicenses is { Count: > 0 } al) allowLicenses.AddRange(al);
             }
@@ -468,6 +478,7 @@ internal static class LicensesCommand
 
         var operationalErrors = new List<OperationalError>(disc.OperationalErrors);
         var metadataSources = new List<string> { "local lockfiles & package caches" };
+        if (licenseCfg?.Overrides.Count > 0) metadataSources.Add("config");
         Dictionary<string, PackageMetadata>? registryMeta = null;
 
         if (fetchMetadata && scoped.Count > 0)
@@ -499,6 +510,9 @@ internal static class LicensesCommand
             allowLicenses,
             deps.Clock(),
             registryMeta, captureLocations: htmlInteractive);
+
+        foreach (var diagnostic in summary.CurationDiagnostics ?? [])
+            await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(diagnostic)}").ConfigureAwait(false);
 
         if (summary.ExpiredExceptions is { } expired)
         {
@@ -539,6 +553,18 @@ internal static class LicensesCommand
             AllowLicenses = allowLicenses,
         };
 
+        if (suggest && loadedConfig is not null)
+        {
+            var catalog = licenseCfg?.OverridesFile is { } file ? Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(loadedConfig))!) : null;
+            foreach (var dest in emits.Select(e => e.Path).Append(output))
+            {
+                if (dest is null) continue;
+                var full = Path.GetFullPath(dest);
+                if (full.Equals(Path.GetFullPath(loadedConfig), StringComparison.OrdinalIgnoreCase) || full.Equals(catalog, StringComparison.OrdinalIgnoreCase))
+                    return await Usage(stderr, "suggestions cannot overwrite the config or license catalog").ConfigureAwait(false);
+            }
+        }
+
         var fileRenderOpts = new LicenseRenderOptions { HtmlInteractive = htmlInteractive, UseColor = false, IncludeLicenseTexts = includeTexts };
         foreach (var (fmt, path) in emits)
         {
@@ -555,7 +581,7 @@ internal static class LicensesCommand
         }
 
         var useColor = !noColor && output is null && stdoutIsTerminal && deps.GetEnvironmentVariable("NO_COLOR") is null;
-        var rendered = LicenseReportRenderer.Render(report, format, new LicenseRenderOptions { HtmlInteractive = htmlInteractive, UseColor = useColor, IncludeLicenseTexts = includeTexts });
+        var rendered = suggest ? Suggestions(summary) : LicenseReportRenderer.Render(report, format, new LicenseRenderOptions { HtmlInteractive = htmlInteractive, UseColor = useColor, IncludeLicenseTexts = includeTexts });
         try
         {
             if (output is not null)
@@ -576,6 +602,39 @@ internal static class LicensesCommand
         }
 
         return ExitCodes.Compute(assessmentStatus, policyStatus);
+    }
+
+    private static string Suggestions(LicenseSummary summary)
+    {
+        static string Vendor(LicenseInventoryItem p)
+        {
+            var prefix = p.Ecosystem == Ecosystems.NuGet ? p.Name.Split('.')[0] : p.Name.Split('/')[0];
+            return $"{p.Ecosystem}:{prefix}";
+        }
+
+        var text = new System.Text.StringBuilder();
+        void Comment(string line) => text.Append("# ").Append(TerminalText.Sanitize(line).ReplaceLineEndings(" ")).Append('\n');
+        Comment("Review the original terms and replace placeholders before uncommenting. No policy exemptions.");
+        Comment("licenses:");
+        Comment("  overrides:");
+        var unresolved = summary.Packages.Where(p => LicenseTiers.IsUnknownMarker(p.License))
+            .OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.ResolvedVersion, StringComparer.Ordinal);
+        foreach (var group in unresolved.GroupBy(Vendor).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            Comment($"    # {group.Key} ({group.Count()})");
+            foreach (var p in group)
+            {
+                Comment($"    - package: {YamlParser.FormatScalar($"{p.Ecosystem}:{p.Name}")}");
+                Comment($"      version: {YamlParser.FormatScalar(p.ResolvedVersion)}");
+                Comment("      license: <verified-id>");
+                Comment("      reason: <review-evidence>");
+                Comment("      author: <reviewer>");
+                Comment("      reference: <verification-reference>");
+                if (!p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase))
+                    Comment($"      # Verify {p.License} before adding when: always");
+            }
+        }
+        return text.ToString();
     }
 
     private static async Task<int> Usage(TextWriter stderr, string message)

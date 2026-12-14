@@ -37,6 +37,7 @@ public sealed partial class TuiApp
             TuiScreen.Results => "Results",
             TuiScreen.Detail => "Detail",
             TuiScreen.Why => "Why (dependency paths)",
+            TuiScreen.Curate => "Review license override",
             TuiScreen.Suppress => "Suppress finding",
             _ => "Export report",
         };
@@ -60,6 +61,7 @@ public sealed partial class TuiApp
                 case TuiScreen.Detail: RenderDetail(body, width, bodyHeight); break;
                 case TuiScreen.Why: RenderWhy(body, width, bodyHeight); break;
                 case TuiScreen.Actions or TuiScreen.Advisories: RenderMenu(body, width, bodyHeight); break;
+                case TuiScreen.Curate: RenderCurate(body, width); break;
                 case TuiScreen.Suppress: RenderSuppress(body, width); break;
                 case TuiScreen.Export: RenderExport(body, width); break;
             }
@@ -97,6 +99,8 @@ public sealed partial class TuiApp
             TuiScreen.Config => " F3 Compact  ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
             TuiScreen.Scanning => " Esc: cancel scan   Ctrl+C: quit",
             TuiScreen.Results when Searching => " type to search  Enter: keep  Esc: clear  ↑↓: move",
+            TuiScreen.Curate => " Tab Field   Enter Preview / Confirm   Esc Back",
+            TuiScreen.Results when Tab == ResultsTab.Licenses => " o Curate   l Tier   Enter Detail   / Search   Tab Tabs   ? Help   q",
             TuiScreen.Results => " ↑↓ Move  Space Actions  Enter Detail  b Blockers  / Search  Tab Tabs  ? Help  q",
             TuiScreen.Detail when DetailItem is Panel => " ↑↓/PgUp/PgDn Scroll   Esc Results",
             TuiScreen.Detail => " ↑↓ Scroll   Space Actions   y Paths   s Suppress   e Export   Esc Back",
@@ -428,6 +432,7 @@ public sealed partial class TuiApp
                 {
                     var tier = l.Tier switch
                     {
+                        Engine.LicenseTiers.Proprietary => _theme.Accent(l.Tier.PadRight(16)),
                         Engine.LicenseTiers.StrongCopyleft => _theme.Error(l.Tier.PadRight(16)),
                         Engine.LicenseTiers.WeakCopyleft => _theme.Warn(l.Tier.PadRight(16)),
                         Engine.LicenseTiers.Unknown => _theme.Dim(l.Tier.PadRight(16)),
@@ -597,6 +602,7 @@ public sealed partial class TuiApp
                 raw.Add(_theme.Bold($"{S(l.Name)} {S(l.ResolvedVersion)}") + $"  ({S(l.Ecosystem)}, {S(l.Relationship)}{(l.IsDev == true ? ", dev" : "")}{(l.IsOptional == true ? ", optional" : "")}{(l.IsTestOnly ? ", test" : "")})");
                 raw.Add($"License: {S(l.License)}" + (l.LicenseSource is { Length: > 0 } ls ? $"  (from {S(ls)})" : ""));
                 raw.Add($"Tier: {S(l.Tier)}" + (l.Allowed ? $"   allowed: {S(l.AllowReason)}" + (l.AllowExpires is not null ? $" (expires {S(l.AllowExpires)})" : "") : ""));
+                if (l.Curation is not null) raw.Add(S(Tromba.Render.LicenseReportRenderer.AuditText(l)));
                 if (l.Obligations is { Count: > 0 } obs) raw.Add($"Obligations: {string.Join(", ", obs.Select(S))}");
                 if (!string.IsNullOrWhiteSpace(l.Authors)) raw.Add($"Authors: {S(l.Authors)}");
                 if (!string.IsNullOrWhiteSpace(l.Copyright)) raw.Add($"Copyright: {S(l.Copyright)}");

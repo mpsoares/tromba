@@ -148,6 +148,7 @@ public static class ConfigMerger
         if (lic is not null)
         {
             if (!Set("--licenses") && lic.Enabled is { } en) o.Licenses = en;
+            if (lic.Enabled is null && lic.Overrides.Count > 0) o.Licenses = true;
             if (!Set("--fail-on-license") && lic.FailOn is { Count: > 0 })
             {
                 var tiers = new List<string>();

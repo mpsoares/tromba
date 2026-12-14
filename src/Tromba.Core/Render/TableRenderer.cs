@@ -92,7 +92,7 @@ public static class TableRenderer
         if (r.Licenses is { } lic)
         {
             var t = lic.ByTier;
-            Line($"Licenses: {lic.TotalPackages} unique packages | permissive {t.Permissive}  weak-copyleft {t.WeakCopyleft}  strong-copyleft {t.StrongCopyleft}  unknown {t.Unknown}"
+            Line($"Licenses: {lic.TotalPackages} unique packages | permissive {t.Permissive}  weak-copyleft {t.WeakCopyleft}  strong-copyleft {t.StrongCopyleft}  proprietary {t.Proprietary}  unknown {t.Unknown}"
                  + (lic.PolicyViolations is { Count: > 0 } lv ? "  " + Color($"violations {lv.Count}", "1;31") : ""));
         }
 
@@ -245,6 +245,7 @@ public static class TableRenderer
             Line($"License inventory ({inv.Count}):");
             foreach (var p in inv)
             {
+                if (p.Curation is not null) Line(TerminalText.Sanitize(LicenseReportRenderer.AuditText(p)));
                 Line($"  {p.Tier,-15} {TerminalText.Sanitize($"{p.Ecosystem}:{p.Name}@{p.ResolvedVersion}")} - {TerminalText.Sanitize(p.License)}{(p.Allowed ? " (allowed" + (p.AllowReason is null ? "" : ": " + TerminalText.Sanitize(p.AllowReason)) + ")" : "")}");
             }
         }

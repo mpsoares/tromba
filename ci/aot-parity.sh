@@ -91,6 +91,10 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   printf 'suppressions:\n  - id: CVE-2021-23337\n    reason: parity\n    expires: "2099-01-01"\n' > "$out/audit.yaml"
   run scan . --source "$src" --config "$out/audit.yaml" --format suppressions-html --html-interactive --emit html="$out/interactive.html"
   run licenses web --format html --html-interactive
+  printf 'licenses:\n  overrides_file: catalog.yaml\n  fail_on: [proprietary]\n' > "$out/curation.yaml"
+  printf 'tiers:\n  LicenseRef-Parity: proprietary\noverrides:\n  - package: "npm:left-*"\n    license: LicenseRef-Parity\n    reason: parity\n' > "$out/catalog.yaml"
+  run licenses web --config "$out/curation.yaml" --format json --emit html="$out/curation.html" --html-interactive
+  run licenses web --config "$out/curation.yaml" --suggest-overrides
   run scan . --source "$src" --format pr-comment --baseline "$out/report.json"
   run scan web --source "$src" --severity critical --format pr-comment --emit full:json="$out/baseline.json"
   run scan web --source "$src" --format json --baseline "$out/baseline.json" --fail-on-new-only

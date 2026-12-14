@@ -104,7 +104,7 @@ The preview includes every active advisory and project for that package version,
 
 ![Search](../site/assets/screens/tui-search.png)
 
-With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft and unknown tiers (`l` cycles the tier filter):
+With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft, proprietary and unknown tiers (`l` cycles the tier filter):
 
 ![Licenses tab](../site/assets/screens/tui-licenses.png)
 

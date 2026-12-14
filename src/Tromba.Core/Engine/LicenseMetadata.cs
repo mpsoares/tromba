@@ -53,7 +53,8 @@ public sealed class PackageLicenseDetails
 
         if (string.IsNullOrWhiteSpace(current) || LicenseTiers.IsUnknownMarker(current))
         {
-            return !LicenseTiers.IsUnknownMarker(candidate) || string.IsNullOrWhiteSpace(current);
+            return !LicenseTiers.IsUnknownMarker(candidate) || string.IsNullOrWhiteSpace(current)
+                || (current.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) && !candidate.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase));
         }
 
         return false;
@@ -106,31 +107,13 @@ public static class LicenseObligations
     /// Computes obligations for an SPDX expression. For <c>OR</c>, picks the branch with the lightest compliance burden;
     /// for <c>AND</c>, unions the obligations of every branch.
     /// </summary>
-    public static List<string> For(string? expression, string tier)
+    public static List<string> For(string? expression, string tier, IReadOnlyDictionary<string, string>? tiers = null)
     {
-        var clean = (expression ?? "").Trim();
-        if (clean.Length == 0 || clean.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase))
-        {
-            return [ManualReview];
-        }
-
-        if (clean.Equals("UNLICENSED", StringComparison.OrdinalIgnoreCase)
-            || clean.StartsWith("SEE LICENSE", StringComparison.OrdinalIgnoreCase)
-            || clean.StartsWith("LicenseRef-", StringComparison.OrdinalIgnoreCase))
-        {
-            return [CommercialReview, ManualReview];
-        }
-
-        var set = Eval(clean, 0);
-        if (set.Count == 0 && tier == LicenseTiers.Unknown)
-        {
-            set.Add(ManualReview);
-        }
-
+        var set = Eval((expression ?? "").Trim(), 0, tiers, tier);
         return All.Where(set.Contains).ToList();
     }
 
-    private static HashSet<string> Eval(string s, int depth)
+    private static HashSet<string> Eval(string s, int depth, IReadOnlyDictionary<string, string>? tiers, string? singleTier = null)
     {
         if (depth > 64)
         {
@@ -145,7 +128,7 @@ public static class LicenseObligations
 
         if (LicenseTiers.SplitTopLevel(s, "OR") is { Count: > 1 } ors)
         {
-            return ors.Select(p => Eval(p, depth + 1)).MinBy(BurdenScore)!;
+            return ors.Select(p => Eval(p, depth + 1, tiers)).MinBy(BurdenScore)!;
         }
 
         if (LicenseTiers.SplitTopLevel(s, "AND") is { Count: > 1 } ands)
@@ -153,7 +136,7 @@ public static class LicenseObligations
             var union = new HashSet<string>(StringComparer.Ordinal);
             foreach (var part in ands)
             {
-                union.UnionWith(Eval(part, depth + 1));
+                union.UnionWith(Eval(part, depth + 1, tiers));
             }
 
             return union;
@@ -163,6 +146,12 @@ public static class LicenseObligations
         var with = canon.IndexOf(" WITH ", StringComparison.Ordinal);
         var baseId = with > 0 ? canon[..with] : canon;
         var res = new HashSet<string>(StringComparer.Ordinal);
+        var proprietary = (singleTier ?? LicenseTiers.Classify(s, tiers)) == LicenseTiers.Proprietary;
+        if (baseId.StartsWith("LICENSEREF-", StringComparison.Ordinal))
+            return proprietary ? [CommercialReview] : [CommercialReview, ManualReview];
+        if (baseId == "UNLICENSED" || baseId.StartsWith("SEE LICENSE", StringComparison.Ordinal))
+            return [CommercialReview, ManualReview];
+        if (proprietary) res.Add(CommercialReview);
 
         if (PublicDomainNoAttribution.Contains(baseId))
         {

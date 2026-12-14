@@ -16,6 +16,7 @@ public enum TuiScreen
     Detail,
     Why,
     Suppress,
+    Curate,
     Export,
     Actions,
     Advisories,
@@ -40,7 +41,7 @@ public sealed partial class TuiApp
     public static readonly string[] SeverityThresholdLabels = ["ALL", "LOW+", "MED+", "HIGH+", "CRITICAL"];
     public static readonly string[] GroupModes = ["package", "finding", "project"];
     public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity", "reachability"];
-    public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
+    public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.Proprietary, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
     /// <summary>Export-only choice: the HTML report with the offline interactive controls (<c>--html-interactive</c>).</summary>
     public const string InteractiveHtml = "html-interactive";
     public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, InteractiveHtml, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
@@ -468,6 +469,7 @@ public sealed partial class TuiApp
             case TuiScreen.Results: ResultsKey(k); break;
             case TuiScreen.Detail: DetailKey(k); break;
             case TuiScreen.Why: WhyKey(k); break;
+            case TuiScreen.Curate: CurateKey(k); break;
             case TuiScreen.Suppress: SuppressKey(k); break;
             case TuiScreen.Export: ExportKey(k); break;
             case TuiScreen.Actions or TuiScreen.Advisories: MenuKey(k); break;
@@ -687,6 +689,7 @@ public sealed partial class TuiApp
             case 't': ExcludeTestProjects = !ExcludeTestProjects; break;
             case 'd': DirectOnly = !DirectOnly; break;
             case 'k': KevOnly = !KevOnly; break;
+            case 'o' when Tab == ResultsTab.Licenses: OpenCuration(); return;
             case 'o': ExcludeOptional = !ExcludeOptional; break;
             case 'n' when HasReachability: HideUnreachable = !HideUnreachable; break;
             case 'g': GroupBy = GroupModes[(Array.IndexOf(GroupModes, GroupBy) + 1) % GroupModes.Length]; Cursor = 0; Scroll = 0; break;

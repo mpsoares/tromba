@@ -527,6 +527,7 @@ public static class CycloneDxRenderer
         public bool HasOptional { get; set; }
         public bool AllDev { get; set; } = true;
         public bool HasDev { get; set; }
+        public LicenseInventoryItem? Inventory { get; init; }
         public string? License { get; set; }
         public string? Tier { get; set; }
         public HashSet<ComponentHash> Hashes { get; } = [];
@@ -543,15 +544,26 @@ public static class CycloneDxRenderer
 
     public static string Render(AssessmentReport r, IReadOnlyList<PackageOccurrence> occurrences)
     {
+        // Preserve the inventory's display casing for every reference to the same component.
+        var inventory = (r.Licenses?.Packages ?? []).ToDictionary(p => LicenseInventory.Identity(p.Ecosystem, p.Name, p.ResolvedVersion));
+        string ComponentRef(string eco, string name, string version) =>
+            Purl(eco, inventory.GetValueOrDefault(LicenseInventory.Identity(eco, name, version))?.Name ?? name, version);
+
         var byRef = new SortedDictionary<string, Agg>(StringComparer.Ordinal);
         var lookup = new Dictionary<string, string>(StringComparer.Ordinal);
         string Key(string eco, string name, string ver) => eco + "|" + (eco == Ecosystems.NuGet ? name.ToLowerInvariant() : name) + "@" + ver.ToLowerInvariant();
         foreach (var o in occurrences)
         {
-            var purl = Purl(o.Ecosystem, o.Name, o.ResolvedVersion);
+            var item = inventory.GetValueOrDefault(LicenseInventory.Identity(o.Ecosystem, o.Name, o.ResolvedVersion));
+            var name = item?.Name ?? o.Name;
+            var purl = Purl(o.Ecosystem, name, o.ResolvedVersion);
             if (!byRef.TryGetValue(purl, out var a))
             {
-                byRef[purl] = a = new Agg { Eco = o.Ecosystem, Name = o.Name, Version = o.ResolvedVersion };
+                byRef[purl] = a = new Agg
+                {
+                    Eco = o.Ecosystem, Name = name, Version = o.ResolvedVersion,
+                    Inventory = item, License = item?.License, Tier = item?.Tier,
+                };
             }
 
             a.Direct |= o.DependencyContext == DependencyRelationships.Direct;
@@ -569,23 +581,21 @@ public static class CycloneDxRenderer
         var eff = r.Metadata.EffectiveOptions;
         var policyRan = r.Licenses is not null && (eff?.FailOnLicense is { Count: > 0 } || eff?.DenyLicenses is { Count: > 0 });
         var violationRule = new Dictionary<string, string>(StringComparer.Ordinal);
-        var excepted = new HashSet<string>(StringComparer.Ordinal);
         if (policyRan)
         {
-            foreach (var v in r.Licenses!.PolicyViolations ?? []) violationRule.TryAdd(Purl(v.Ecosystem, v.Package, v.ResolvedVersion), v.Rule);
-            foreach (var p in r.Licenses.Packages.Where(p => p.Allowed)) excepted.Add(Purl(p.Ecosystem, p.Name, p.ResolvedVersion));
+            foreach (var v in r.Licenses!.PolicyViolations ?? []) violationRule.TryAdd(ComponentRef(v.Ecosystem, v.Package, v.ResolvedVersion), v.Rule);
         }
 
         var healthByPurl = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var h in r.Health?.Signals ?? [])
         {
-            var hp = Purl(h.Ecosystem, h.Package, h.ResolvedVersion);
+            var hp = ComponentRef(h.Ecosystem, h.Package, h.ResolvedVersion);
             if (!healthByPurl.TryGetValue(hp, out var set)) healthByPurl[hp] = set = new HashSet<string>(StringComparer.Ordinal);
             set.Add(h.Kind);
         }
 
         var root = ReportText.ScopeTitle(r.Metadata.TargetPath) is { Length: > 0 } t ? t : "project";
-        var vulnerabilities = BuildVulnerabilities(r, byRef);
+        var vulnerabilities = BuildVulnerabilities(r, byRef, ComponentRef);
 
         // serialNumber is optional in CycloneDX but required by SBOM consumers such as actions/attest. It is derived from the
         // BOM's own content (UUID-formatted SHA-256 of the serial-less document), so identical inputs keep byte-identical output.
@@ -659,12 +669,19 @@ public static class CycloneDxRenderer
                 Prop(w, ToolInfo.Name + ":ecosystem", a.Eco);
                 Prop(w, ToolInfo.Name + ":relationship", a.Direct ? "direct" : "transitive");
                 if (a.HasDev) Prop(w, ToolInfo.Name + ":dev", a.AllDev ? "true" : "false");
+                var item = a.Inventory;
+                if (item?.Curation is { } decision)
+                {
+                    Prop(w, ToolInfo.Name + ":license-source", item.LicenseSource ?? "unresolved");
+                    Prop(w, ToolInfo.Name + ":license-detected", decision.DetectedLicense);
+                    Prop(w, ToolInfo.Name + ":license-curation", decision.Status);
+                }
                 if (a.Tier is not null) Prop(w, ToolInfo.Name + ":license-tier", a.Tier);
                 if (healthByPurl.TryGetValue(purl, out var hk)) Prop(w, ToolInfo.Name + ":health", string.Join(",", HealthKinds.All.Where(hk.Contains)));
                 if (policyRan)
                 {
                     var hasRule = violationRule.TryGetValue(purl, out var rule);
-                    Prop(w, ToolInfo.Name + ":license-policy", hasRule ? "violation" : excepted.Contains(purl) ? "excepted" : "compliant");
+                    Prop(w, ToolInfo.Name + ":license-policy", hasRule ? "violation" : item?.Allowed == true ? "excepted" : item?.PolicyExcluded == true ? "excluded" : "compliant");
                     if (hasRule) Prop(w, ToolInfo.Name + ":license-policy-rule", rule!);
                 }
                 w.WriteEndArray();
@@ -710,13 +727,13 @@ public static class CycloneDxRenderer
         });
     }
 
-    private static List<VulnEntry> BuildVulnerabilities(AssessmentReport r, SortedDictionary<string, Agg> components)
+    private static List<VulnEntry> BuildVulnerabilities(AssessmentReport r, SortedDictionary<string, Agg> components, Func<string, string, string, string> componentRef)
     {
         var items = new List<(Finding Finding, SuppressedFinding? Suppressed, string Purl, VexAnalysis? Analysis)>();
 
         void Add(Finding f, SuppressedFinding? sup)
         {
-            var purl = Purl(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion);
+            var purl = componentRef(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion);
             if (!components.ContainsKey(purl))
             {
                 return;

@@ -33,8 +33,7 @@ public sealed class YamlEditor
     public RepoConfig Save(string path)
     {
         var text = ToString();
-        var cfg = RepoConfig.Parse(text);
-        cfg.Validate();
+        var cfg = RepoConfig.ParseFile(text, path);
         AtomicFile.WriteText(path, text);
         return cfg;
     }
@@ -124,6 +123,52 @@ public sealed class YamlEditor
             Insert(k.Line + 1, ListLines((IEnumerable<string>)value, indent));
         }
 
+        return this;
+    }
+
+    public YamlEditor AppendLicenseOverride(LicenseOverride rule)
+    {
+        rule.Validate(0);
+        var root = YamlParser.Parse(ToString()) as YamlMapping;
+        if (root?.Flow == true) throw new ConfigException("config must be a block mapping");
+        if (root?["licenses"] is not YamlMapping { Flow: false } licenses || licenses["overrides"] is null)
+        {
+            Set(["licenses", "overrides"], Array.Empty<string>());
+            root = YamlParser.Parse(ToString()) as YamlMapping;
+        }
+
+        var map = (YamlMapping)root!["licenses"]!;
+        var key = map.Entries.First(e => e.Key.Value == "overrides").Key;
+        int line, indent;
+        switch (map["overrides"])
+        {
+            case YamlSequence { Flow: false } seq:
+                line = seq.EndLine + 1;
+                indent = seq.Column;
+                break;
+            case YamlScalar { Value: null } or YamlSequence { Flow: true, Items.Count: 0 }:
+                ReplaceInline(key.Line, KeyValueColumn(key), "");
+                line = key.Line + 1;
+                indent = key.Column + 2;
+                break;
+            default:
+                throw new ConfigException("licenses.overrides must be a block list to append to it");
+        }
+        var pad = new string(' ', indent);
+        var entries = new List<string> { $"{pad}- package: {YamlParser.FormatScalar(rule.Package)}" };
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrEmpty(value)) entries.Add($"{pad}  {name}: {YamlParser.FormatScalar(value)}");
+        }
+        Add("version", rule.Version);
+        Add("license", rule.License);
+        Add("when", rule.When);
+        Add("reason", rule.Reason);
+        Add("author", rule.Author);
+        Add("reference", rule.Reference);
+        Add("review_by", rule.ReviewBy);
+        Add("expires", rule.Expires);
+        Insert(line, entries);
         return this;
     }
 

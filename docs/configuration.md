@@ -93,7 +93,7 @@ tromba scan . --licenses
 ```yaml
 licenses:
   enabled: true
-  fail_on: [strong-copyleft, unknown]          # tiers: permissive, weak-copyleft, strong-copyleft, unknown
+  fail_on: [strong-copyleft, unknown]          # tiers: permissive, weak-copyleft, strong-copyleft, proprietary, unknown
   deny_licenses: [AGPL-3.0-only, SSPL-1.0]     # always a violation
   allow_licenses: [LGPL-2.1-only, "GPL-2.0-only WITH Classpath-exception-2.0"]  # exempt from fail_on tiers
   tiers:
@@ -107,7 +107,9 @@ licenses:
 
 Evaluation, per SPDX leaf: `deny_licenses` > `allow_licenses` > `fail_on` tier. An `OR` expression complies when any branch complies, `AND` only when all do. Ids are case-insensitive and canonicalised (`X+` = `X-or-later`, deprecated bare `GPL-2.0` = `GPL-2.0-only`); an exact `id WITH exception` entry beats a plain id entry.
 
-Allow-list-only policy: `fail_on: [permissive, weak-copyleft, strong-copyleft, unknown]` plus `allow_licenses`.
+For an allow-list-only policy use `fail_on: [permissive, weak-copyleft, strong-copyleft, proprietary, unknown]` with `allow_licenses`. Existing policies that list all four original tiers also gate `proprietary`.
+
+Use `licenses.overrides` or `licenses.overrides_file` to supply missing metadata. Glob patterns are supported for these rules. `licenses.allow` requires exact package names. See [curating missing licenses](licenses.md#curating-missing-licenses) for matching, conflict handling and review dates.
 
 Violations show the rule (`deny-license` or `fail-on-tier`), the matched license and the reason in every human format, as SARIF rules `tromba/license/*`, and as CycloneDX properties `tromba:license-tier` / `tromba:license-policy`.
 
