@@ -67,6 +67,7 @@ public static class HtmlRenderer
         Kpi(b, "Coverage", F1(c.CoveragePercent) + "%", "#334155", "#f8fafc");
         b.A("</tr></table>");
 
+        var hasManagedFindings = (r.Managed?.Findings.Count ?? 0) > 0;
         if (r.Findings.Count == 0)
         {
             if (r.AssessmentStatus == AssessmentStatuses.Failed)
@@ -75,24 +76,37 @@ public static class HtmlRenderer
             }
             else if (r.AssessmentStatus == AssessmentStatuses.Partial)
             {
-                b.A($"<div style=\"background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;color:#92400e;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>Assessment partial</strong> &mdash; no findings were reported in the displayed scope ({c.Assessed} assessed inventories), but errors occurred and absence of vulnerabilities is not confirmed. See Operational Errors below.</div>");
+                b.A($"<div style=\"background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;color:#92400e;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>Assessment partial</strong> &mdash; no native findings were reported in the displayed scope ({c.Assessed} assessed inventories), but errors occurred and absence of vulnerabilities is not confirmed. See Operational Errors below.</div>");
             }
             else if (r.Metrics.FilteredOutFindings > 0)
             {
-                b.A($"<div style=\"background:#f8fafc;border:1px solid #cbd5e1;color:#334155;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No findings matched the active display filters</strong> ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters).</div>");
+                b.A($"<div style=\"background:#f8fafc;border:1px solid #cbd5e1;color:#334155;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No native findings matched the active display filters</strong> ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters).</div>");
+            }
+            else if (hasManagedFindings)
+            {
+                b.A($"<div style=\"background:#fff7ed;border:1px solid #fed7aa;border-left:4px solid #ea580c;color:#9a3412;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No native dependency vulnerabilities found</strong> ({c.Assessed} assessed inventories), but <strong>{r.Managed!.Findings.Count} managed scanner finding(s)</strong> were reported below.</div>");
             }
             else
             {
                 b.A($"<div style=\"background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No actionable vulnerabilities found</strong> within scanned scope ({c.Assessed} assessed inventories) as of {Html(m.ScanTimestamp)}.</div>");
             }
+            if (interactive && hasManagedFindings)
+            {
+                b.A(HtmlUi.Controls("findings")).A("<p style=\"font-size:13px;color:#475569\">Interactive display filters narrow visible rows without altering the assessment policy verdict.</p>");
+            }
         }
         else
         {
-            if (interactive) b.A(HtmlUi.Controls("packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
+            if (interactive) b.A(HtmlUi.Controls(hasManagedFindings ? "items" : "packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
             b.A(HtmlUi.Section($"Remediation Queue (highest risk first) · {plan.Items.Count} packages", open: true));
             Queue(b, plan, interactive, m.PolicyDecision);
             b.A(HtmlUi.End);
             Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items, interactive);
+        }
+
+        if (r.Managed is { } managed)
+        {
+            RenderManaged(b, managed, interactive, m.PolicyDecision);
         }
 
         b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
@@ -195,9 +209,93 @@ public static class HtmlRenderer
 
         b.A($"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;\">{Html(m.ScopeDisclaimer)}<br>{Html(m.AssessmentBoundary)}</div>")
             .A("</div></div>");
-        if (interactive && plan.Items.Count > 0) b.A(HtmlUi.Script);
+        if (interactive && (plan.Items.Count > 0 || hasManagedFindings)) b.A(HtmlUi.Script);
         b.A("</body></html>\n");
         return b.ToString();
+    }
+
+    private static void RenderManaged(StringBuilder b, ManagedScanSection managed, bool interactive, PolicyDecision? decision)
+    {
+        const string Th = "text-align:left;padding:6px 8px;font-size:11px;color:#475569;text-transform:uppercase;border-bottom:2px solid #cbd5e1;";
+        const string Td = "padding:6px 8px;font-size:13px;border-bottom:1px solid #e2e8f0;vertical-align:top;";
+        b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
+            .A($"<h2 style=\"margin:0 0 8px 0;font-size:16px;color:#0f172a;\">Managed Scanners ({managed.Findings.Count} displayed{(managed.Metrics.FilteredOutFindings > 0 ? $" of {managed.Metrics.TotalFindings}" : "")})</h2>");
+
+        b.A("<ul style=\"margin:0 0 10px 0;padding-left:18px;font-size:13px;color:#334155;\">");
+        foreach (var run in managed.Runs)
+        {
+            var ver = string.IsNullOrEmpty(run.EngineVersion) ? "" : " " + run.EngineVersion;
+            var detail = run.Status == ManagedRunStatuses.Failed
+                ? $"{run.ProblemCode}: {run.ProblemMessage}"
+                : run.CoverageNote ?? $"{run.FindingCount} finding(s)";
+            var statusColor = run.Status == ManagedRunStatuses.Failed ? "#991b1b" : run.Status == ManagedRunStatuses.Inapplicable ? "#475569" : "#166534";
+            b.A($"<li><strong>{Html(run.Engine + ver)} · {Html(run.Category)}</strong> (<span style=\"color:{statusColor};font-weight:600;\">{Html(run.Status)}</span>) &mdash; {Html(detail)}</li>");
+        }
+        b.A("</ul>");
+
+        if (managed.BaselineSummary is { } mb)
+        {
+            b.A($"<div style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:8px 12px;margin-bottom:10px;border-radius:4px;color:#1e40af;font-size:12px;\"><strong>Managed Baseline:</strong> <strong>{mb.NewCount}</strong> New &nbsp;|&nbsp; <strong>{mb.ExistingCount}</strong> Existing &nbsp;|&nbsp; <strong>{mb.ResolvedCount}</strong> Resolved{(mb.SuppressedCount > 0 ? $" &nbsp;|&nbsp; <strong>{mb.SuppressedCount}</strong> Suppressed" : "")}{(mb.UnconfirmedCount > 0 ? $" &nbsp;|&nbsp; <strong>{mb.UnconfirmedCount}</strong> Unconfirmed" : "")}{(!mb.Comparable && !string.IsNullOrEmpty(mb.IncomparableReason) ? $" &mdash; <em>{Html(mb.IncomparableReason)}</em>" : "")}</div>");
+        }
+
+        foreach (var cat in ManagedCategories.All)
+        {
+            var items = managed.Findings.Where(f => f.Category == cat).ToList();
+            if (items.Count == 0) continue;
+            var label = cat switch
+            {
+                ManagedCategories.Secrets => $"Managed Secrets ({items.Count})",
+                ManagedCategories.Iac => $"Managed IaC Misconfigurations ({items.Count})",
+                _ => $"Managed Container Vulnerabilities ({items.Count})",
+            };
+            b.A(HtmlUi.Section(label, open: true))
+                .A("<table data-grid width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;\">")
+                .A($"<thead><tr><th style=\"{Th}\">Severity</th><th style=\"{Th}\">Rule</th><th style=\"{Th}\">Target / Location</th><th style=\"{Th}\">Details &amp; Guidance</th></tr></thead><tbody>");
+            foreach (var mf in items)
+            {
+                var loc = mf.Category == ManagedCategories.Containers && mf.PackageName is not null
+                    ? $"{mf.Target} · {mf.PackageType}:{mf.PackageName}@{mf.InstalledVersion}" + (mf.FixedVersion is not null ? $" (fix >= {mf.FixedVersion})" : " (no fix)")
+                    : mf.StartLine is { } sl
+                        ? mf.EndLine is { } el && el != sl ? $"{mf.Target}:{sl}-{el}" : $"{mf.Target}:{sl}"
+                        : mf.Target;
+                if (!string.IsNullOrEmpty(mf.Resource)) loc += $" ({mf.Resource})";
+                var policy = decision?.BlocksManaged(mf) == true ? "Blocking" : "Not blocking";
+                var search = $"{mf.Engine} {mf.Category} {mf.RuleId} {mf.Title} {loc} {mf.Guidance}";
+                b.A($"<tr data-item><td data-sort='{6 - Severities.Rank(mf.Severity)}' style=\"{Td}\">");
+                if (interactive)
+                {
+                    b.A($"<span hidden data-fact data-engine='{Html(mf.Engine)}' data-category='{Html(mf.Category)}' data-severity='{Html(mf.Severity)}' data-policy='{policy}' data-baseline='{Html(mf.BaselineStatus ?? "Uncompared")}' data-search='{Html(search)}'></span>");
+                }
+
+                b.A($"<strong>{Html(Upper(mf.Severity))}</strong>{(mf.BaselineStatus is { } st ? $" <small>[{Html(Upper(st))}]</small>" : "")}</td>")
+                    .A($"<td style=\"{Td}\"><code>{Html(mf.RuleId)}</code></td>")
+                    .A($"<td style=\"{Td}\"><code>{Html(loc)}</code></td>")
+                    .A($"<td style=\"{Td}\">{Html(mf.Title)}{(string.IsNullOrEmpty(mf.Guidance) ? "" : $"<div style=\"color:#475569;font-size:12px;margin-top:2px;\">{Html(mf.Guidance)}</div>")}</td></tr>");
+            }
+            b.A("</tbody></table>").A(HtmlUi.End);
+        }
+
+        if (managed.SuppressedFindings is { Count: > 0 } mSup)
+        {
+            b.A(HtmlUi.Section($"Managed Suppressed Findings ({mSup.Count})")).A("<ul style=\"margin:0;padding-left:18px;font-size:12px;color:#475569;\">");
+            foreach (var x in mSup)
+            {
+                b.A($"<li><code>trivy/{Html(x.Category)}</code> <code>{Html(x.RuleId)}</code> on <code>{Html(x.Target)}</code> &mdash; {Html(x.Reason)} (expires <code>{Html(x.Expires)}</code>{(x.Author is null ? "" : ", author: " + Html(x.Author))})</li>");
+            }
+            b.A("</ul>").A(HtmlUi.End);
+        }
+
+        if (managed.ExpiredSuppressions is { Count: > 0 } mExp)
+        {
+            b.A(HtmlUi.Section($"Managed Expired Suppressions Warning ({mExp.Count})", open: true)).A("<ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            foreach (var x in mExp)
+            {
+                b.A($"<li><strong>EXPIRED {Html(x.Expires)}</strong> (<code>trivy/{Html(x.Category)} {Html(x.RuleId)}</code>): {Html(x.Message)}</li>");
+            }
+            b.A("</ul>").A(HtmlUi.End);
+        }
+
+        b.A("</div>");
     }
 
     private static void Kpi(StringBuilder b, string label, string value, string fg, string bg) =>

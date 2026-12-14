@@ -6,7 +6,7 @@
     const query = tools.querySelector('input');
     const status = tools.querySelector('[role=status]');
     const labels = {
-        status: 'Status', severity: 'Severity', ecosystem: 'Ecosystem', project: 'Project',
+        status: 'Status', severity: 'Severity', engine: 'Engine', category: 'Category', ecosystem: 'Ecosystem', project: 'Project',
         relationship: 'Relationship', environment: 'Environment', fix: 'Fix', kev: 'KEV',
         reachability: 'Reachability', baseline: 'Baseline', policy: 'Policy', change: 'Upgrade',
         resolution: 'Metadata', source: 'License source', curation: 'Curation', curator: 'Override author', review: 'Review by',

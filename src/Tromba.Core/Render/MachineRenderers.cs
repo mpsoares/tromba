@@ -68,6 +68,8 @@ public static class SarifRenderer
 
     internal static string HealthRuleId(string kind) => $"{ToolInfo.Name}/health/{kind}";
 
+    internal static string ManagedRuleId(string engine, string category, string ruleId) => $"{engine}/{category}/{ruleId}";
+
     private static string HealthRuleText(string kind) => kind switch
     {
         HealthKinds.Deprecated => "Package version is deprecated by its publisher",
@@ -110,6 +112,17 @@ public static class SarifRenderer
         var healthSignals = (r.Health?.Signals ?? []).Where(h => h.Kind != HealthKinds.Malicious).ToList();
         var healthRules = HealthKinds.All.Where(k => healthSignals.Any(h => h.Kind == k)).ToList();
         var healthRuleIndex = healthRules.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => rules.Count + licRules.Count + x.i, StringComparer.Ordinal);
+        // Managed scanner rules: namespaced as "<engine>/<category>/<ruleId>", indexed after health rules.
+        var managedFindings = r.Managed?.Findings ?? [];
+        var managedRules = new SortedDictionary<string, ManagedFinding>(StringComparer.Ordinal);
+        foreach (var mf in managedFindings)
+        {
+            managedRules.TryAdd(ManagedRuleId(mf.Engine, mf.Category, mf.RuleId), mf);
+        }
+
+        var managedRuleIndex = managedRules.Keys
+            .Select((id, i) => (id, i))
+            .ToDictionary(x => x.id, x => rules.Count + licRules.Count + healthRules.Count + x.i, StringComparer.Ordinal);
         w.WriteStartObject();
         w.WriteString("$schema", "https://json.schemastore.org/sarif-2.1.0.json");
         w.WriteString("version", "2.1.0");
@@ -175,6 +188,26 @@ public static class SarifRenderer
             w.WriteStartObject("properties");
             w.Strings("tags", ["supply-chain", "package-health"]);
             w.WriteString("precision", hr == HealthKinds.Typosquat ? "medium" : "high");
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        foreach (var (mRuleId, mf) in managedRules)
+        {
+            w.WriteStartObject();
+            w.WriteString("id", mRuleId);
+            w.WriteString("name", mf.RuleId);
+            w.WriteStartObject("shortDescription");
+            w.WriteString("text", TerminalText.Sanitize(mf.Title) is { Length: > 0 } mt ? mt : $"Managed {mf.Category} finding {mf.RuleId}");
+            w.WriteEndObject();
+            w.WriteStartObject("defaultConfiguration");
+            w.WriteString("level", Level(mf.Severity));
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.Strings("tags", ["security", "managed", mf.Engine, mf.Category]);
+            w.WriteString("precision", "high");
+            w.WriteString("security-severity", DefaultSecuritySeverity(mf.Severity));
+            w.WriteString("normalized-severity", mf.Severity);
             w.WriteEndObject();
             w.WriteEndObject();
         }
@@ -359,6 +392,73 @@ public static class SarifRenderer
             w.WriteEndObject();
         }
 
+        foreach (var mf in managedFindings)
+        {
+            var mRuleId = ManagedRuleId(mf.Engine, mf.Category, mf.RuleId);
+            w.WriteStartObject();
+            w.WriteString("ruleId", mRuleId);
+            w.WriteNumber("ruleIndex", managedRuleIndex[mRuleId]);
+            w.WriteString("level", Level(mf.Severity));
+            var msg = mf.Category == ManagedCategories.Containers && mf.PackageName is not null
+                ? $"{mf.Target} ({mf.PackageType}:{mf.PackageName}@{mf.InstalledVersion}) matches {mf.RuleId} ({ReportText.Upper(mf.Severity)}): {mf.Title}"
+                : $"{mf.Title} ({mf.RuleId}, {ReportText.Upper(mf.Severity)})";
+            if (!string.IsNullOrEmpty(mf.Guidance)) msg += ". " + mf.Guidance;
+            w.WriteStartObject("message");
+            w.WriteString("text", TerminalText.Sanitize(msg));
+            w.WriteEndObject();
+            w.WriteStartArray("locations");
+            if (mf.Category == ManagedCategories.Containers)
+            {
+                w.WriteStartObject();
+                w.WriteStartArray("logicalLocations");
+                w.WriteStartObject();
+                w.WriteString("name", mf.PackageName is not null ? $"{mf.PackageName}@{mf.InstalledVersion}" : mf.Target);
+                w.WriteString("fullyQualifiedName", mf.PackageName is not null ? $"{mf.Target} ({mf.PackageType}:{mf.PackageName}@{mf.InstalledVersion})" : mf.Target);
+                w.WriteString("kind", "package");
+                w.WriteEndObject();
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            else
+            {
+                w.WriteStartObject();
+                w.WriteStartObject("physicalLocation");
+                w.WriteStartObject("artifactLocation");
+                w.WriteString("uri", mf.Target);
+                w.WriteEndObject();
+                if (mf.StartLine is { } sl and > 0)
+                {
+                    w.WriteStartObject("region");
+                    w.WriteNumber("startLine", sl);
+                    if (mf.EndLine is { } el && el >= sl) w.WriteNumber("endLine", el);
+                    w.WriteEndObject();
+                }
+
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteStartObject("partialFingerprints");
+            w.WriteString("trombaManaged/v1", mf.Id);
+            w.WriteEndObject();
+            w.WriteStartObject("properties");
+            w.WriteString("engine", mf.Engine);
+            w.WriteString("category", mf.Category);
+            w.WriteString("ruleId", mf.RuleId);
+            w.WriteString("target", mf.Target);
+            if (mf.BaselineStatus is { } mbs) w.WriteString("baselineStatus", mbs);
+            if (mf.Resource is { } res) w.WriteString("resource", res);
+            if (mf.ArtifactType is { } at) w.WriteString("artifactType", at);
+            if (mf.PackageType is { } pt) w.WriteString("packageType", pt);
+            if (mf.PackageName is { } pn) w.WriteString("packageName", pn);
+            if (mf.InstalledVersion is { } iv) w.WriteString("installedVersion", iv);
+            if (mf.FixedVersion is { } fv) w.WriteString("fixedVersion", fv);
+            if (mf.ResolvedDigest is { } rd) w.WriteString("resolvedDigest", rd);
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
         w.WriteEndArray();
 
         w.WriteStartObject("properties");
@@ -381,6 +481,12 @@ public static class SarifRenderer
         w.WriteString("advisorySource", r.Metadata.AdvisorySource);
         w.WriteNumber("coveragePercent", r.Coverage.CoveragePercent);
         w.WriteNumber("operationalErrors", r.OperationalErrors.Count);
+        if (r.Managed is { } mSec)
+        {
+            w.WriteNumber("managedRuns", mSec.Runs.Count);
+            w.WriteNumber("managedFindings", mSec.Findings.Count);
+        }
+
         w.WriteEndObject();
 
         w.WriteEndObject();
@@ -396,6 +502,7 @@ public static class CsvRenderer
     {
         var withLicenses = r.Licenses is not null;
         var withReach = r.Metrics.Reachability is not null;
+        var withManaged = r.Managed is not null;
         var header = new List<string>
         {
             "severity", "cvss_score", "ecosystem", "package", "version", "local_alias", "relationship", "is_dev", "is_optional",
@@ -403,6 +510,7 @@ public static class CsvRenderer
         };
         if (withLicenses) header.AddRange(["license", "license_tier"]);
         if (withReach) header.AddRange(["reachability", "reachability_evidence"]);
+        if (withManaged) header.AddRange(["category", "target"]);
         var sb = new StringBuilder();
         Row(sb, header);
         static string B(bool? v) => v is null ? "" : v.Value ? "true" : "false";
@@ -432,7 +540,43 @@ public static class CsvRenderer
             };
             if (withLicenses) row.AddRange([f.Package.License ?? "", f.Package.LicenseTier ?? ""]);
             if (withReach) row.AddRange([f.Reachability?.Status ?? "", TerminalText.Sanitize(string.Join(" | ", f.Reachability?.Evidence ?? []))]);
+            if (withManaged) row.AddRange(["dependencies", ""]);
             Row(sb, row);
+        }
+
+        if (r.Managed is { } managedCsv)
+        {
+            foreach (var mf in managedCsv.Findings)
+            {
+                var loc = mf.StartLine is { } sl
+                    ? mf.EndLine is { } el && el != sl ? $"{mf.Target}:{sl}-{el}" : $"{mf.Target}:{sl}"
+                    : mf.Target;
+                var row = new List<string>
+                {
+                    mf.Severity,
+                    "",
+                    mf.Engine,
+                    mf.PackageName ?? "",
+                    mf.InstalledVersion ?? "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    mf.RuleId,
+                    "",
+                    mf.FixedVersion ?? "",
+                    B(mf.FixedVersion is not null),
+                    "",
+                    "",
+                    "",
+                    TerminalText.Sanitize(loc),
+                    TerminalText.Sanitize(mf.Title),
+                };
+                if (withLicenses) row.AddRange(["", ""]);
+                if (withReach) row.AddRange(["", ""]);
+                row.AddRange([mf.Category, TerminalText.Sanitize(mf.Target)]);
+                Row(sb, row);
+            }
         }
 
         return sb.ToString();
@@ -612,16 +756,26 @@ public static class CycloneDxRenderer
             w.WriteNumber("version", 1);
             w.WriteStartObject("metadata");
             w.WriteString("timestamp", r.Metadata.ScanTimestamp);
-            if (r.Metadata.ReportView is { } view)
+            if (r.Metadata.ReportView is { } view || r.Managed is not null)
             {
                 w.WriteStartArray("properties");
-                if (r.Metadata.AssessmentId is { } id) Prop(w, "tromba:assessment-id", id);
-                if (r.Metadata.SourceRevision is { } revision) Prop(w, "tromba:source-revision", revision);
-                Prop(w, "tromba:report-kind", view.Kind);
-                Prop(w, "tromba:total-findings", view.Total.ToString(CultureInfo.InvariantCulture));
-                Prop(w, "tromba:visible-findings", view.Visible.ToString(CultureInfo.InvariantCulture));
-                foreach (var filter in view.Filters) Prop(w, "tromba:filter", filter);
-                if (r.Metadata.PolicyDecision is { } gate) Prop(w, "tromba:policy-scope", gate.Scope);
+                if (r.Metadata.ReportView is { } rv)
+                {
+                    if (r.Metadata.AssessmentId is { } id) Prop(w, "tromba:assessment-id", id);
+                    if (r.Metadata.SourceRevision is { } revision) Prop(w, "tromba:source-revision", revision);
+                    Prop(w, "tromba:report-kind", rv.Kind);
+                    Prop(w, "tromba:total-findings", rv.Total.ToString(CultureInfo.InvariantCulture));
+                    Prop(w, "tromba:visible-findings", rv.Visible.ToString(CultureInfo.InvariantCulture));
+                    foreach (var filter in rv.Filters) Prop(w, "tromba:filter", filter);
+                    if (r.Metadata.PolicyDecision is { } gate) Prop(w, "tromba:policy-scope", gate.Scope);
+                }
+
+                if (r.Managed is { } managedBom)
+                {
+                    Prop(w, "tromba:managed-categories", string.Join(",", managedBom.Runs.Select(x => x.Category).Distinct(StringComparer.Ordinal)));
+                    Prop(w, "tromba:managed-scope-note", "CycloneDX SBOM covers native source dependency inventories only; managed scanner findings are reported in JSON, SARIF, HTML, Markdown, CSV, and table outputs.");
+                }
+
                 w.WriteEndArray();
             }
             w.WriteStartObject("tools");
