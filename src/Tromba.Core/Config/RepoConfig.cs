@@ -86,6 +86,40 @@ public sealed class HealthConfig
     public List<string>? FailOn { get; set; }
 }
 
+/// <summary>Time-bounded exception scoped strictly to a managed Trivy finding; never accepts raw secret material.</summary>
+public sealed class ManagedSuppressionRule
+{
+    /// <summary>secrets | iac | containers.</summary>
+    public string Category { get; set; } = "";
+    /// <summary>Scanner rule or advisory identifier (e.g. DS-0002, aws-access-key-id, CVE-2024-9001).</summary>
+    public string Rule { get; set; } = "";
+    /// <summary>Repository-relative path (secrets/iac) or container image reference (containers).</summary>
+    public string Target { get; set; } = "";
+    /// <summary>Optional IaC resource identifier.</summary>
+    public string? Resource { get; set; }
+    /// <summary>Optional container package name or pkgType:name.</summary>
+    public string? Package { get; set; }
+    /// <summary>Optional disposition: risk-accepted (default) | mitigated | not-affected | false-positive.</summary>
+    public string? Kind { get; set; }
+    public string Reason { get; set; } = "";
+    public string? Author { get; set; }
+    /// <summary>YYYY-MM-DD (UTC); active through the end of that day.</summary>
+    public string Expires { get; set; } = "";
+}
+
+public sealed class TrivyIntegrationConfig
+{
+    /// <summary>Categories the caller must explicitly select via --trivy (never enables execution by itself).</summary>
+    public List<string>? Required { get; set; }
+    /// <summary>Typed managed suppressions; native package suppressions never suppress managed findings.</summary>
+    public List<ManagedSuppressionRule> Suppressions { get; set; } = [];
+}
+
+public sealed class IntegrationsConfig
+{
+    public TrivyIntegrationConfig Trivy { get; set; } = new();
+}
+
 public sealed class LicenseConfig
 {
     public string? OverridesFile { get; set; }
@@ -128,6 +162,7 @@ public sealed class RepoConfig
     public LicenseConfig Licenses { get; set; } = new();
     public ReachabilityConfig Reachability { get; set; } = new();
     public HealthConfig Health { get; set; } = new();
+    public IntegrationsConfig Integrations { get; set; } = new();
 
     /// <summary>Discovered or explicit config path (null when none applies) plus non-fatal warnings.</summary>
     public sealed record Located(string? Path, IReadOnlyList<string> Warnings);
@@ -259,6 +294,7 @@ public sealed class RepoConfig
                 case "licenses": cfg.Licenses = ReadLicenses(r, value); break;
                 case "reachability": cfg.Reachability = ReadReachability(r, value); break;
                 case "health": cfg.Health = ReadHealth(r, value); break;
+                case "integrations": cfg.Integrations = ReadIntegrations(r, value); break;
                 default: throw r.Unknown(value, "", key);
             }
         }
@@ -322,6 +358,64 @@ public sealed class RepoConfig
         }
 
         return h;
+    }
+
+    private static IntegrationsConfig ReadIntegrations(Reader r, YamlNode node)
+    {
+        var ic = new IntegrationsConfig();
+        foreach (var (key, v) in r.Map(node, "integrations"))
+        {
+            switch (key)
+            {
+                case "trivy":
+                    foreach (var (tk, tv) in r.Map(v, "integrations.trivy"))
+                    {
+                        switch (tk)
+                        {
+                            case "required": ic.Trivy.Required = r.StrList(tv, "integrations.trivy.required"); break;
+                            case "suppressions": ic.Trivy.Suppressions = ReadManagedSuppressions(r, tv, "integrations.trivy.suppressions"); break;
+                            default: throw r.Unknown(tv, "integrations.trivy", tk);
+                        }
+                    }
+
+                    break;
+                default: throw r.Unknown(v, "integrations", key);
+            }
+        }
+
+        return ic;
+    }
+
+    private static List<ManagedSuppressionRule> ReadManagedSuppressions(Reader r, YamlNode node, string path)
+    {
+        var list = new List<ManagedSuppressionRule>();
+        var items = r.Seq(node, path);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var prefix = $"{path}[{i}]";
+            var rule = new ManagedSuppressionRule();
+            foreach (var (key, v) in r.Map(items[i], prefix))
+            {
+                var field = prefix + "." + key;
+                switch (key)
+                {
+                    case "category": rule.Category = r.Str(v, field) ?? ""; break;
+                    case "rule": rule.Rule = r.Str(v, field) ?? ""; break;
+                    case "target": rule.Target = r.Str(v, field) ?? ""; break;
+                    case "resource": rule.Resource = r.Str(v, field); break;
+                    case "package": rule.Package = r.Str(v, field); break;
+                    case "kind": rule.Kind = r.Str(v, field); break;
+                    case "reason": rule.Reason = r.Str(v, field) ?? ""; break;
+                    case "author": rule.Author = r.Str(v, field); break;
+                    case "expires": rule.Expires = r.Str(v, field) ?? ""; break;
+                    default: throw r.Unknown(v, prefix, key);
+                }
+            }
+
+            list.Add(rule);
+        }
+
+        return list;
     }
 
     private static PolicyConfig ReadPolicy(Reader r, YamlNode node)
@@ -561,6 +655,65 @@ public sealed class RepoConfig
         if (Policy.MinCoverage is < 0 or > 100)
         {
             throw E("policy.min_coverage must be between 0 and 100");
+        }
+
+        for (var i = 0; i < (Integrations.Trivy.Required?.Count ?? 0); i++)
+        {
+            var raw = Integrations.Trivy.Required![i].Trim().ToLowerInvariant();
+            if (!Model.ManagedCategories.IsValid(raw))
+            {
+                throw E($"integrations.trivy.required[{i}] \"{Integrations.Trivy.Required[i]}\": expected secrets, iac, or containers");
+            }
+        }
+
+        for (var i = 0; i < Integrations.Trivy.Suppressions.Count; i++)
+        {
+            var s = Integrations.Trivy.Suppressions[i];
+            var cat = Norm(s.Category);
+            if (cat is null || !Model.ManagedCategories.IsValid(cat))
+            {
+                throw E($"integrations.trivy.suppressions[{i}].category \"{s.Category}\": expected secrets, iac, or containers");
+            }
+
+            if (s.Rule.Trim().Length == 0)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].rule is required");
+            }
+
+            if (s.Target.Trim().Length == 0)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].target is required");
+            }
+
+            if (s.Reason.Trim().Length == 0)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].reason is required");
+            }
+
+            if (s.Expires.Trim().Length == 0)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].expires is required (YYYY-MM-DD)");
+            }
+
+            if (!IsDate(s.Expires.Trim()))
+            {
+                throw E($"integrations.trivy.suppressions[{i}].expires \"{s.Expires}\" must use YYYY-MM-DD format");
+            }
+
+            if (!string.IsNullOrWhiteSpace(s.Resource) && cat != Model.ManagedCategories.Iac)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].resource is only valid when category is iac");
+            }
+
+            if (!string.IsNullOrWhiteSpace(s.Package) && cat != Model.ManagedCategories.Containers)
+            {
+                throw E($"integrations.trivy.suppressions[{i}].package is only valid when category is containers");
+            }
+
+            if (Norm(s.Kind) is { } mk && mk is not ("risk-accepted" or "mitigated" or "not-affected" or "false-positive"))
+            {
+                throw E($"invalid integrations.trivy.suppressions[{i}].kind \"{s.Kind}\" (expected risk-accepted, mitigated, not-affected, or false-positive)");
+            }
         }
 
         for (var i = 0; i < Suppressions.Count; i++)

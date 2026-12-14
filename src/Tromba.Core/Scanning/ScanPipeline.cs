@@ -16,10 +16,18 @@ public sealed class ScanOutcome
     public IReadOnlyList<string> Warnings { get; init; } = [];
     /// <summary>All active findings before display filters (for interactive triage).</summary>
     public List<Finding> AllActiveFindings { get; init; } = [];
+    /// <summary>All active managed findings before display filters (for interactive triage and full-report export).</summary>
+    public List<ManagedFinding>? AllActiveManagedFindings { get; init; }
     internal Action? RefreshBaseline { get; init; }
 
-    public AssessmentReport FullReport() => ReportViews.Project(Report,
-        FindingSorter.Sort(AllActiveFindings, Report.Metadata.EffectiveOptions.Sort), AllActiveFindings.Count, []);
+    public AssessmentReport FullReport()
+    {
+        var fullManaged = Report.Managed is null ? null : (AllActiveManagedFindings ?? Report.Managed.Findings);
+        return ReportViews.Project(Report,
+            FindingSorter.Sort(AllActiveFindings, Report.Metadata.EffectiveOptions.Sort), AllActiveFindings.Count, [],
+            visibleManaged: fullManaged is null ? null : [.. fullManaged],
+            totalManaged: fullManaged?.Count);
+    }
 
     public void ApplySuppressions(List<Finding> remaining, IReadOnlyList<SuppressedFinding> suppressed, IReadOnlyList<SuppressionDecision> decisions)
     {
@@ -36,7 +44,7 @@ public sealed class ScanOutcome
         {
             Report.Health = Health.PackageHealth.Refresh(health, Health.HealthOptions.From(Report.Metadata.EffectiveOptions), AllActiveFindings);
         }
-        ReportViews.Evaluate(Report, AllActiveFindings);
+        ReportViews.Evaluate(Report, AllActiveFindings, Report.Managed is null ? null : AllActiveManagedFindings);
     }
 
     public List<PackageOccurrence> Occurrences { get; init; } = [];
@@ -70,6 +78,8 @@ public sealed class ScanDependencies
     public Func<ScanOptions, Action<string>, Restore.IRestoreRunner>? RestoreRunnerFactory { get; init; }
     /// <summary>Override the subprocess runner `fix --verify` uses for restore/build/install (tests inject a fake).</summary>
     public Func<Fix.IToolRunner>? ToolRunnerFactory { get; init; }
+    /// <summary>Override the managed-scanner invocation seam (tests inject a fake; ordinary tests never launch Trivy).</summary>
+    public Func<ScanOptions, Action<string>, Managed.IManagedScanner>? ManagedScannerFactory { get; init; }
 }
 
 public static class ScanPipeline
@@ -141,13 +151,33 @@ public static class ScanPipeline
             return Fatal("CONFIG_ERROR", opts.ConfigPath, ex.Message);
         }
 
-        List<BaselineFinding>? baseline = null;
+        if (opts.EnforceRequiredManaged && opts.RequiredTrivy.Count > 0)
+        {
+            var missing = opts.RequiredTrivy.Where(c => !opts.Trivy.Contains(c, StringComparer.Ordinal)).ToList();
+            if (missing.Count > 0)
+            {
+                var needed = string.Join(',', opts.Trivy.Concat(missing).Distinct(StringComparer.Ordinal));
+                return Fatal("MANAGED_SCAN_REQUIRED", opts.ConfigPath,
+                    $"repository config requires managed Trivy categories ({string.Join(", ", opts.RequiredTrivy)}); re-run with --trivy {needed}");
+            }
+        }
+
+        if (opts.Trivy.Count > 0)
+        {
+            if (opts.Trivy.Any(ManagedCategories.IsFilesystem) && !Directory.Exists(displayTarget))
+            {
+                return Fatal("MANAGED_TARGET_UNSUPPORTED", opts.Target,
+                    $"managed filesystem categories ({string.Join(", ", opts.Trivy.Where(ManagedCategories.IsFilesystem))}) require a directory target");
+            }
+        }
+
+        BaselineData? baselineData = null;
         if (opts.Baseline is not null)
         {
             try
             {
-                baseline = Baseline.Load(opts.Baseline);
-                verbose($"loaded baseline report from {opts.Baseline} ({baseline.Count} baseline findings)");
+                baselineData = Baseline.LoadFull(opts.Baseline);
+                verbose($"loaded baseline report from {opts.Baseline} ({baselineData.Findings.Count} native baseline findings)");
             }
             catch (BaselineException ex)
             {
@@ -157,6 +187,30 @@ public static class ScanPipeline
         else if (opts.FailOnNewOnly)
         {
             return Fatal("BASELINE_ERROR", null, "--fail-on-new-only requires --baseline <report.json> (or baseline in config)");
+        }
+
+        if (opts.Trivy.Count > 0 && baselineData is not null && opts.FailOnNewOnly)
+        {
+            var requestedScopes = new List<(string Engine, string Category, string Target)>();
+            foreach (var cat in opts.Trivy)
+            {
+                if (cat == ManagedCategories.Containers)
+                {
+                    foreach (var img in opts.Images) requestedScopes.Add((ManagedEngines.Trivy, cat, img));
+                    foreach (var tar in opts.ImageArchives) requestedScopes.Add((ManagedEngines.Trivy, cat, tar));
+                }
+                else
+                {
+                    requestedScopes.Add((ManagedEngines.Trivy, cat, displayTarget));
+                }
+            }
+
+            var incomparable = Baseline.CheckManagedComparability(requestedScopes, baselineData);
+            if (incomparable.Count > 0)
+            {
+                return Fatal("MANAGED_BASELINE_INCOMPARABLE", opts.Baseline,
+                    $"--fail-on-new-only cannot compare managed scans against \"{opts.Baseline}\": baseline lacks comparable complete run(s) for {string.Join(", ", incomparable)}");
+            }
         }
 
         List<Reachability.UserSymbolEntry> userSymbols = [];
@@ -289,7 +343,8 @@ public static class ScanPipeline
         var (queryable, excludedPkgs) = FindingEngine.FilterExcludedPackages(disc.Occurrences, opts.ExcludePackages);
         report.Coverage.ExcludedPackages = excludedPkgs;
 
-        if (report.Coverage.Assessed == 0)
+        var hasManaged = opts.Trivy.Count > 0;
+        if (report.Coverage.Assessed == 0 && !hasManaged)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
             tracker?.Stage(ScanStage.Rendering, "Preparing results");
@@ -299,98 +354,193 @@ public static class ScanPipeline
             return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
         }
 
-        var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
-        verbose($"querying {provider.Name} for {coords.Count} unique package coordinates");
-        var work = coords.Count * (deps.ProviderFactory is null ? Math.Max(1, opts.Sources.Count) : 1);
-        tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", 0, work);
-        var query = await provider.QueryAsync(coords, ct).ConfigureAwait(false);
-        report.Metadata.Providers.AddRange(query.Evidence(provider.Name, coords.Count).Select(p => p with { CheckedAt = scanTs }));
-        tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", work, work, report.Metadata.Providers.Sum(p => p.CacheHits));
-        ct.ThrowIfCancellationRequested();
-        report.Metadata.WithdrawnFiltered = query.WithdrawnFiltered;
-        report.OperationalErrors.AddRange(query.OperationalErrors);
+        var query = new QueryResult();
+        var active = new List<Finding>();
+        var excludedFindings = new List<Finding>();
+        var nativeRan = report.Coverage.Assessed > 0;
 
-        var all = FindingEngine.BuildFindings(queryable, query);
-        var (active, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
-        var activeSet = active.ToHashSet();
-        var excludedFindings = all.Count == active.Count ? [] : all.Where(f => !activeSet.Contains(f)).ToList();
-        report.Coverage.ExcludedAdvisories = excludedAdvisories;
-
-        if (opts.Suppressions.Count > 0)
+        if (nativeRan)
         {
-            var sup = Suppressions.Apply(active, opts.Suppressions, deps.Clock());
-            report.SuppressionDecisions = sup.Decisions;
-            active = sup.Active;
-            report.SuppressedFindings = sup.Suppressed.Count > 0 ? sup.Suppressed : null;
-            report.ExpiredSuppressions = sup.Expired.Count > 0 ? sup.Expired : null;
-            warnings.AddRange(sup.Expired.Select(e => e.Message));
-        }
+            var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
+            verbose($"querying {provider.Name} for {coords.Count} unique package coordinates");
+            var work = coords.Count * (deps.ProviderFactory is null ? Math.Max(1, opts.Sources.Count) : 1);
+            tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", 0, work);
+            query = await provider.QueryAsync(coords, ct).ConfigureAwait(false);
+            report.Metadata.Providers.AddRange(query.Evidence(provider.Name, coords.Count).Select(p => p with { CheckedAt = scanTs }));
+            tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", work, work, report.Metadata.Providers.Sum(p => p.CacheHits));
+            ct.ThrowIfCancellationRequested();
+            report.Metadata.WithdrawnFiltered = query.WithdrawnFiltered;
+            report.OperationalErrors.AddRange(query.OperationalErrors);
 
-        // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
-        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose, cache, policy);
-        var enriched = 0;
-        foreach (var enricher in enrichers)
-        {
-            tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
-            (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
-            var errors = await enricher.EnrichAsync(active, ct).ConfigureAwait(false);
-            report.OperationalErrors.AddRange(errors);
-            var reads = enricher switch { CachedEnricher cached => cached.Reads, KevEnricher kev => kev.Reads, _ => null };
-            var status = errors.Count > 0 ? AssessmentStatuses.Partial
-                : active.Any(f => EnrichmentKinds.Cves(f).Any()) ? AssessmentStatuses.Complete : "not-queried";
-            report.Metadata.Providers.Add(new ProviderEvidence(enricher.Name, "enrichment", status, scanTs, reads?.Hits ?? 0, reads?.Oldest));
-            enriched++;
-            tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
-        }
+            var all = FindingEngine.BuildFindings(queryable, query);
+            var (kept, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
+            active = kept;
+            var activeSet = active.ToHashSet();
+            excludedFindings = all.Count == active.Count ? [] : all.Where(f => !activeSet.Contains(f)).ToList();
+            report.Coverage.ExcludedAdvisories = excludedAdvisories;
 
-        ct.ThrowIfCancellationRequested();
-        tracker?.Stage(ScanStage.Analysis, "Evaluating findings and coverage", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
-        if (opts.Reachability)
-        {
-            Reachability.ReachabilityAnalyzer.Apply(active, new Reachability.ReachabilityInput
+            if (opts.Suppressions.Count > 0)
             {
-                RootDir = disc.RootDir,
-                Occurrences = disc.Occurrences,
-                Query = query,
-                UserSymbols = userSymbols,
-                Verbose = verbose,
-            }, ct);
-        }
-
-        // Package health (supply-chain signals) over the queryable inventory and all active findings.
-        if (opts.Health.Count > 0)
-        {
-            tracker?.Stage(ScanStage.Analysis, "Checking package health");
-            Health.IRegistryMetadataSource? registry = null;
-            if (opts.Health.Any(HealthKinds.NeedsRegistry))
-            {
-                registry = deps.RegistryFactory?.Invoke(opts, verbose) ?? new Health.RegistryMetadataClient(
-                    new AdvisoryHttp(http, policy),
-                    verbose, deps.NuGetRegistrationBaseUrl, deps.NpmRegistryBaseUrl, cache);
-                (report.Metadata.EnrichmentSources ??= []).Add(registry.Name);
+                var sup = Suppressions.Apply(active, opts.Suppressions, deps.Clock());
+                report.SuppressionDecisions = sup.Decisions;
+                active = sup.Active;
+                report.SuppressedFindings = sup.Suppressed.Count > 0 ? sup.Suppressed : null;
+                report.ExpiredSuppressions = sup.Expired.Count > 0 ? sup.Expired : null;
+                warnings.AddRange(sup.Expired.Select(e => e.Message));
             }
 
-            var (health, healthErrors) = await Health.PackageHealth.RunAsync(queryable, active,
-                Health.HealthOptions.From(report.Metadata.EffectiveOptions), registry, deps.Clock(), ct).ConfigureAwait(false);
-            report.Health = health;
-            report.OperationalErrors.AddRange(healthErrors);
-            if (registry is not null)
+            // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
+            var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose, cache, policy);
+            var enriched = 0;
+            foreach (var enricher in enrichers)
             {
-                var reads = (registry as Health.RegistryMetadataClient)?.Reads;
-                report.Metadata.Providers.Add(new ProviderEvidence(registry.Name, "registry",
-                    healthErrors.Count > 0 ? AssessmentStatuses.Partial : queryable.Count > 0 ? AssessmentStatuses.Complete : "not-queried",
-                    scanTs, reads?.Hits ?? 0, reads?.Oldest));
+                tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
+                (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
+                var errors = await enricher.EnrichAsync(active, ct).ConfigureAwait(false);
+                report.OperationalErrors.AddRange(errors);
+                var reads = enricher switch { CachedEnricher cached => cached.Reads, KevEnricher kev => kev.Reads, _ => null };
+                var status = errors.Count > 0 ? AssessmentStatuses.Partial
+                    : active.Any(f => EnrichmentKinds.Cves(f).Any()) ? AssessmentStatuses.Complete : "not-queried";
+                report.Metadata.Providers.Add(new ProviderEvidence(enricher.Name, "enrichment", status, scanTs, reads?.Hits ?? 0, reads?.Oldest));
+                enriched++;
+                tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
+            }
+
+            ct.ThrowIfCancellationRequested();
+            tracker?.Stage(ScanStage.Analysis, "Evaluating findings and coverage", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
+            if (opts.Reachability)
+            {
+                Reachability.ReachabilityAnalyzer.Apply(active, new Reachability.ReachabilityInput
+                {
+                    RootDir = disc.RootDir,
+                    Occurrences = disc.Occurrences,
+                    Query = query,
+                    UserSymbols = userSymbols,
+                    Verbose = verbose,
+                }, ct);
+            }
+
+            // Package health (supply-chain signals) over the queryable inventory and all active findings.
+            if (opts.Health.Count > 0)
+            {
+                tracker?.Stage(ScanStage.Analysis, "Checking package health");
+                Health.IRegistryMetadataSource? registry = null;
+                if (opts.Health.Any(HealthKinds.NeedsRegistry))
+                {
+                    registry = deps.RegistryFactory?.Invoke(opts, verbose) ?? new Health.RegistryMetadataClient(
+                        new AdvisoryHttp(http, policy),
+                        verbose, deps.NuGetRegistrationBaseUrl, deps.NpmRegistryBaseUrl, cache);
+                    (report.Metadata.EnrichmentSources ??= []).Add(registry.Name);
+                }
+
+                var (health, healthErrors) = await Health.PackageHealth.RunAsync(queryable, active,
+                    Health.HealthOptions.From(report.Metadata.EffectiveOptions), registry, deps.Clock(), ct).ConfigureAwait(false);
+                report.Health = health;
+                report.OperationalErrors.AddRange(healthErrors);
+                if (registry is not null)
+                {
+                    var reads = (registry as Health.RegistryMetadataClient)?.Reads;
+                    report.Metadata.Providers.Add(new ProviderEvidence(registry.Name, "registry",
+                        healthErrors.Count > 0 ? AssessmentStatuses.Partial : queryable.Count > 0 ? AssessmentStatuses.Complete : "not-queried",
+                        scanTs, reads?.Hits ?? 0, reads?.Oldest));
+                }
+            }
+        }
+        else
+        {
+            report.SuppressionDecisions = Suppressions.Apply([], opts.Suppressions, deps.Clock()).Decisions;
+        }
+
+        if (hasManaged)
+        {
+            ct.ThrowIfCancellationRequested();
+            var managedScanner = deps.ManagedScannerFactory?.Invoke(opts, verbose) ?? new Managed.TrivyScanner(verbose: verbose);
+            var managedRequests = new List<Managed.ManagedScanRequest>();
+            foreach (var cat in opts.Trivy)
+            {
+                if (cat == ManagedCategories.Containers)
+                {
+                    foreach (var img in opts.Images)
+                    {
+                        managedRequests.Add(new Managed.ManagedScanRequest(ManagedEngines.Trivy, cat, img, displayTarget, [], opts.TrivyPath, IsImageArchive: false));
+                    }
+
+                    foreach (var tar in opts.ImageArchives)
+                    {
+                        managedRequests.Add(new Managed.ManagedScanRequest(ManagedEngines.Trivy, cat, tar, displayTarget, [], opts.TrivyPath, IsImageArchive: true));
+                    }
+                }
+                else
+                {
+                    managedRequests.Add(new Managed.ManagedScanRequest(ManagedEngines.Trivy, cat, displayTarget, displayTarget, opts.ExcludePaths, opts.TrivyPath));
+                }
+            }
+
+            var managedRuns = new List<ManagedRun>(managedRequests.Count);
+            var managedFindings = new List<ManagedFinding>();
+            for (var i = 0; i < managedRequests.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var req = managedRequests[i];
+                tracker?.Stage(ScanStage.Analysis, $"Managed Trivy ({req.Category})", i, managedRequests.Count);
+                var mRes = await managedScanner.ExecuteAsync(req, ct).ConfigureAwait(false);
+                managedRuns.Add(mRes.Run);
+                managedFindings.AddRange(mRes.Findings);
+                if (mRes.Errors is { Count: > 0 })
+                {
+                    report.OperationalErrors.AddRange(mRes.Errors);
+                }
+
+                report.Metadata.Providers.Add(new ProviderEvidence(
+                    mRes.Run.Id, "managed", mRes.Run.Status, scanTs, 0, mRes.Run.EngineMetadata?.DbUpdatedAt));
+            }
+
+            var orderedManaged = Managed.TrivyDecoder.SortFindings(managedFindings);
+            var activeManaged = orderedManaged;
+            ManagedSuppressionOutcome? managedSup = null;
+            if (opts.ManagedSuppressions.Count > 0)
+            {
+                managedSup = Suppressions.ApplyManaged(orderedManaged, opts.ManagedSuppressions, deps.Clock());
+                activeManaged = managedSup.Active;
+                warnings.AddRange(managedSup.Expired.Select(e => e.Message));
+            }
+
+            report.Managed = new ManagedScanSection
+            {
+                Runs = managedRuns,
+                Findings = activeManaged,
+                Metrics = ManagedMetrics.Compute(activeManaged, activeManaged.Count),
+                SuppressedFindings = managedSup is { Suppressed.Count: > 0 } ? managedSup.Suppressed : null,
+                ExpiredSuppressions = managedSup is { Expired.Count: > 0 } ? managedSup.Expired : null,
+                SuppressionDecisions = managedSup?.Decisions ?? [],
+            };
+
+            if (!nativeRan && report.Coverage.Discovered == 0 && managedRuns.Count > 0 && managedRuns.All(r => r.Status == ManagedRunStatuses.Inapplicable))
+            {
+                report.OperationalErrors.Add(new OperationalError
+                {
+                    Code = "NO_ASSESSABLE_PROJECTS",
+                    Scope = opts.Target,
+                    Message = "no assessable native inventories or applicable managed IaC files were found in target",
+                });
             }
         }
 
-        report.AssessmentStatus = query.Failed ? AssessmentStatuses.Failed
-            : query.Partial || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0 ? AssessmentStatuses.Partial
-            : AssessmentStatuses.Complete;
+        var allActiveManaged = report.Managed is null ? null : new List<ManagedFinding>(report.Managed.Findings);
+
+        var managedFailed = report.Managed?.Runs.Any(r => r.Status == ManagedRunStatuses.Failed) == true;
+        var allManagedFailed = report.Managed is { Runs.Count: > 0 } ms && ms.Runs.All(r => r.Status == ManagedRunStatuses.Failed);
+        var noApplicableAnywhere = !nativeRan && report.Coverage.Discovered == 0 && report.Managed is { Runs.Count: > 0 } mr && mr.Runs.All(r => r.Status == ManagedRunStatuses.Inapplicable);
+        report.AssessmentStatus = (nativeRan && query.Failed && (!hasManaged || allManagedFailed)) || (!nativeRan && (allManagedFailed || noApplicableAnywhere))
+            ? AssessmentStatuses.Failed
+            : (nativeRan && (query.Failed || query.Partial)) || managedFailed || report.OperationalErrors.Count > 0 || report.Coverage.Failed > 0
+                ? AssessmentStatuses.Partial
+                : AssessmentStatuses.Complete;
 
         // After enrichment and assessment status, so existing findings that newly entered CISA KEV are detected
         // and incomplete/failed scans never claim missing baseline findings were resolved.
         Action? refreshBaseline = null;
-        if (baseline is not null)
+        if (baselineData is not null)
         {
             var advisoryIncomplete = query.Failed || query.Partial;
             var baselinePath = opts.Baseline!;
@@ -398,28 +548,48 @@ public static class ScanPipeline
                 .Where(i => i.Status == CoverageStatuses.Assessed)
                 .Select(i => i.ProjectPath.Trim().Replace('\\', '/'))
                 .ToHashSet(StringComparer.Ordinal);
-            refreshBaseline = () => report.BaselineSummary = Baseline.Apply(
-                active,
-                baseline,
-                baselinePath,
-                report.AssessmentStatus,
-                advisoryIncomplete: advisoryIncomplete,
-                assessedProjects: assessedProjects,
-                suppressed: report.SuppressedFindings?.Select(s => s.Finding).ToList(),
-                excluded: excludedFindings,
-                excludedPackages: report.Coverage.ExcludedPackages);
+            refreshBaseline = () =>
+            {
+                report.BaselineSummary = Baseline.Apply(
+                    active,
+                    baselineData.Findings,
+                    baselinePath,
+                    report.AssessmentStatus,
+                    advisoryIncomplete: advisoryIncomplete,
+                    assessedProjects: assessedProjects,
+                    suppressed: report.SuppressedFindings?.Select(s => s.Finding).ToList(),
+                    excluded: excludedFindings,
+                    excludedPackages: report.Coverage.ExcludedPackages);
+                if (report.Managed is not null && allActiveManaged is not null)
+                {
+                    report.Managed.BaselineSummary = Baseline.ApplyManaged(
+                        report.Managed.Runs,
+                        allActiveManaged,
+                        report.Managed.SuppressedFindings,
+                        baselineData);
+                }
+            };
             refreshBaseline();
         }
 
         ct.ThrowIfCancellationRequested();
         tracker?.Stage(ScanStage.Rendering, "Preparing results", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
-        ReportViews.Evaluate(report, active);
+        ReportViews.Evaluate(report, active, report.Managed is null ? null : allActiveManaged);
 
         report.OperationalErrors = report.OperationalErrors
             .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)
             .ThenBy(x => x.e.Message, StringComparer.Ordinal).ThenBy(x => x.i).Select(x => x.e).ToList();
 
-        return new ScanOutcome { Report = report, AllActiveFindings = active, RefreshBaseline = refreshBaseline, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
+        return new ScanOutcome
+        {
+            Report = report,
+            AllActiveFindings = active,
+            AllActiveManagedFindings = allActiveManaged,
+            RefreshBaseline = refreshBaseline,
+            Occurrences = disc.Occurrences,
+            Graphs = disc.Graphs,
+            Warnings = warnings,
+        };
     }
 
     /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>

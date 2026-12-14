@@ -412,6 +412,68 @@ public static class ArgParser
                     Single(flag);
                     o.AbandonedAfterDays = (int)Number(flag, Value(), 1, 36500, integer: true);
                     break;
+                case "--trivy":
+                {
+                    Single(flag);
+                    var cats = new List<string>();
+                    foreach (var raw in SplitList(Value()))
+                    {
+                        var cat = raw.ToLowerInvariant();
+                        if (!ManagedCategories.IsValid(cat))
+                        {
+                            throw new UsageException($"invalid --trivy category \"{raw}\" (expected comma-separated list of: secrets, iac, containers)");
+                        }
+
+                        if (!cats.Contains(cat, StringComparer.Ordinal))
+                        {
+                            cats.Add(cat);
+                        }
+                    }
+
+                    o.Trivy = cats;
+                    break;
+                }
+
+                case "--image":
+                {
+                    var raw = NonEmpty(flag, Value()).Trim();
+                    try
+                    {
+                        raw = Managed.TrivyScanner.ValidateImageReference(raw);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        throw new UsageException(ex.Message);
+                    }
+
+                    if (!o.Images.Contains(raw, StringComparer.Ordinal))
+                    {
+                        o.Images.Add(raw);
+                    }
+
+                    break;
+                }
+
+                case "--image-tar":
+                {
+                    var raw = NonEmpty(flag, Value()).Trim();
+                    if (raw.StartsWith('-'))
+                    {
+                        throw new UsageException($"invalid --image-tar \"{raw}\": must not start with '-'");
+                    }
+
+                    if (!o.ImageArchives.Contains(raw, StringComparer.Ordinal))
+                    {
+                        o.ImageArchives.Add(raw);
+                    }
+
+                    break;
+                }
+
+                case "--trivy-path":
+                    Single(flag);
+                    o.TrivyPath = NonEmpty(flag, Value()).Trim();
+                    break;
                 case "--cache-dir":
                     Single(flag);
                     o.CacheDir = NonEmpty(flag, Value()).Trim();
@@ -499,6 +561,49 @@ public static class ArgParser
             else if (o.Format == ReportFormats.PrComment)
             {
                 throw new UsageException("--split-by does not support --format pr-comment (one comment summarises the whole change; use --output)");
+            }
+        }
+
+        if (o.TrivyPath is not null && o.Trivy.Count == 0)
+        {
+            throw new UsageException("--trivy-path requires --trivy <categories>");
+        }
+
+        var hasImageTargets = o.Images.Count > 0 || o.ImageArchives.Count > 0;
+        var hasContainers = o.Trivy.Contains(ManagedCategories.Containers, StringComparer.Ordinal);
+        if (hasImageTargets && !hasContainers)
+        {
+            throw new UsageException("--image / --image-tar requires containers in --trivy (e.g. --trivy containers)");
+        }
+
+        if (hasContainers && !hasImageTargets)
+        {
+            throw new UsageException("--trivy containers requires at least one --image <ref> or --image-tar <path>");
+        }
+
+        if (o.Trivy.Count > 0)
+        {
+            if (parsed.ForceTui || parsed.Command == CliCommand.Tui)
+            {
+                throw new UsageException("--trivy is not yet supported in interactive TUI mode (use --no-tui)");
+            }
+
+            if (o.SplitBy is not null)
+            {
+                throw new UsageException("--trivy cannot be combined with --split-by (managed findings are not partitioned per service or package)");
+            }
+
+            if (o.Format is not (ReportFormats.Table or ReportFormats.Json))
+            {
+                throw new UsageException($"--trivy does not support --format \"{o.Format}\" yet (currently supported: table, json)");
+            }
+
+            foreach (var em in o.Emits)
+            {
+                if (em.Format is not (ReportFormats.Table or ReportFormats.Json))
+                {
+                    throw new UsageException($"--trivy does not support --emit format \"{em.Format}\" yet (currently supported: table, json)");
+                }
             }
         }
 

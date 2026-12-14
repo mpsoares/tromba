@@ -115,6 +115,13 @@ internal static class FixCommand
             return await Usage(stderr, "report output options (--format, --output, --emit, --view, ...) are not accepted by fix; use 'tromba scan' for reports").ConfigureAwait(false);
         }
 
+        if (parsed.Options.Trivy.Count > 0 || parsed.Options.TrivyPath is not null)
+        {
+            return await Usage(stderr, "--trivy is not accepted by fix; fix applies native dependency upgrades only").ConfigureAwait(false);
+        }
+
+        parsed.Options.EnforceRequiredManaged = false;
+
         void Verbose(string msg)
         {
             if (parsed.Options.Verbose) stderr.WriteLine($"[verbose] {msg}");

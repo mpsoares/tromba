@@ -54,6 +54,12 @@ internal static class HelpText
           --allow-restore              Run 'dotnet restore <project>' (no shell, --timeout bounded) for a .csproj that has
                                        neither obj/project.assets.json nor packages.lock.json. Off by default; failures
                                        are isolated per project (DOTNET_RESTORE_FAILED). Never runs npm or node.
+          --trivy <categories>         Opt-in managed Trivy execution (comma-separated: secrets, iac, containers).
+                                       Requires a separately installed Trivy binary; fails with exit 2 if missing or incomplete.
+                                       Note: cyclonedx-json remains a native source dependency SBOM with a scope notice.
+          --image <ref>                Explicit remote OCI image reference for --trivy containers (repeatable; remote source only).
+          --image-tar <path>           Explicit local OCI image tarball for --trivy containers (repeatable; pre-push CI gating).
+          --trivy-path <abs-path>      Explicit absolute path to the Trivy binary (must be outside the scanned target).
 
         CACHE (CLI: opt-in; never caches local: sources, credentials, or partial/failed responses)
           --cache-dir <path>           Enable the disk cache (or TROMBA_CACHE_DIR, or cache_dir in config).

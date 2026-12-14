@@ -130,6 +130,9 @@
             "health": { "type": "array", "items": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] } },
             "abandonedAfterDays": { "type": "integer", "minimum": 1 },
             "failOnHealth": { "type": "array", "items": { "type": "string", "enum": ["malicious", "deprecated", "unlisted", "abandoned", "typosquat"] } },
+            "trivy": { "type": "array", "items": { "type": "string", "enum": ["secrets", "iac", "containers"] } },
+            "images": { "type": "array", "items": { "type": "string" } },
+            "imageArchives": { "type": "array", "items": { "type": "string" } },
             "severities": { "type": "array", "items": { "type": "string" } },
             "minSeverity": { "type": "string" },
             "fixableOnly": { "type": "boolean" },
@@ -570,6 +573,175 @@
               "devOnly": { "type": "boolean" }
             }
           } }
+      }
+    },
+    "managed": {
+      "type": "object",
+      "required": ["runs", "findings", "metrics"],
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "engine", "category", "target", "status", "durationSeconds", "findingCount"],
+            "properties": {
+              "id": { "type": "string" },
+              "engine": { "type": "string" },
+              "engineVersion": { "type": "string" },
+              "category": { "type": "string", "enum": ["secrets", "iac", "containers"] },
+              "target": { "type": "string" },
+              "resolvedTarget": { "type": "string" },
+              "platform": { "type": "string" },
+              "os": { "type": "string" },
+              "status": { "type": "string", "enum": ["complete", "failed", "inapplicable"] },
+              "durationSeconds": { "type": "number", "minimum": 0 },
+              "findingCount": { "type": "integer", "minimum": 0 },
+              "coverageNote": { "type": "string" },
+              "evaluatedChecks": { "type": "integer", "minimum": 0 },
+              "evaluatedPackages": { "type": "integer", "minimum": 0 },
+              "problemCode": { "type": "string" },
+              "problemMessage": { "type": "string" },
+              "engineMetadata": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": { "type": "integer" },
+                  "dbUpdatedAt": { "type": "string" },
+                  "javaDbUpdatedAt": { "type": "string" },
+                  "checkBundleDigest": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["runId", "engine", "category", "id", "ruleId", "severity", "title", "target", "disposition"],
+            "properties": {
+              "runId": { "type": "string" },
+              "engine": { "type": "string" },
+              "category": { "type": "string", "enum": ["secrets", "iac", "containers"] },
+              "id": { "type": "string" },
+              "ruleId": { "type": "string" },
+              "severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "unknown"] },
+              "originalSeverity": { "type": "string" },
+              "title": { "type": "string" },
+              "target": { "type": "string" },
+              "guidance": { "type": "string" },
+              "disposition": { "type": "string", "enum": ["active", "suppressed"] },
+              "baselineStatus": { "type": "string", "enum": ["new", "existing"] },
+              "startLine": { "type": "integer", "minimum": 1 },
+              "endLine": { "type": "integer", "minimum": 1 },
+              "detectorCategory": { "type": "string" },
+              "resource": { "type": "string" },
+              "artifactType": { "type": "string" },
+              "imageReference": { "type": "string" },
+              "resolvedDigest": { "type": "string" },
+              "packageType": { "type": "string" },
+              "packageName": { "type": "string" },
+              "installedVersion": { "type": "string" },
+              "fixedVersion": { "type": "string" },
+              "os": { "type": "string" },
+              "platform": { "type": "string" }
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "required": ["totalFindings", "displayedFindings", "bySeverity", "byCategory"],
+          "properties": {
+            "totalFindings": { "type": "integer", "minimum": 0 },
+            "displayedFindings": { "type": "integer", "minimum": 0 },
+            "filteredOutFindings": { "type": "integer", "minimum": 0 },
+            "bySeverity": {
+              "type": "object",
+              "properties": {
+                "critical": { "type": "integer", "minimum": 0 },
+                "high": { "type": "integer", "minimum": 0 },
+                "medium": { "type": "integer", "minimum": 0 },
+                "low": { "type": "integer", "minimum": 0 },
+                "unknown": { "type": "integer", "minimum": 0 }
+              }
+            },
+            "byCategory": {
+              "type": "object",
+              "properties": {
+                "secrets": { "type": "integer", "minimum": 0 },
+                "iac": { "type": "integer", "minimum": 0 },
+                "containers": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+        "suppressedFindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["finding", "category", "ruleId", "target", "reason", "expires"],
+            "properties": {
+              "finding": { "type": "object" },
+              "category": { "type": "string", "enum": ["secrets", "iac", "containers"] },
+              "ruleId": { "type": "string" },
+              "target": { "type": "string" },
+              "resource": { "type": "string" },
+              "package": { "type": "string" },
+              "kind": { "type": "string", "enum": ["risk-accepted", "mitigated", "not-affected", "false-positive"] },
+              "reason": { "type": "string" },
+              "author": { "type": "string" },
+              "expires": { "type": "string" }
+            }
+          }
+        },
+        "expiredSuppressions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["category", "ruleId", "target", "reason", "expires", "message"],
+            "properties": {
+              "category": { "type": "string", "enum": ["secrets", "iac", "containers"] },
+              "ruleId": { "type": "string" },
+              "target": { "type": "string" },
+              "resource": { "type": "string" },
+              "package": { "type": "string" },
+              "reason": { "type": "string" },
+              "author": { "type": "string" },
+              "expires": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          }
+        },
+        "baselineSummary": {
+          "type": "object",
+          "required": ["comparable", "new", "existing", "resolved"],
+          "properties": {
+            "comparable": { "type": "boolean" },
+            "incomparableReason": { "type": "string" },
+            "new": { "type": "integer", "minimum": 0 },
+            "existing": { "type": "integer", "minimum": 0 },
+            "resolved": { "type": "integer", "minimum": 0 },
+            "suppressed": { "type": "integer", "minimum": 0 },
+            "unconfirmed": { "type": "integer", "minimum": 0 },
+            "unconfirmedReason": { "type": "string" },
+            "resolvedFindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["engine", "category", "ruleId", "target", "severity"],
+                "properties": {
+                  "engine": { "type": "string" },
+                  "category": { "type": "string", "enum": ["secrets", "iac", "containers"] },
+                  "ruleId": { "type": "string" },
+                  "target": { "type": "string" },
+                  "severity": { "type": "string" },
+                  "resource": { "type": "string" },
+                  "packageName": { "type": "string" },
+                  "installedVersion": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "suppressedFindings": {

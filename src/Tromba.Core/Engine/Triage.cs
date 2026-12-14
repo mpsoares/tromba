@@ -246,7 +246,8 @@ public static class PolicyEvaluator
         Decide(assessmentStatus, findings, coverage, opts, []).Status;
 
     public static PolicyDecision Decide(string assessmentStatus, IReadOnlyList<Finding> findings, CoverageSummary coverage,
-        PolicyOptions opts, IReadOnlyList<string> filters, int licenseViolations = 0, int healthViolations = 0)
+        PolicyOptions opts, IReadOnlyList<string> filters, int licenseViolations = 0, int healthViolations = 0,
+        IReadOnlyList<ManagedFinding>? managedFindings = null)
     {
         var scope = filters.Count > 0 ? "scan-filters" : "all-active";
         if (assessmentStatus == AssessmentStatuses.Failed)
@@ -326,10 +327,38 @@ public static class PolicyEvaluator
             if (kev || epss || severity) blocking.Add((f.Package, f.Advisory));
         }
 
+        var activeManaged = managedFindings?.Where(f => f.Disposition == ManagedDispositions.Active).ToList() ?? [];
+        var blockingManaged = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var mf in activeManaged)
+        {
+            if (opts.FailOnNewOnly && mf.BaselineStatus == "existing")
+            {
+                Record("managed-existing", "exclude", "Managed already in baseline");
+                continue;
+            }
+
+            var unknown = mf.Severity == Severities.Unknown;
+            var blocked = unknown ? opts.FailOnUnknown : Severities.Rank(mf.Severity) >= minRank;
+            if (!blocked)
+            {
+                continue;
+            }
+
+            if (blockingManaged.Add(mf.Id))
+            {
+                var code = unknown ? $"managed-{mf.Category}-unknown" : $"managed-{mf.Category}";
+                var desc = unknown
+                    ? $"Managed {mf.Category} (unknown severity)"
+                    : $"Managed {mf.Category} (severity {threshold} or higher)";
+                Record(code, "block", desc);
+            }
+        }
+
         var status = counts.Values.Any(r => r.Effect == "block") ? PolicyStatuses.Fail : PolicyStatuses.Pass;
-        return new(status, scope, findings.Count, blocking.Count, filters, counts.Values.OrderBy(r => r.Code, StringComparer.Ordinal).ToList())
+        return new(status, scope, findings.Count + activeManaged.Count, blocking.Count + blockingManaged.Count, filters, counts.Values.OrderBy(r => r.Code, StringComparer.Ordinal).ToList())
         {
             Blockers = blocking,
+            ManagedBlockers = blockingManaged,
         };
     }
 }
