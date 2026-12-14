@@ -65,6 +65,7 @@ public sealed class GhsaProvider(AdvisoryHttp http, Func<DateTimeOffset> clock, 
             finally
             {
                 sem.Release();
+                http.Policy.AdvisoryBatch?.Invoke(job.Chunk.Count, 0);
             }
         })).ConfigureAwait(false);
 

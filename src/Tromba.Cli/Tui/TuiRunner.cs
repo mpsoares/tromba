@@ -65,7 +65,7 @@ public static class TuiRunner
         var (form, error, warnings) = ConfigForm.Create(args, deps.GetEnvironmentVariable);
         var app = new TuiApp(
             form,
-            (o, token) => Task.Run(() => ScanPipeline.ExecuteAsync(o, deps, _ => { }, token), token),
+            (o, progress, token) => Task.Run(() => ScanPipeline.ExecuteAsync(o, deps, _ => { }, token, progress), token),
             deps.Clock,
             color,
             error,

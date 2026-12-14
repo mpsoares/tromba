@@ -98,8 +98,12 @@ public static class ScanPipeline
         return null;
     }
 
-    public static async Task<ScanOutcome> ExecuteAsync(ScanOptions opts, ScanDependencies deps, Action<string> verbose, CancellationToken ct)
+    public static async Task<ScanOutcome> ExecuteAsync(ScanOptions opts, ScanDependencies deps, Action<string> verbose, CancellationToken ct,
+        Action<ScanProgress>? progress = null)
     {
+        ct.ThrowIfCancellationRequested();
+        var tracker = progress is null ? null : new ScanProgressTracker(deps.Clock, progress);
+        tracker?.Stage(ScanStage.Discovery, "Reading configuration");
         var scanTs = FormatTimestamp(deps.Clock());
         string displayTarget;
         try
@@ -197,18 +201,19 @@ public static class ScanPipeline
 
         using var gc = new GcOnExit(cache, verbose);
         using var http = CreateHttpClient(deps);
+        var policy = NetworkPolicy(opts, deps, tracker);
         IAdvisoryProvider provider;
         if (deps.ProviderFactory is { } factory)
         {
             provider = factory(opts, deps.Clock, verbose);
             if (cache is not null && !opts.Sources.All(IsLocalSource))
             {
-                provider = new CachedAdvisoryProvider(provider, cache, verbose);
+                provider = new CachedAdvisoryProvider(provider, cache, verbose, policy.AdvisoryBatch);
             }
         }
         else
         {
-            provider = BuildProvider(opts, deps, http, verbose, cache);
+            provider = BuildProvider(opts, deps, http, verbose, cache, policy);
         }
         var report = new AssessmentReport
         {
@@ -245,10 +250,16 @@ public static class ScanPipeline
             };
         }
 
+        tracker?.Stage(ScanStage.Discovery, opts.AllowRestore ? "Finding manifests · dotnet restore enabled" : "Looking for manifests and lockfiles");
         DiscoveryResult disc;
         try
         {
-            disc = Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = opts.Target, Ecosystem = opts.Ecosystem, ExcludePaths = opts.ExcludePaths, VerboseLog = verbose, Restore = restore });
+            disc = Discoverer.DiscoverAndParse(new DiscoveryOptions
+            {
+                Target = opts.Target, Ecosystem = opts.Ecosystem, ExcludePaths = opts.ExcludePaths,
+                VerboseLog = verbose, Restore = restore, CancellationToken = ct,
+                InventoryProgress = tracker is null ? null : (done, total) => tracker.Stage(ScanStage.Inventory, "Manifest files", done, total),
+            });
         }
         catch (TargetException ex)
         {
@@ -279,6 +290,7 @@ public static class ScanPipeline
         if (report.Coverage.Assessed == 0)
         {
             report.OperationalErrors.Add(new OperationalError { Code = "NO_ASSESSABLE_PROJECTS", Scope = opts.Target, Message = "no assessable NuGet or npm dependency inventories were found in target" });
+            tracker?.Stage(ScanStage.Rendering, "Preparing results");
             ReportViews.Evaluate(report, []);
             report.Metadata.Providers.AddRange(new QueryResult().Evidence(provider.Name, 0).Select(p => p with { CheckedAt = scanTs }));
             return new ScanOutcome { Report = report, Occurrences = disc.Occurrences, Graphs = disc.Graphs, Warnings = warnings };
@@ -286,8 +298,12 @@ public static class ScanPipeline
 
         var coords = queryable.Select(o => o.Coordinate).Distinct().ToList();
         verbose($"querying {provider.Name} for {coords.Count} unique package coordinates");
+        var work = coords.Count * (deps.ProviderFactory is null ? Math.Max(1, opts.Sources.Count) : 1);
+        tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", 0, work);
         var query = await provider.QueryAsync(coords, ct).ConfigureAwait(false);
         report.Metadata.Providers.AddRange(query.Evidence(provider.Name, coords.Count).Select(p => p with { CheckedAt = scanTs }));
+        tracker?.Stage(ScanStage.Advisories, "Package lookups across sources", work, work, report.Metadata.Providers.Sum(p => p.CacheHits));
+        ct.ThrowIfCancellationRequested();
         report.Metadata.WithdrawnFiltered = query.WithdrawnFiltered;
         report.OperationalErrors.AddRange(query.OperationalErrors);
 
@@ -307,9 +323,11 @@ public static class ScanPipeline
         }
 
         // Threat intelligence runs on all active findings (before display filters) so KEV/EPSS gates see everything.
-        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose, cache);
+        var enrichers = deps.EnricherFactory?.Invoke(opts, verbose) ?? BuildEnrichers(opts, deps, http, verbose, cache, policy);
+        var enriched = 0;
         foreach (var enricher in enrichers)
         {
+            tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
             (report.Metadata.EnrichmentSources ??= []).Add(enricher.Name);
             var errors = await enricher.EnrichAsync(active, ct).ConfigureAwait(false);
             report.OperationalErrors.AddRange(errors);
@@ -317,8 +335,12 @@ public static class ScanPipeline
             var status = errors.Count > 0 ? AssessmentStatuses.Partial
                 : active.Any(f => EnrichmentKinds.Cves(f).Any()) ? AssessmentStatuses.Complete : "not-queried";
             report.Metadata.Providers.Add(new ProviderEvidence(enricher.Name, "enrichment", status, scanTs, reads?.Hits ?? 0, reads?.Oldest));
+            enriched++;
+            tracker?.Stage(ScanStage.Enrichment, enricher.Name, enriched, enrichers.Count, report.Metadata.Providers.Sum(p => p.CacheHits));
         }
 
+        ct.ThrowIfCancellationRequested();
+        tracker?.Stage(ScanStage.Analysis, "Evaluating findings and coverage", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
         if (opts.Reachability)
         {
             Reachability.ReachabilityAnalyzer.Apply(active, new Reachability.ReachabilityInput
@@ -334,11 +356,12 @@ public static class ScanPipeline
         // Package health (supply-chain signals) over the queryable inventory and all active findings.
         if (opts.Health.Count > 0)
         {
+            tracker?.Stage(ScanStage.Analysis, "Checking package health");
             Health.IRegistryMetadataSource? registry = null;
             if (opts.Health.Any(HealthKinds.NeedsRegistry))
             {
                 registry = deps.RegistryFactory?.Invoke(opts, verbose) ?? new Health.RegistryMetadataClient(
-                    new AdvisoryHttp(http, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock }),
+                    new AdvisoryHttp(http, policy),
                     verbose, deps.NuGetRegistrationBaseUrl, deps.NpmRegistryBaseUrl, cache);
                 (report.Metadata.EnrichmentSources ??= []).Add(registry.Name);
             }
@@ -384,6 +407,8 @@ public static class ScanPipeline
             refreshBaseline();
         }
 
+        ct.ThrowIfCancellationRequested();
+        tracker?.Stage(ScanStage.Rendering, "Preparing results", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
         ReportViews.Evaluate(report, active);
 
         report.OperationalErrors = report.OperationalErrors
@@ -399,9 +424,9 @@ public static class ScanPipeline
             ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
 
-    public static IReadOnlyList<IEnricher> BuildEnrichers(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null)
+    public static IReadOnlyList<IEnricher> BuildEnrichers(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null, HttpPolicy? policy = null)
     {
-        var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
+        var http = new AdvisoryHttp(httpClient, policy ?? NetworkPolicy(opts, deps, null));
         IEnricher Epss()
         {
             IEnricher e = new EpssEnricher(http, verbose, deps.EpssBaseUrl);
@@ -417,10 +442,10 @@ public static class ScanPipeline
         }).ToList();
     }
 
-    public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null)
+    public static IAdvisoryProvider BuildProvider(ScanOptions opts, ScanDependencies deps, HttpClient httpClient, Action<string> verbose, DiskCache? cache = null, HttpPolicy? policy = null)
     {
-        IAdvisoryProvider Cached(IAdvisoryProvider p) => cache is null ? p : new CachedAdvisoryProvider(p, cache, verbose);
-        var http = new AdvisoryHttp(httpClient, new HttpPolicy { Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock });
+        IAdvisoryProvider Cached(IAdvisoryProvider p) => cache is null ? p : new CachedAdvisoryProvider(p, cache, verbose, policy?.AdvisoryBatch);
+        var http = new AdvisoryHttp(httpClient, policy ?? NetworkPolicy(opts, deps, null));
         var providers = new List<IAdvisoryProvider>();
         foreach (var src in opts.Sources)
         {
@@ -446,6 +471,13 @@ public static class ScanPipeline
     }
 
     private static bool IsLocalSource(string s) => s.StartsWith("local:", StringComparison.OrdinalIgnoreCase);
+
+    private static HttpPolicy NetworkPolicy(ScanOptions opts, ScanDependencies deps, ScanProgressTracker? tracker) => new()
+    {
+        Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds), Delay = deps.Delay, Clock = deps.Clock,
+        Retrying = tracker is null ? null : tracker.Retry,
+        AdvisoryBatch = tracker is null ? null : tracker.Batch,
+    };
 
     public static bool IsTruthy(string? v) => v?.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";
 

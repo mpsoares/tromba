@@ -277,7 +277,7 @@ public static class PolicyEvaluator
             "low" or "medium" or "critical" => Severities.Rank(threshold),
             _ => Severities.Rank(Severities.High),
         };
-        var blocking = 0;
+        var blocking = new HashSet<(FindingPackage, FindingAdvisory)>();
         foreach (var f in findings)
         {
             if (opts.IgnoreDevInPolicy && f.DependencyContext.IsDev == true)
@@ -291,7 +291,7 @@ public static class PolicyEvaluator
                 if (f.NewlyKev)
                 {
                     Record("newly-kev", "block", "Newly listed in KEV");
-                    blocking++;
+                    blocking.Add((f.Package, f.Advisory));
                 }
                 else Record("existing", "exclude", "Already in baseline");
                 continue;
@@ -308,7 +308,7 @@ public static class PolicyEvaluator
             if (opts.IgnoreUnreachableInPolicy && f.Reachability?.Status == ReachabilityStatuses.Unreachable)
             {
                 // A static negative never overrides a KEV block.
-                if (kev) blocking++;
+                if (kev) blocking.Add((f.Package, f.Advisory));
                 else Record("unreachable", "exclude", "Statically unreachable");
                 continue;
             }
@@ -323,10 +323,13 @@ public static class PolicyEvaluator
                 else Record("severity", "block", $"Severity {threshold} or higher");
             }
 
-            if (kev || epss || severity) blocking++;
+            if (kev || epss || severity) blocking.Add((f.Package, f.Advisory));
         }
 
         var status = counts.Values.Any(r => r.Effect == "block") ? PolicyStatuses.Fail : PolicyStatuses.Pass;
-        return new(status, scope, findings.Count, blocking, filters, counts.Values.OrderBy(r => r.Code, StringComparer.Ordinal).ToList());
+        return new(status, scope, findings.Count, blocking.Count, filters, counts.Values.OrderBy(r => r.Code, StringComparer.Ordinal).ToList())
+        {
+            Blockers = blocking,
+        };
     }
 }

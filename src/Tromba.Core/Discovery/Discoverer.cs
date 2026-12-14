@@ -11,6 +11,8 @@ public sealed class DiscoveryOptions
     /// <summary>all | nuget | npm.</summary>
     public string Ecosystem { get; init; } = "all";
     public IReadOnlyList<string> ExcludePaths { get; init; } = [];
+    public CancellationToken CancellationToken { get; init; }
+    public Action<int, int>? InventoryProgress { get; init; }
     public Action<string>? VerboseLog { get; init; }
     /// <summary>
     /// Opt-in restore (<c>--allow-restore</c>), invoked only for a supported .csproj lacking both project.assets.json and
@@ -36,6 +38,37 @@ public static class Discoverer
 {
     private static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", "bin", "obj", ".vs", ".idea" };
 
+    /// <summary>Bounded entry-screen hint. Inspect names only, without parsing, restoring or following directory links.</summary>
+    public static IEnumerable<string> Preview(string target)
+    {
+        if (File.Exists(target))
+        {
+            yield return Path.GetFileName(target);
+            yield break;
+        }
+
+        var dirs = new Queue<string>();
+        dirs.Enqueue(target);
+        var remaining = 512;
+        while (dirs.TryDequeue(out var dir))
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries(dir))
+            {
+                if (--remaining < 0) yield break;
+                var name = Path.GetFileName(path);
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                if ((attrs & FileAttributes.Directory) != 0)
+                {
+                    if (!SkipDirs.Contains(name)) dirs.Enqueue(path);
+                }
+                else if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) yield return "*.csproj";
+                else if (name.ToLowerInvariant() is "packages.config" or "packages.lock.json" or "package.json"
+                    or "package-lock.json" or "npm-shrinkwrap.json" or "pnpm-lock.yaml" or "yarn.lock") yield return name;
+            }
+        }
+    }
+
     private sealed class Found
     {
         public List<string> Csproj { get; } = [];
@@ -47,6 +80,7 @@ public static class Discoverer
 
     public static DiscoveryResult DiscoverAndParse(DiscoveryOptions opts)
     {
+        opts.CancellationToken.ThrowIfCancellationRequested();
         var res = new DiscoveryResult();
         string absTarget;
         try
@@ -86,7 +120,7 @@ public static class Discoverer
         else if (Directory.Exists(absTarget))
         {
             res.RootDir = absTarget;
-            Walk(absTarget, absTarget, Classify, res);
+            Walk(absTarget, absTarget, Classify, res, opts.CancellationToken);
         }
         else
         {
@@ -111,9 +145,18 @@ public static class Discoverer
             return true;
         }
 
+        var total = found.PackagesConfig.Count + found.Csproj.Count + found.PackageJson.Count + found.PnpmLock.Count + found.YarnLock.Count;
+        var processed = 0;
+        void Next()
+        {
+            opts.CancellationToken.ThrowIfCancellationRequested();
+            opts.InventoryProgress?.Invoke(processed++, total);
+        }
+
         var packagesConfigDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in found.PackagesConfig)
         {
+            Next();
             var rel = FileUtil.DisplayPath(root, p);
             if (Excluded(rel, Ecosystems.NuGet)) continue;
             packagesConfigDirs.Add(Path.GetDirectoryName(p)!);
@@ -122,6 +165,7 @@ public static class Discoverer
 
         foreach (var csproj in found.Csproj)
         {
+            Next();
             ProcessCsproj(csproj, root, res, packagesConfigDirs, Excluded, opts);
         }
 
@@ -137,6 +181,7 @@ public static class Discoverer
         var handledNpmDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var pkgJson in found.PackageJson)
         {
+            Next();
             handledNpmDirs.Add(Path.GetDirectoryName(pkgJson)!);
             ProcessPackageJson(pkgJson, root, res, coveredWorkspaceDirs, Excluded);
         }
@@ -144,6 +189,7 @@ public static class Discoverer
         // yarn.lock / pnpm-lock.yaml without a discovered package.json (single-file target, or lockfile-only directory).
         foreach (var lockFile in found.PnpmLock.Concat(found.YarnLock).Order(StringComparer.Ordinal))
         {
+            Next();
             var dir = Path.GetDirectoryName(lockFile)!;
             if (!handledNpmDirs.Add(dir) || coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)))
             {
@@ -160,12 +206,13 @@ public static class Discoverer
             ProcessNpmLock(display, File.Exists(siblingManifest) ? siblingManifest : null, lockFile, root, res, coveredWorkspaceDirs);
         }
 
+        opts.InventoryProgress?.Invoke(total, total);
         res.Coverage.RecomputePercent();
         SortResult(res);
         return res;
     }
 
-    private static void Walk(string dir, string root, Action<string> classify, DiscoveryResult res)
+    private static void Walk(string dir, string root, Action<string> classify, DiscoveryResult res, CancellationToken ct)
     {
         string[] entries;
         try
@@ -181,6 +228,7 @@ public static class Discoverer
         Array.Sort(entries, StringComparer.Ordinal);
         foreach (var entry in entries)
         {
+            ct.ThrowIfCancellationRequested();
             FileAttributes attrs;
             try
             {
@@ -200,7 +248,7 @@ public static class Discoverer
                     continue;
                 }
 
-                Walk(entry, root, classify, res);
+                Walk(entry, root, classify, res, ct);
             }
             else
             {

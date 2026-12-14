@@ -48,7 +48,8 @@ internal sealed partial class CacheJsonContext : JsonSerializerContext;
 /// sanitized base URL), so osv/ghsa/mirrors never share entries. Match lists are cached only after a clean upstream
 /// response; records are cached individually and must all be present for a coordinate hit.
 /// </summary>
-public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache cache, Action<string>? verbose = null) : IAdvisoryProvider
+public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache cache, Action<string>? verbose = null,
+    Action<int, int>? advisoryBatch = null) : IAdvisoryProvider
 {
     /// <summary>Versioned: bump when a provider query bug could have cached wrong match lists.</summary>
     public const string CoordNamespace = "advisory-coord-v1";
@@ -73,6 +74,7 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
         var hits = 0;
         foreach (var c in coordinates.Distinct().OrderBy(c => c.Ecosystem, StringComparer.Ordinal).ThenBy(c => c.Name, StringComparer.Ordinal).ThenBy(c => c.ResolvedVersion, StringComparer.Ordinal))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!cache.TryGet(CoordNamespace, CoordKey(pk, c), CacheJsonContext.Default.CachedCoordEntry, out var entry, result.CacheReads))
             {
                 misses.Add(c);
@@ -109,6 +111,7 @@ public sealed class CachedAdvisoryProvider(IAdvisoryProvider inner, DiskCache ca
             }
         }
 
+        advisoryBatch?.Invoke(hits, result.CacheReads.Hits);
         verbose?.Invoke($"advisory cache ({inner.Name}): {hits} hits, {misses.Count} misses");
         if (misses.Count == 0)
         {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -198,10 +199,37 @@ public static class Ansi
                 continue;
             }
 
-            n++;
+            var length = StringInfo.GetNextTextElementLength(s, i);
+            n += Columns(s.AsSpan(i, length));
+            i += length - 1;
         }
 
         return n;
+    }
+
+    // Terminals vary on ambiguous-width glyphs. Treat those as one cell and never split a grapheme.
+    private static int Columns(ReadOnlySpan<char> element)
+    {
+        Rune.DecodeFromUtf16(element, out var rune, out _);
+        if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format) return 0;
+        return rune.Value is >= 0x1100 and <= 0x115f or 0x2329 or 0x232a or >= 0x2e80 and <= 0xa4cf
+            or >= 0xac00 and <= 0xd7a3 or >= 0xf900 and <= 0xfaff or >= 0xfe10 and <= 0xfe19
+            or >= 0xfe30 and <= 0xfe6f or >= 0xff01 and <= 0xff60 or >= 0xffe0 and <= 0xffe6
+            or >= 0x1f1e6 and <= 0x1f1ff or >= 0x1f300 and <= 0x1faff or >= 0x20000 and <= 0x3fffd
+            || element.Contains('\ufe0f') ? 2 : 1;
+    }
+
+    internal static int PrefixLength(string text, int width)
+    {
+        var i = 0;
+        while (i < text.Length)
+        {
+            var length = StringInfo.GetNextTextElementLength(text, i);
+            width -= Columns(text.AsSpan(i, length));
+            if (width < 0) break;
+            i += length;
+        }
+        return i;
     }
 
     /// <summary>Strip escape sequences (tests and plain-text assertions).</summary>
@@ -250,11 +278,15 @@ public static class Ansi
                 continue;
             }
 
-            sb.Append(s[i]);
-            n++;
+            var length = StringInfo.GetNextTextElementLength(s, i);
+            var cols = Columns(s.AsSpan(i, length));
+            if (n + cols > width - 1) break;
+            sb.Append(s, i, length);
+            n += cols;
+            i += length - 1;
         }
 
-        sb.Append('…');
+        sb.Append('…').Append(' ', width - n - 1);
         if (styled)
         {
             sb.Append("\u001b[0m");

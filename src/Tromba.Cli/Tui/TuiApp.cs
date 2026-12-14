@@ -17,6 +17,8 @@ public enum TuiScreen
     Why,
     Suppress,
     Export,
+    Actions,
+    Advisories,
 }
 
 public enum ResultsTab
@@ -24,6 +26,8 @@ public enum ResultsTab
     Findings,
     Coverage,
     Licenses,
+    Health,
+    Diagnostics,
 }
 
 /// <summary>
@@ -39,7 +43,9 @@ public sealed partial class TuiApp
     public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
     public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
 
-    private readonly Func<ScanOptions, CancellationToken, Task<ScanOutcome>> _scanner;
+    private readonly Func<ScanOptions, Action<ScanProgress>, CancellationToken, Task<ScanOutcome>> _scanner;
+    private volatile ScanProgress? _progress;
+    public ScanProgress? Progress => _progress;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Theme _theme;
     private readonly bool _color;
@@ -51,6 +57,10 @@ public sealed partial class TuiApp
     private List<Finding> _active = [];
 
     public TuiApp(ConfigForm form, Func<ScanOptions, CancellationToken, Task<ScanOutcome>> scanner, Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
+        : this(form, (options, _, ct) => scanner(options, ct), clock, color, initialError, initialWarnings) { }
+
+    internal TuiApp(ConfigForm form, Func<ScanOptions, Action<ScanProgress>, CancellationToken, Task<ScanOutcome>> scanner,
+        Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
     {
         Form = form;
         _scanner = scanner;
@@ -68,6 +78,7 @@ public sealed partial class TuiApp
     public ConfigForm Form { get; }
     public TuiScreen Screen { get; private set; } = TuiScreen.Config;
     public bool ShowHelp { get; private set; }
+    private int _helpScroll;
     public bool ConfirmSave { get; private set; }
     public bool Quit { get; private set; }
     public bool Dirty { get; set; } = true;
@@ -152,9 +163,9 @@ public sealed partial class TuiApp
         ScanOptions o;
         try
         {
-            o = Form.BuildOptions();
+            o = ProfileOptions();
         }
-        catch (UsageException ex)
+        catch (Exception ex) when (ex is UsageException or ConfigException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             ConfigError = ex.Message;
             Screen = TuiScreen.Config;
@@ -165,6 +176,8 @@ public sealed partial class TuiApp
         ConfigError = null;
         ConfigNotice = null;
         LastOptions = o;
+        Toast = null;
+        _progress = null;
         CancelRequested = false;
         _scanCts = new CancellationTokenSource();
         _scanStarted = _clock();
@@ -174,7 +187,7 @@ public sealed partial class TuiApp
         Dirty = true;
         try
         {
-            _scanTask = _scanner(o, _scanCts.Token);
+            _scanTask = _scanner(o, p => _progress = p, _scanCts.Token);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -245,10 +258,12 @@ public sealed partial class TuiApp
         }
 
         _active = [.. outcome.AllActiveFindings];
+        _diagnostics = Diagnostics(outcome);
+        Tab = ResultsTab.Findings;
+        BlockingOnly = false;
         InitTriage(LastOptions!);
         Recompute();
         Screen = TuiScreen.Results;
-        Tab = ResultsTab.Findings;
         Cursor = 0;
         Scroll = 0;
         var warnings = outcome.Warnings.Count + outcome.Report.OperationalErrors.Count;
@@ -304,6 +319,7 @@ public sealed partial class TuiApp
     private List<string> ViewPredicates()
     {
         var filters = CurrentFilters().Predicates();
+        if (BlockingOnly) filters.Add("policy=blocking");
         if (Search.Trim() is { Length: > 0 } q) filters.Add("search=" + q);
         return filters;
     }
@@ -312,6 +328,7 @@ public sealed partial class TuiApp
     public void Recompute()
     {
         var list = FindingFilter.Apply(_active, CurrentFilters());
+        if (BlockingOnly) list.RemoveAll(f => !Blocks(f));
         var q = Search.Trim();
         if (q.Length > 0)
         {
@@ -351,6 +368,8 @@ public sealed partial class TuiApp
     public int RowCount => Tab switch
     {
         ResultsTab.Coverage => VisibleCoverage().Count,
+        ResultsTab.Diagnostics => _diagnostics.Count,
+        ResultsTab.Health => Outcome?.Report.Health?.Signals.Count ?? 0,
         ResultsTab.Licenses => VisibleLicenses().Count,
         _ => GroupBy switch { "finding" => Filtered.Count, "project" => ProjectGroups.Count, _ => PackageGroups.Count },
     };
@@ -365,6 +384,8 @@ public sealed partial class TuiApp
         return Tab switch
         {
             ResultsTab.Coverage => VisibleCoverage()[Cursor],
+            ResultsTab.Diagnostics => _diagnostics[Cursor],
+            ResultsTab.Health => Outcome!.Report.Health!.Signals[Cursor],
             ResultsTab.Licenses => VisibleLicenses()[Cursor],
             _ => GroupBy switch { "finding" => Filtered[Cursor], "project" => ProjectGroups[Cursor], _ => PackageGroups[Cursor] },
         };
@@ -427,7 +448,15 @@ public sealed partial class TuiApp
 
         if (ShowHelp)
         {
-            ShowHelp = false;
+            switch (k.Key)
+            {
+                case ConsoleKey.DownArrow: _helpScroll++; break;
+                case ConsoleKey.UpArrow: _helpScroll--; break;
+                case ConsoleKey.PageDown: _helpScroll += _viewportRows; break;
+                case ConsoleKey.PageUp: _helpScroll -= _viewportRows; break;
+                case ConsoleKey.Home: _helpScroll = 0; break;
+                default: ShowHelp = false; _helpScroll = 0; break;
+            }
             return;
         }
 
@@ -440,6 +469,7 @@ public sealed partial class TuiApp
             case TuiScreen.Why: WhyKey(k); break;
             case TuiScreen.Suppress: SuppressKey(k); break;
             case TuiScreen.Export: ExportKey(k); break;
+            case TuiScreen.Actions or TuiScreen.Advisories: MenuKey(k); break;
         }
     }
 
@@ -477,11 +507,25 @@ public sealed partial class TuiApp
             return;
         }
 
-        if (IsSave(k))
+        if (IsSave(k) || k.Key is ConsoleKey.F3 or ConsoleKey.PageDown or ConsoleKey.PageUp
+            or ConsoleKey.Tab or ConsoleKey.UpArrow or ConsoleKey.DownArrow or ConsoleKey.Enter)
         {
-            ConfirmSave = true;
-            ConfigNotice = null;
-            return;
+            try
+            {
+                Form.RefreshRepository();
+            }
+            catch (Exception ex) when (ex is ConfigException or UsageException or ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                ConfigError = ex.Message;
+                if (IsSave(k)) return;
+            }
+
+            if (IsSave(k))
+            {
+                ConfirmSave = true;
+                ConfigNotice = null;
+                return;
+            }
         }
 
         if (k.Key == ConsoleKey.F1)
@@ -489,6 +533,14 @@ public sealed partial class TuiApp
             ShowHelp = true;
             return;
         }
+
+        if (k.Key == ConsoleKey.F3)
+        {
+            _advanced = Compact;
+            Form.Cursor = _entryRow = 0;
+            return;
+        }
+        if (Compact && EntryKey(k)) return;
 
         switch (k.Key)
         {
@@ -521,7 +573,7 @@ public sealed partial class TuiApp
                 StartScan();
                 return;
             case FieldKind.Bool when k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.LeftArrow or ConsoleKey.RightArrow:
-                Form.Toggle(f);
+                Form.Toggle(f, Checked(f.Id));
                 return;
             case FieldKind.Choice when k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.RightArrow:
                 Form.Cycle(f, +1);
@@ -534,21 +586,9 @@ public sealed partial class TuiApp
                 {
                     StartScan();
                 }
-                else if (k.Key == ConsoleKey.Backspace)
+                else
                 {
-                    var v = Form[f.Id];
-                    if (v.Length > 0)
-                    {
-                        Form[f.Id] = v[..^1];
-                    }
-                }
-                else if (IsCtrl(k, ConsoleKey.U))
-                {
-                    Form[f.Id] = "";
-                }
-                else if (IsPrintable(k))
-                {
-                    Form[f.Id] += k.KeyChar;
+                    Form[f.Id] = Edit(f.Id, Form[f.Id], k);
                 }
 
                 return;
@@ -577,24 +617,13 @@ public sealed partial class TuiApp
                 case ConsoleKey.Enter:
                     Searching = false;
                     return;
-                case ConsoleKey.Backspace:
-                    if (Search.Length > 0)
-                    {
-                        Search = Search[..^1];
-                        Recompute();
-                    }
-
-                    return;
                 case ConsoleKey.UpArrow or ConsoleKey.DownArrow or ConsoleKey.PageUp or ConsoleKey.PageDown:
                     Navigate(k.Key);
                     return;
             }
 
-            if (IsPrintable(k))
-            {
-                Search += k.KeyChar;
-                Recompute();
-            }
+            Search = Edit("search", Search, k);
+            Recompute();
 
             return;
         }
@@ -605,12 +634,12 @@ public sealed partial class TuiApp
                 Navigate(k.Key);
                 return;
             case ConsoleKey.Tab:
-                SwitchTab(Tab switch
-                {
-                    ResultsTab.Findings => ResultsTab.Coverage,
-                    ResultsTab.Coverage => HasLicensesTab ? ResultsTab.Licenses : ResultsTab.Findings,
-                    _ => ResultsTab.Findings,
-                });
+                var tabs = AvailableTabs();
+                var step = (k.Modifiers & ConsoleModifiers.Shift) == 0 ? 1 : -1;
+                SwitchTab(tabs[(tabs.IndexOf(Tab) + step + tabs.Count) % tabs.Count]);
+                return;
+            case ConsoleKey.Spacebar:
+                OpenActions(SelectedItem());
                 return;
             case ConsoleKey.Enter:
                 OpenDetail();
@@ -645,7 +674,10 @@ public sealed partial class TuiApp
             case '1': SwitchTab(ResultsTab.Findings); return;
             case '2': SwitchTab(ResultsTab.Coverage); return;
             case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
-            case '/': Searching = true; return;
+            case '4' when Outcome?.Report.Health is not null: SwitchTab(ResultsTab.Health); return;
+            case '5': SwitchTab(ResultsTab.Diagnostics); return;
+            case 'b': ToggleBlockers(); return;
+            case '/': _editing = null; Searching = true; return;
             case 'v': SeveritiesFilter = []; SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
             case 'f': FixableOnly = !FixableOnly; if (FixableOnly) UnfixableOnly = false; break;
             case 'u': UnfixableOnly = !UnfixableOnly; if (UnfixableOnly) FixableOnly = false; break;
@@ -679,6 +711,7 @@ public sealed partial class TuiApp
         FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = HideUnreachable = false;
         Search = "";
         Searching = false;
+        BlockingOnly = false;
         SetToast("Filters and search cleared", error: false);
     }
 
@@ -725,6 +758,9 @@ public sealed partial class TuiApp
     {
         switch (k.Key)
         {
+            case ConsoleKey.Spacebar when DetailItem is not Panel:
+                OpenActions(DetailItem);
+                return;
             case ConsoleKey.Escape or ConsoleKey.Backspace or ConsoleKey.LeftArrow:
                 Screen = TuiScreen.Results;
                 return;
@@ -774,6 +810,7 @@ public sealed partial class TuiApp
     {
         Finding f => (f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion),
         PackageGroup g => (g.Ecosystem, g.Name, g.ResolvedVersion),
+        HealthSignal h => (h.Ecosystem, h.Package, h.ResolvedVersion),
         LicenseInventoryItem l => (l.Ecosystem, l.Name, l.ResolvedVersion),
         _ => null,
     };
@@ -839,16 +876,31 @@ public sealed partial class TuiApp
         }
     }
 
-    /// <summary>The finding a suppression applies to: the selected finding, or the top finding of a package group.</summary>
+    private string SuppressionPath()
+    {
+        var metadata = Outcome!.Report.Metadata;
+        if (metadata.ConfigPath is { Length: > 0 } path) return Path.GetFullPath(path);
+        var target = metadata.TargetPath;
+        return Path.Combine(File.Exists(target) ? Path.GetDirectoryName(target)! : target, RepoConfig.DotFileName);
+    }
+
     private Finding? SuppressTarget() => DetailItem switch
     {
         Finding f => f,
-        PackageGroup g when g.Findings.Count > 0 => g.Findings[0],
+        PackageGroup g when g.Findings.Count == 1 => g.Findings[0],
         _ => null,
     };
 
     public bool OpenSuppress()
     {
+        if (DetailItem is PackageGroup { Findings.Count: > 1 } or ProjectGroup)
+        {
+            _menuReturn = TuiScreen.Detail;
+            ChooseAdvisory(DetailItem);
+            return true;
+        }
+
+        _editing = null;
         if (SuppressTarget() is not { } f)
         {
             SetToast("Suppression applies to a finding or package; open one first", error: true);
@@ -905,34 +957,21 @@ public sealed partial class TuiApp
             return;
         }
 
-        if (k.Key == ConsoleKey.Backspace)
-        {
-            var v = SuppressValues[SuppressFocus];
-            if (v.Length > 0)
-            {
-                SuppressValues[SuppressFocus] = v[..^1];
-            }
-        }
-        else if (IsCtrl(k, ConsoleKey.U))
-        {
-            SuppressValues[SuppressFocus] = "";
-        }
-        else if (IsPrintable(k))
-        {
-            SuppressValues[SuppressFocus] += k.KeyChar;
-        }
+        SuppressValues[SuppressFocus] = Edit(SuppressLabels[SuppressFocus], SuppressValues[SuppressFocus], k);
     }
+
+    private SuppressionRule PendingRule() => new()
+    {
+        Id = SuppressValues[0].Trim(),
+        Package = SuppressValues[1].Trim() is { Length: > 0 } p ? p : null,
+        Reason = SuppressValues[2].Trim(),
+        Author = SuppressValues[3].Trim() is { Length: > 0 } a ? a : null,
+        Expires = SuppressValues[4].Trim(),
+    };
 
     public void PerformSuppress()
     {
-        var rule = new SuppressionRule
-        {
-            Id = SuppressValues[0].Trim(),
-            Package = SuppressValues[1].Trim() is { Length: > 0 } p ? p : null,
-            Reason = SuppressValues[2].Trim(),
-            Author = SuppressValues[3].Trim() is { Length: > 0 } a ? a : null,
-            Expires = SuppressValues[4].Trim(),
-        };
+        var rule = PendingRule();
         if (rule.Reason.Length == 0)
         {
             SuppressError = "reason is required";
@@ -945,7 +984,14 @@ public sealed partial class TuiApp
             return;
         }
 
-        var dest = Form.ResolveSavePath();
+        var result = Suppressions.Apply(_active, [rule], _clock());
+        if (result.Suppressed.Count == 0)
+        {
+            SuppressError = "No active findings match this rule. Check the ID, package and expiry.";
+            return;
+        }
+
+        var dest = SuppressionPath();
         try
         {
             YamlEditor.Load(dest).AppendSuppression(rule).Save(dest);
@@ -956,10 +1002,10 @@ public sealed partial class TuiApp
             return;
         }
 
-        Form.LoadedConfigPath = dest;
-        var result = Suppressions.Apply(_active, [rule], _clock());
+        if (Form[ConfigForm.Target] == Outcome!.Report.Metadata.TargetPath) Form.LoadedConfigPath = dest;
         _active = result.Active;
         Outcome!.ApplySuppressions(result.Active, result.Suppressed);
+        _diagnostics = Diagnostics(Outcome);
         Recompute();
         SuppressError = null;
         Screen = TuiScreen.Results;
@@ -968,6 +1014,7 @@ public sealed partial class TuiApp
 
     private void OpenExport(TuiScreen returnTo)
     {
+        _editing = null;
         _exportReturn = returnTo;
         _overwritePath = null;
         ExportError = null;
@@ -1001,7 +1048,8 @@ public sealed partial class TuiApp
             case ConsoleKey.Tab:
                 ExportFull = !ExportFull;
                 return;
-            case ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow:
+            case ConsoleKey.LeftArrow or ConsoleKey.RightArrow when _editing != "export":
+            case ConsoleKey.UpArrow or ConsoleKey.DownArrow:
             {
                 var dir = k.Key is ConsoleKey.LeftArrow or ConsoleKey.UpArrow ? -1 : 1;
                 ExportFormatIndex = (ExportFormatIndex + dir + ExportFormats.Length) % ExportFormats.Length;
@@ -1016,26 +1064,11 @@ public sealed partial class TuiApp
             case ConsoleKey.Enter:
                 PerformExport();
                 return;
-            case ConsoleKey.Backspace:
-                if (ExportPath.Length > 0)
-                {
-                    ExportPath = ExportPath[..^1];
-                    _exportPathEdited = true;
-                }
-
-                return;
         }
 
-        if (IsCtrl(k, ConsoleKey.U))
-        {
-            ExportPath = "";
-            _exportPathEdited = true;
-        }
-        else if (IsPrintable(k))
-        {
-            ExportPath += k.KeyChar;
-            _exportPathEdited = true;
-        }
+        var path = Edit("export", ExportPath, k);
+        _exportPathEdited |= path != ExportPath;
+        ExportPath = path;
     }
 
     /// <summary>The report as currently triaged: filtered findings and their metrics (export and on-screen KPIs).</summary>

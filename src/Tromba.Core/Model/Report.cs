@@ -215,7 +215,12 @@ public sealed record PolicyReason(string Code, string Effect, int Count, string 
 
 /// <summary>One finding can trigger several rules. BlockingFindings counts each such finding only once.</summary>
 public sealed record PolicyDecision(string Status, string Scope, int InputFindings, int BlockingFindings,
-    IReadOnlyList<string> Filters, IReadOnlyList<PolicyReason> Reasons);
+    IReadOnlyList<string> Filters, IReadOnlyList<PolicyReason> Reasons)
+{
+    // View filters may clone a finding and trim its locations. Keep the original gate membership.
+    internal HashSet<(FindingPackage, FindingAdvisory)> Blockers { get; init; } = [];
+    public bool Blocks(Finding finding) => Blockers.Contains((finding.Package, finding.Advisory));
+}
 
 public sealed record ProviderEvidence(string Name, string Kind, string Status, string CheckedAt,
     int CacheHits, string? OldestCachedAt);

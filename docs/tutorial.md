@@ -55,24 +55,44 @@ Run Tromba without `--no-tui` on a terminal:
 tromba scan . --source local:../advisories --licenses
 ```
 
-`tromba scan` opens the UI and runs the scan immediately; plain `tromba` opens the configuration screen first.
+`tromba scan` opens the UI and runs immediately. Plain `tromba` starts with a compact setup screen. The quick inventory check samples up to 512 directory entries without parsing or restoring packages. The scan performs full discovery.
+
+Use `Tab` to move from Target to Profile, then `←` and `→` to cycle profiles. Review the network, restore and filter settings before pressing `Enter`.
+
+| Profile | Effect |
+| --- | --- |
+| Quick scan | Uses the current CLI and repository settings. A local advisory source can still involve network access if enrichment, registry checks or restore are enabled. |
+| Production triage | Adds `--prod-only` and `--exclude-test-projects`. These affect policy only when `--filter-affects-policy` is enabled. |
+| CI policy | Adds `--fail-on-unassessed` to the configured gates. |
+| Custom | Press `Enter` on the profile to edit the full form. |
+
+`F3` switches between compact and advanced configuration. Options marked `(profile)` apply to scans only. Editing a checkbox overrides that profile default for the rest of the session. `Ctrl+S` or `F2` asks before saving form settings to the repository. In text fields use the arrow keys, Home, End, Delete or `Ctrl+U` to clear the field.
+
+When you change targets, Tromba reloads the new repository's settings, including restore and cache location. Explicit form edits and CLI flags persist. Environment cache settings take precedence over the repository default.
+
+During a scan, watch the current phase, progress counts, cache hits, retries and time since the last update. A lookup counts one package coordinate per source. The assessment status tells you whether the providers succeeded. Press `Esc` to request cancellation. For a linear workflow use `tromba scan . --no-tui --verbose` to send progress to stderr.
 
 ![Results explorer](../site/assets/screens/tui-results.png)
 
-The explorer starts grouped by package and sorted by CVSS. Everything is one key away:
+The explorer defaults to package groups sorted by CVSS. To investigate a failed gate, press `b` and select a row marked **BLOCK**. Press `Space`, choose **Dependency paths**, then return with `Esc`. Open **Preview fix** from the same menu to see the proposed manifest diff, manual steps or a reason the planner skipped the package.
+
+The preview includes every active advisory and project for that package version, including findings hidden by display filters. It uses the fix planner's default minor-upgrade limit and runs no commands. Use [the fix workflow](#5-fix) to apply and verify a change.
 
 | Key | Action |
 | --- | --- |
 | `↑` `↓` `PgUp` `PgDn` | move |
 | `Enter` | open the detail view |
-| `1` `2` `3` | Findings, Coverage and Licenses tabs |
+| `Space` | open actions for the selected row |
+| `b` | clear display filters and toggle the scan's blocking findings. Coverage, license and health rules can also fail policy with zero blocking findings |
+| `1` `2` `3` `4` `5` | Findings, Coverage, Licenses, Health and Diagnostics. Licenses and Health appear when enabled |
+| `5` then `Enter` | inspect warnings, errors, coverage gaps, suppressed findings or provider evidence after dismissing a notification |
 | `v` | cycle the minimum severity |
 | `f` `d` `p` `t` `k` | fixable only, direct only, production only, hide test projects, KEV only |
 | `g` / `s` | cycle grouping / sort order |
 | `/` | search |
 | `x` | reset all filters |
 | `i` | inspect the policy verdict, blocking rules, exclusions and provider status |
-| `e` or `Ctrl+S` | open export, then use `Tab` to choose current view or full assessment and the arrow keys to select a format |
+| `e` or `Ctrl+S` | open export, then use `Tab` to choose current view or full assessment and `↑` or `↓` to select a format |
 | `c` / `r` | back to configuration / re-run the scan |
 | `?` or `F1` | all keys |
 
@@ -90,7 +110,7 @@ With `--licenses`, tab `3` lists every package's license, classified into permis
 
 ### Suppress what you have accepted
 
-Press `s` in the detail view to suppress the advisory. Tromba asks for a reason, an optional author and a mandatory expiry date, and writes the rule into the repository config, preserving its comments. Expired suppressions stop applying and are reported, so an accepted risk is reviewed instead of forgotten.
+Press `Space` and choose **Suppress advisory** or press `s` in the detail view. For groups with several advisories, choose the advisory first. Check how many findings and projects the rule affects across the entire assessment. Enter a reason, an optional author and an expiry date. Saving writes to the scanned repository's configuration and preserves its comments. Expired rules stop applying.
 
 ## 3. Commit a configuration
 

@@ -7,7 +7,7 @@ using Tromba.Scanning;
 namespace Tromba.Tests.Tui;
 
 /// <summary>Interactive UI driven through its state machine and a scripted terminal (offline: local: source, no cache).</summary>
-public sealed class TuiTests
+public sealed partial class TuiTests
 {
     private static string Src => "local:" + TestSupport.Advisories;
 

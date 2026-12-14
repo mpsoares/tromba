@@ -19,6 +19,9 @@ public sealed partial class TuiApp
 
     private static string Pad(string s, int w) => Ansi.Fit(s, w);
 
+    private string Selection(string text, int width) =>
+        _theme.Reverse(Pad((_color ? "> " : "") + text, width - (_color ? 0 : 2)));
+
     /// <summary>One frame: exactly <paramref name="height"/> lines, each fitted to <paramref name="width"/> columns.</summary>
     public List<string> Render(int width, int height)
     {
@@ -27,7 +30,9 @@ public sealed partial class TuiApp
         var body = new List<string>();
         var screenName = Screen switch
         {
-            TuiScreen.Config => "Configuration",
+            TuiScreen.Config => "Configuration · " + ProfileNames[(int)_profile],
+            TuiScreen.Actions => "Actions",
+            TuiScreen.Advisories => "Choose an advisory",
             TuiScreen.Scanning => "Scanning",
             TuiScreen.Results => "Results",
             TuiScreen.Detail => "Detail",
@@ -39,7 +44,11 @@ public sealed partial class TuiApp
         var bodyHeight = height - 3; // title, toast/status, key bar
         if (ShowHelp)
         {
-            body.AddRange(HelpLines());
+            var help = new List<string>();
+            foreach (var line in HelpLines()) Wrap(line, width, help);
+            _viewportRows = bodyHeight;
+            _helpScroll = Math.Clamp(_helpScroll, 0, Math.Max(0, help.Count - bodyHeight));
+            body.AddRange(help.Skip(_helpScroll).Take(bodyHeight));
         }
         else
         {
@@ -50,8 +59,9 @@ public sealed partial class TuiApp
                 case TuiScreen.Results: RenderResults(body, width, bodyHeight); break;
                 case TuiScreen.Detail: RenderDetail(body, width, bodyHeight); break;
                 case TuiScreen.Why: RenderWhy(body, width, bodyHeight); break;
-                case TuiScreen.Suppress: RenderSuppress(body); break;
-                case TuiScreen.Export: RenderExport(body); break;
+                case TuiScreen.Actions or TuiScreen.Advisories: RenderMenu(body, width, bodyHeight); break;
+                case TuiScreen.Suppress: RenderSuppress(body, width); break;
+                case TuiScreen.Export: RenderExport(body, width); break;
             }
         }
 
@@ -77,19 +87,22 @@ public sealed partial class TuiApp
     {
         if (ShowHelp)
         {
-            return " any key: close help   Ctrl+C: quit";
+            return " ↑↓/PgUp/PgDn Scroll help   Esc Back   Ctrl+C Quit";
         }
 
         return Screen switch
         {
-            TuiScreen.Config => " ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
+            TuiScreen.Actions or TuiScreen.Advisories => " ↑↓ Select   Enter Choose   Esc Back",
+            TuiScreen.Config when Compact => " ↑↓ Field   ←→ Profile   Enter Scan   F3 Options   F1 Help   Ctrl+C Quit",
+            TuiScreen.Config => " F3 Compact  ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
             TuiScreen.Scanning => " Esc: cancel scan   Ctrl+C: quit",
             TuiScreen.Results when Searching => " type to search  Enter: keep  Esc: clear  ↑↓: move",
-            TuiScreen.Results => " ↑↓ Enter: detail  y: why  Tab/1-3: tabs  v: severity  f/u/w/p/t/d/k/o: filters  g: group  s: sort  /: search  x: reset  e: export  r: rerun  c: config  ?: help  q: quit",
-            TuiScreen.Detail => " ↑↓/PgUp/PgDn: scroll  y: why  s: suppress  e/Ctrl+S: export  Esc: back  ?: help",
+            TuiScreen.Results => " ↑↓ Move  Space Actions  Enter Detail  b Blockers  / Search  Tab Tabs  ? Help  q",
+            TuiScreen.Detail when DetailItem is Panel => " ↑↓/PgUp/PgDn Scroll   Esc Results",
+            TuiScreen.Detail => " ↑↓ Scroll   Space Actions   y Paths   s Suppress   e Export   Esc Back",
             TuiScreen.Why => " ↑↓/PgUp/PgDn: scroll  m: tree/paths  a: all versions  e/Ctrl+S: export  Esc: back  ?: help",
             TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S/F2: save  Esc: cancel",
-            _ => " Tab: scope  ←→: format  type: path  Enter/Ctrl+S: export  Esc: cancel",
+            _ => " Tab Scope   ↑↓ Format   Type path   Enter Export   Esc Cancel",
         };
     }
 
@@ -98,6 +111,7 @@ public sealed partial class TuiApp
         _theme.Bold("Controls"),
         "",
         _theme.Accent("Configuration"),
+        "  F3                   switch between compact and advanced configuration",
         "  ↑/↓, Tab/Shift+Tab   move between fields          Space, ←/→   toggle a checkbox or cycle a choice",
         "  typing / Backspace   edit text (Ctrl+U clears)     Enter        run scan (toggles on checkbox/choice)",
         "  F5 or Ctrl+R         run scan from any field       Ctrl+S / F2  save to the repository config (asks first)",
@@ -105,7 +119,9 @@ public sealed partial class TuiApp
         "",
         _theme.Accent("Results"),
         "  ↑/↓ PgUp/PgDn Home/End  move                       Enter        inspect the selected row",
-        "  Tab, 1/2/3           Findings / Coverage / Licenses tabs",
+        "  Space                actions for this row, including dependency paths and fix preview",
+        "  b                    show all blocking findings (clears search and filters)",
+        "  Tab, 1-5             findings, coverage, licenses, health and diagnostics",
         "  v                    severity threshold: ALL, LOW+, MED+, HIGH+, CRITICAL",
         "  f u w                fixable only, unfixable only, quick wins only",
         "  p t d k o            prod only, exclude test projects, direct only, KEV only, exclude optional",
@@ -139,6 +155,11 @@ public sealed partial class TuiApp
             body.Add(_theme.Ok(S(ConfigNotice)));
         }
 
+        if (Compact)
+        {
+            RenderEntry(body, width);
+            return;
+        }
         var source = Form.LoadedConfigPath is { } p ? $"Repository config: {S(p)}" : "Repository config: none found (saving creates .tromba.yaml in the target)";
         body.Add(_theme.Dim(source));
 
@@ -176,9 +197,10 @@ public sealed partial class TuiApp
         var v = Form[f.Id];
         var value = f.Kind switch
         {
-            FieldKind.Bool => Form.Bool(f.Id) ? "[x]" : "[ ]",
+            FieldKind.Bool when ProfileDefault(f.Id) => "[x] (profile)",
+            FieldKind.Bool => Checked(f.Id) ? "[x]" : "[ ]",
             FieldKind.Choice => $"‹ {(v.Length == 0 ? "all" : v)} ›",
-            _ => S(v) + (focused ? "█" : ""),
+            _ => EditorText(f.Id, v, focused, width - 30),
         };
         var label = (f.Label + " ").PadRight(24, '.');
         var mod = Form.Modified.Contains(f.Id) ? "*" : " ";
@@ -204,13 +226,13 @@ public sealed partial class TuiApp
         body.Add($"  {_theme.Accent(Spinner[SpinnerFrame % Spinner.Length])} Scanning {target}");
         body.Add("");
         body.Add($"  Elapsed: {(int)ScanElapsed.TotalSeconds}s");
-        var sources = LastOptions is null ? "" : string.Join(", ", LastOptions.Sources.Select(S));
-        body.Add($"  Sources: {sources}" + (LastOptions is { Enrichments.Count: > 0 } o ? $"   Enrichment: {string.Join(", ", o.Enrichments)}" : ""));
-        if (LastOptions?.AllowRestore == true)
+        if (Progress is { } p)
         {
-            body.Add(_theme.Warn("  --allow-restore is on: dotnet restore runs for projects without project.assets.json"));
+            var count = p.Total > 0 ? $" · {p.Processed}/{p.Total}" : "";
+            body.Add($"  {_theme.Bold(p.Stage.ToString())}{count}   {S(p.Activity)}");
+            body.Add($"  Cache hits {p.CacheHits}   Retries {p.Retries}   Rate limits {p.RateLimits}");
+            body.Add($"  Last activity {Math.Max(0, (int)(_clock() - p.UpdatedAt).TotalSeconds)}s ago");
         }
-
         body.Add("");
         body.Add(CancelRequested ? _theme.Warn("  Cancelling…") : _theme.Dim("  Press Esc to cancel and return to the configuration screen."));
     }
@@ -228,11 +250,17 @@ public sealed partial class TuiApp
             PolicyStatuses.Fail => _theme.Error("FAIL"),
             _ => _theme.Dim(r.PolicyStatus),
         };
+        if (width < 45)
+        {
+            body.Add($" Assessment {S(r.AssessmentStatus)}");
+            body.Add($" Policy {policy}");
+        }
+        else body.Add($" Assessment {S(r.AssessmentStatus)}   Policy {policy}   [i] Policy and sources");
+        body.Add($" Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})");
         body.Add($" Findings {m.DisplayedFindings}/{_active.Count}   "
                  + $"{_theme.Severity(Severities.Critical, $" C {m.BySeverity.Critical} ")} {_theme.Severity(Severities.High, $"H {m.BySeverity.High}")} "
                  + $"{_theme.Severity(Severities.Medium, $"M {m.BySeverity.Medium}")} {_theme.Severity(Severities.Low, $"L {m.BySeverity.Low}")} {_theme.Dim($"U {m.BySeverity.Unknown}")}   "
                  + $"KEV {m.KnownExploitedFindings}   Fixable {m.FixableFindings}");
-        body.Add($" Assessment {S(r.AssessmentStatus)}   Policy {policy}   [i] Policy and sources");
         if (r.Metadata.PolicyDecision is { } gate)
         {
             var scope = gate.Scope == "all-active" ? "all active findings" : "scan filters";
@@ -240,7 +268,7 @@ public sealed partial class TuiApp
         }
 
         var second = new StringBuilder();
-        second.Append(CultureInfo.InvariantCulture, $" Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})");
+
         if (r.BaselineSummary is { } b)
         {
             second.Append(CultureInfo.InvariantCulture, $"   Baseline: {b.NewCount} new, {b.ExistingCount} existing, {b.ResolvedCount} resolved");
@@ -265,34 +293,42 @@ public sealed partial class TuiApp
             second.Append(CultureInfo.InvariantCulture, $"   Suppressed {sup.Count}");
         }
 
-        body.Add(second.ToString());
+        if (second.Length > 0) body.Add(second.ToString());
         if (c.CoveragePercent < 100 && ReportText.Eligible(c) > 0)
         {
-            body.Add(_theme.Warn($" ! Partial coverage: {ReportText.CoverageGaps(c)}. See the Coverage tab (2)."));
+            body.Add(_theme.Warn($" ! Coverage gaps · {ReportText.CoverageGaps(c)} · [2] Details"));
         }
 
         string Tab_(ResultsTab t, string label) => Tab == t ? _theme.Reverse($" {label} ") : $" {label} ";
         var tabs = Tab_(ResultsTab.Findings, "1 Findings") + Tab_(ResultsTab.Coverage, "2 Coverage") + (HasLicensesTab ? Tab_(ResultsTab.Licenses, "3 Licenses") : "");
+        if (r.Health is not null) tabs += Tab_(ResultsTab.Health, "4 Health");
+        tabs += Tab_(ResultsTab.Diagnostics, "5 Diagnostics");
         body.Add(tabs);
-        body.Add(FilterChips());
+        if (Tab is ResultsTab.Findings or ResultsTab.Coverage or ResultsTab.Licenses) body.Add(FilterChips());
 
+        var compact = width < 116;
         var header = Tab switch
         {
+            ResultsTab.Diagnostics => "   DIAGNOSTIC          DETAILS",
+            ResultsTab.Health => "   GATE   SIGNAL          PACKAGE                  EVIDENCE",
+            ResultsTab.Findings when compact => CompactHeader(width),
+            ResultsTab.Licenses when compact => "   TIER              LICENSE         PACKAGE",
+            ResultsTab.Coverage when compact => "   STATUS      ECO   PROJECT",
             ResultsTab.Coverage => $"   {"STATUS",-11} {"ECO",-5} {"PROJECT",-48} REASON",
             ResultsTab.Licenses => $"   {"TIER",-16} {"LICENSE",-22} {"PACKAGE",-44} PROJECTS",
             _ => GroupBy switch
             {
-                "finding" => $"   {"SEVERITY",-15} {"KEV",-3} {"ADVISORY",-22} {"PACKAGE",-40} {"FIX",-12} SUMMARY",
-                "project" => $"   {"SEVERITY",-15} {"PROJECT",-56} {"FINDINGS",-9} {"PKGS",-5} SEVERITIES",
-                _ => $"   {"SEVERITY",-15} {"KEV",-3} {"PACKAGE",-44} {"FIX",-14} {"ADV",-4} SEVERITIES  CONTEXT",
+                "finding" => $"   GATE  {"SEVERITY",-15} {"KEV",-3} {"ADVISORY",-22} {"PACKAGE",-40} {"FIX",-12} SUMMARY",
+                "project" => $"   GATE  {"SEVERITY",-15} {"PROJECT",-56} {"FINDINGS",-9} {"PKGS",-5} SEVERITIES",
+                _ => $"   GATE  {"SEVERITY",-15} {"KEV",-3} {"PACKAGE",-44} {"FIX",-14} {"ADV",-4} SEVERITIES  CONTEXT",
             },
         };
         body.Add(_theme.Bold(header));
 
         _viewportRows = Math.Max(1, bodyHeight - body.Count);
         ClampCursor();
-        var rows = RowTexts();
-        if (rows.Count == 0)
+        var rows = RowTexts(width);
+        if (RowCount == 0)
         {
             body.Add(_theme.Dim(Tab == ResultsTab.Findings
                 ? (_active.Count == 0 ? "   No active findings for the assessed inventories." : "   No findings match the current filters (x resets).")
@@ -300,15 +336,17 @@ public sealed partial class TuiApp
             return;
         }
 
-        for (var i = Scroll; i < Math.Min(rows.Count, Scroll + _viewportRows); i++)
+        var rowIndex = Scroll;
+        foreach (var row in rows.Skip(Scroll).Take(_viewportRows))
         {
-            body.Add(i == Cursor ? _theme.Reverse(Ansi.Fit(Ansi.Strip(rows[i]), width - 2)) : rows[i]);
+            body.Add(rowIndex++ == Cursor ? Selection(Ansi.Strip(row)[2..], width) : row);
         }
     }
 
     private string FilterChips()
     {
         var chips = new List<string>();
+        if (BlockingOnly) chips.Add("BLOCKERS");
         if (SeveritiesFilter.Count > 0)
         {
             chips.Add($"severity {string.Join(",", SeveritiesFilter.Select(s => s.ToUpperInvariant()))}");
@@ -332,8 +370,8 @@ public sealed partial class TuiApp
         chips.Add($"sort {Sort}");
         if (Tab == ResultsTab.Coverage) chips.Add(CoverageGapsOnly ? "gaps only" : "all items");
         if (Tab == ResultsTab.Licenses) chips.Add($"tier {LicenseTierFilters[LicenseTierIndex]}");
-        var search = Searching ? _theme.Accent($"/{S(Search)}█") : Search.Length > 0 ? _theme.Accent($"search \"{S(Search)}\"") : "";
-        return " " + _theme.Dim(string.Join(" · ", chips)) + (search.Length > 0 ? "  " + search : "");
+        var search = Searching ? _theme.Accent("/" + EditorText("search", Search, true, 38)) : Search.Length > 0 ? _theme.Accent($"search \"{S(Search)}\"") : "";
+        return " " + (search.Length > 0 ? search + "  " : "") + _theme.Dim(string.Join(" · ", chips));
     }
 
     private string Sev(string severity, double? score)
@@ -344,16 +382,47 @@ public sealed partial class TuiApp
 
     private string KevMark(bool kev) => kev ? _theme.Kev("KEV") : "   ";
 
-    private List<string> RowTexts()
+    private string CompactHeader(int width) => GroupBy switch
     {
+        "project" => $"   GATE  SEVERITY {Pad("PROJECT", Math.Max(8, width - 36))} FINDINGS PKGS",
+        "finding" => $"   GATE  SEVERITY {Pad("PACKAGE", Math.Max(8, width - 53))} {Pad("ADVISORY", 21)} FIX",
+        _ => $"   GATE  SEVERITY {Pad("PACKAGE", Math.Max(8, width - 39))} {Pad("FIX", 12)} ADV",
+    };
+
+    private IEnumerable<string> CompactRows(int width)
+    {
+        string Lead(bool blocks, string severity) =>
+            $"   {(blocks ? _theme.Error("BLOCK") : "  -  ")} {_theme.Severity(severity, Pad(severity.ToUpperInvariant(), 8))}";
+        return GroupBy switch
+        {
+            "project" => ProjectGroups.Select(g =>
+                $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S(g.ProjectPath), Math.Max(8, width - 36))} {g.FindingCount,-8} {g.PackageCount}"),
+            "finding" => Filtered.Select(f =>
+                $"{Lead(Blocks(f), f.Severity.Normalized)} {Pad(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), Math.Max(8, width - 53))} {Pad(S(f.Advisory.Id), 21)} {S(f.RecommendedFix ?? "-")}"),
+            _ => PackageGroups.Select(g =>
+                $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S($"{g.Name}@{g.ResolvedVersion}"), Math.Max(8, width - 39))} {Pad(S(g.TargetFix ?? "-"), 12)} {g.AdvisoryCount}"),
+        };
+    }
+
+    private IEnumerable<string> RowTexts(int width)
+    {
+        string Gate(bool block) => block ? _theme.Error("BLOCK") : "  -  ";
         switch (Tab)
         {
+            case ResultsTab.Diagnostics:
+                return _diagnostics.Select(d => $"   {Pad(S(d.Heading), 19)} {S(d.Lines.FirstOrDefault())}");
+            case ResultsTab.Health:
+                var health = Outcome!.Report.Health!;
+                return health.Signals.Select(h =>
+                    $"   {(health.PolicyViolations?.Contains(h) == true ? "BLOCK" : "-    ")}  {Pad(S(h.Kind), 15)} {Pad(S($"{h.Package}@{h.ResolvedVersion}"), 24)} {S(h.Message)}");
+            case ResultsTab.Findings when width < 116:
+                return CompactRows(width);
             case ResultsTab.Coverage:
                 return VisibleCoverage().Select(i =>
                 {
                     var status = i.Status == CoverageStatuses.Assessed ? _theme.Ok(i.Status.PadRight(11)) : i.Status == CoverageStatuses.Excluded ? _theme.Dim(i.Status.PadRight(11)) : _theme.Warn(i.Status.PadRight(11));
                     return $"   {status} {S(i.Ecosystem),-5} {Ansi.Fit(S(i.ProjectPath), 48)} {S(i.Reason)}";
-                }).ToList();
+                });
             case ResultsTab.Licenses:
                 return VisibleLicenses().Select(l =>
                 {
@@ -364,18 +433,18 @@ public sealed partial class TuiApp
                         Engine.LicenseTiers.Unknown => _theme.Dim(l.Tier.PadRight(16)),
                         _ => _theme.Ok(l.Tier.PadRight(16)),
                     };
-                    return $"   {tier} {Ansi.Fit(S(l.License), 22)} {Ansi.Fit(S($"{l.Name}@{l.ResolvedVersion}"), 44)} {(l.Projects?.Count ?? 0)}{(l.Allowed ? "  (allowed)" : "")}";
-                }).ToList();
+                    return $"   {tier} {Ansi.Fit(S(l.License), width < 108 ? 15 : 22)} {Ansi.Fit(S($"{l.Name}@{l.ResolvedVersion}"), 44)} {(l.Projects?.Count ?? 0)}{(l.Allowed ? "  (allowed)" : "")}";
+                });
         }
 
         return GroupBy switch
         {
             "finding" => Filtered.Select(f =>
-                $"   {Sev(f.Severity.Normalized, f.Severity.RawScore)} {KevMark(f.ThreatIntel?.KnownExploited == true)} {Ansi.Fit(S(f.Advisory.Id), 22)} {Ansi.Fit(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), 40)} {Ansi.Fit(S(f.RecommendedFix ?? "-"), 12)} {S(f.Advisory.Summary)}").ToList(),
+                $"   {Gate(Blocks(f))} {Sev(f.Severity.Normalized, f.Severity.RawScore)} {KevMark(f.ThreatIntel?.KnownExploited == true)} {Ansi.Fit(S(f.Advisory.Id), 22)} {Ansi.Fit(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), 40)} {Ansi.Fit(S(f.RecommendedFix ?? "-"), 12)} {S(f.Advisory.Summary)}"),
             "project" => ProjectGroups.Select(g =>
-                $"   {Sev(g.MaxSeverity, g.MaxRawScore)} {Ansi.Fit(S(g.ProjectPath), 56)} {g.FindingCount,-9} {g.PackageCount,-5} {Grouping.Chips(g.Counts)}").ToList(),
+                $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {Ansi.Fit(S(g.ProjectPath), 56)} {g.FindingCount,-9} {g.PackageCount,-5} {Grouping.Chips(g.Counts)}"),
             _ => PackageGroups.Select(g =>
-                $"   {Sev(g.MaxSeverity, g.MaxRawScore)} {KevMark(g.HasKev)} {Ansi.Fit(S($"{g.Name}@{g.ResolvedVersion}"), 44)} {Ansi.Fit(g.TargetFix is null ? "-" : ">= " + S(g.TargetFix), 14)} {g.AdvisoryCount,-4} {Grouping.Chips(g.Counts),-11} {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)}").ToList(),
+                $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {KevMark(g.HasKev)} {Ansi.Fit(S($"{g.Name}@{g.ResolvedVersion}"), 44)} {Ansi.Fit(g.TargetFix is null ? "-" : ">= " + S(g.TargetFix), 14)} {g.AdvisoryCount,-4} {Grouping.Chips(g.Counts),-11} {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)}"),
         };
     }
 
@@ -483,6 +552,16 @@ public sealed partial class TuiApp
         var raw = new List<string>();
         switch (item)
         {
+            case Panel panel:
+                raw.Add(_theme.Bold(S(panel.Heading)));
+                raw.AddRange(panel.Lines.Select(S));
+                break;
+            case HealthSignal signal:
+                raw.Add($"Package health · {S(signal.Kind)} · {S(signal.Package)}@{S(signal.ResolvedVersion)}");
+                raw.Add(S(signal.Message));
+                raw.Add("Source · " + S(signal.Source));
+                raw.AddRange(signal.Projects.Select(S));
+                break;
             case ReportMetadata metadata:
                 raw.Add(_theme.Bold("Assessment details"));
                 raw.AddRange(ReportText.AssessmentLines(metadata).Select(S));
@@ -551,6 +630,7 @@ public sealed partial class TuiApp
 
     private void FindingDetail(List<string> raw, Finding f)
     {
+        if (Blocks(f)) raw.Add(_theme.Error("BLOCK · this finding fails the scan policy"));
         var sev = f.Severity;
         raw.Add(_theme.Bold($"{S(f.Package.Name)} {S(f.Package.ResolvedVersion)}") + $"  ({S(f.Package.Ecosystem)}" + (f.Package.LocalAlias is { } alias ? $", installed as {S(alias)}" : "") + ")");
         raw.Add($"Advisory: {S(f.Advisory.Id)}" + (f.Advisory.Aliases.Count > 0 ? $"   Aliases: {string.Join(", ", f.Advisory.Aliases.Select(S))}" : ""));
@@ -631,22 +711,23 @@ public sealed partial class TuiApp
             return;
         }
 
-        var indent = line.Length - line.TrimStart(' ').Length + 2;
+        var indent = Math.Min(width / 2, line.Length - line.TrimStart(' ').Length + 2);
         var rest = line;
         var first = true;
         while (rest.Length > 0)
         {
             var max = first ? width : width - indent;
-            if (rest.Length <= max)
+            var fit = Ansi.PrefixLength(rest, max);
+            if (rest.Length <= fit)
             {
                 output.Add(first ? rest : new string(' ', indent) + rest);
                 break;
             }
 
-            var cut = rest.LastIndexOf(' ', max);
-            if (cut <= max / 3)
+            var cut = rest.LastIndexOf(' ', fit);
+            if (cut <= fit / 3)
             {
-                cut = max;
+                cut = fit;
             }
 
             output.Add(first ? rest[..cut] : new string(' ', indent) + rest[..cut]);
@@ -657,16 +738,19 @@ public sealed partial class TuiApp
 
     // ------------------------------------------------------------------ forms
 
-    private void RenderSuppress(List<string> body)
+    private void RenderSuppress(List<string> body, int width)
     {
         body.Add("");
         body.Add(_theme.Bold("  Suppress a finding (time-bounded; written to the repository config)"));
-        body.Add(_theme.Dim($"  Config: {S(Form.ResolveSavePath())}"));
+        body.Add(_theme.Dim($"  Config: {S(SuppressionPath())}"));
+        var matched = Engine.Suppressions.Apply(_active, [PendingRule()], _clock()).Suppressed;
+        var projects = matched.SelectMany(s => s.Finding.Locations).Select(l => l.ProjectPath).Distinct(StringComparer.Ordinal).Count();
+        body.Add($"  Impact · {matched.Count} finding(s) in {projects} project(s) across the full assessment");
         body.Add("");
         for (var i = 0; i < SuppressLabels.Length; i++)
         {
             var focused = i == SuppressFocus;
-            var line = $"  {SuppressLabels[i].PadRight(22, '.')} {S(SuppressValues[i])}{(focused ? "█" : "")}";
+            var line = $"  {SuppressLabels[i].PadRight(22, '.')} {EditorText(SuppressLabels[i], SuppressValues[i], focused, width - 26)}";
             body.Add(focused ? _theme.Reverse(line) : line);
         }
 
@@ -679,7 +763,7 @@ public sealed partial class TuiApp
         }
     }
 
-    private void RenderExport(List<string> body)
+    private void RenderExport(List<string> body, int width)
     {
         body.Add("");
         string Option(string text, bool selected) => selected ? _theme.Reverse($" {text} ") : $" {text} ";
@@ -692,7 +776,7 @@ public sealed partial class TuiApp
         body.Add("");
         var formats = string.Join(" ", ExportFormats.Select((f, i) => i == ExportFormatIndex ? _theme.Reverse($" {f} ") : $" {f} "));
         body.Add($"  Format: {formats}");
-        body.Add($"  Path:   {S(ExportPath)}█");
+        body.Add($"  Path:   {EditorText("export", ExportPath, true, width - 11)}");
         body.Add(_theme.Dim("          relative paths resolve against the current directory; the file is written atomically"));
         if (ExportError is not null)
         {
