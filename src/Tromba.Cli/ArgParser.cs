@@ -592,19 +592,6 @@ public static class ArgParser
             {
                 throw new UsageException("--trivy cannot be combined with --split-by (managed findings are not partitioned per service or package)");
             }
-
-            if (o.Format is not (ReportFormats.Table or ReportFormats.Json))
-            {
-                throw new UsageException($"--trivy does not support --format \"{o.Format}\" yet (currently supported: table, json)");
-            }
-
-            foreach (var em in o.Emits)
-            {
-                if (em.Format is not (ReportFormats.Table or ReportFormats.Json))
-                {
-                    throw new UsageException($"--trivy does not support --emit format \"{em.Format}\" yet (currently supported: table, json)");
-                }
-            }
         }
 
         if (o.Sources.Count == 0)

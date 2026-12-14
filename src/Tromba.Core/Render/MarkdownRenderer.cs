@@ -66,10 +66,12 @@ public static class MarkdownRenderer
             b.L(r.AssessmentStatus == AssessmentStatuses.Failed
                 ? "**Assessment failed:** advisory assessment could not complete; absence of vulnerabilities is not confirmed. See Operational Errors below."
                 : r.AssessmentStatus == AssessmentStatuses.Partial
-                    ? $"**Assessment partial:** no findings were displayed within scanned scope (`{c.Assessed}` assessed inventories), but operational errors occurred; absence of vulnerabilities is not confirmed."
+                    ? $"**Assessment partial:** no native findings were displayed within scanned scope (`{c.Assessed}` assessed inventories), but operational errors occurred; absence of vulnerabilities is not confirmed."
                     : mt.TotalFindings > 0 && mt.FilteredOutFindings > 0
-                        ? $"No findings matched the active filters ({mt.FilteredOutFindings} findings were filtered out)."
-                        : $"No known vulnerabilities found within scanned scope (`{c.Assessed}` assessed inventories) using {Md(m.AdvisorySource)} as of `{MdCode(m.ScanTimestamp)}`.").L();
+                        ? $"No native findings matched the active filters ({mt.FilteredOutFindings} findings were filtered out)."
+                        : r.Managed is { Findings.Count: > 0 }
+                            ? $"No native dependency vulnerabilities found within scanned scope (`{c.Assessed}` assessed inventories); see Managed Scanners below ({r.Managed.Findings.Count} finding(s))."
+                            : $"No known vulnerabilities found within scanned scope (`{c.Assessed}` assessed inventories) using {Md(m.AdvisorySource)} as of `{MdCode(m.ScanTimestamp)}`.").L();
         }
         else if (o.GroupBy == "package" || o.View == "summary")
         {
@@ -136,6 +138,7 @@ public static class MarkdownRenderer
             b.L("\n</details>\n");
         }
 
+        Managed(b, r, table: true);
         Licenses(b, r, table: true);
         Health(b, r, table: true);
         Suppressions(b, r, table: true);
@@ -186,10 +189,13 @@ public static class MarkdownRenderer
             b.L(r.AssessmentStatus == AssessmentStatuses.Failed
                 ? "**Assessment failed:** advisory assessment could not complete; see Operational Errors below."
                 : r.AssessmentStatus == AssessmentStatuses.Partial
-                    ? "**Assessment partial:** no findings matched the displayed scope, but errors occurred; see Operational Errors below."
+                    ? "**Assessment partial:** no native findings matched the displayed scope, but errors occurred; see Operational Errors below."
                     : r.Metrics.FilteredOutFindings > 0
-                        ? $"**No findings matched the active display filters** ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters)."
-                        : "**No actionable vulnerabilities matched the selected scope and filters.**").L();
+                        ? $"**No native findings matched the active display filters** ({r.Metrics.FilteredOutFindings} active finding(s) hidden by filters)."
+                        : r.Managed is { Findings.Count: > 0 }
+                            ? $"**No native dependency vulnerabilities found**; see Managed Scanners below ({r.Managed.Findings.Count} finding(s))."
+                            : "**No actionable vulnerabilities matched the selected scope and filters.**").L();
+            Managed(b, r, table: false);
             Licenses(b, r, table: false);
             Health(b, r, table: false);
             Suppressions(b, r, table: false);
@@ -216,6 +222,7 @@ public static class MarkdownRenderer
         b.L("- [ ] Re-run verification and confirm policy passes (exit code `0`):").L();
         b.L($"```powershell\n{Fence(plan.VerifyCommand)}\n```").L();
 
+        Managed(b, r, table: false);
         Licenses(b, r, table: false);
         Health(b, r, table: false);
         Suppressions(b, r, table: false);
@@ -293,7 +300,36 @@ public static class MarkdownRenderer
                 + (health.Counts.Malicious > 0 ? $" · :rotating_light: **{health.Counts.Malicious} malicious**" : ""));
         }
 
+        if (r.Managed is { } managedPr)
+        {
+            var mFailed = managedPr.Runs.Count(x => x.Status == ManagedRunStatuses.Failed);
+            var mSummary = $"{Plural(managedPr.Findings.Count, "finding", "findings")} across {Plural(managedPr.Runs.Count, "run", "runs")}";
+            if (mFailed > 0) mSummary += $" · :warning: **{mFailed} failed**";
+            if (managedPr.BaselineSummary is { } mb)
+            {
+                mSummary += $" (baseline: **{mb.NewCount} new**, {mb.ExistingCount} existing, {mb.ResolvedCount} resolved"
+                    + (mb.UnconfirmedCount > 0 ? $", **{mb.UnconfirmedCount} unconfirmed**" : "") + ")";
+            }
+
+            b.L($"  \nManaged scanners: {mSummary}");
+        }
+
         b.L();
+
+        if (r.Managed is { Findings.Count: > 0 } managedPrList)
+        {
+            b.L($"#### Managed scanner findings ({managedPrList.Findings.Count})").L();
+            b.L("| Severity | Category | Rule | Target | Detail |\n| --- | --- | --- | --- | --- |");
+            foreach (var mf in managedPrList.Findings.Take(MaxListed))
+            {
+                var loc = FormatManagedLocation(mf);
+                var sevTag = Upper(mf.Severity) + (mf.BaselineStatus is { } mst ? $" · {Upper(mst)}" : "");
+                b.L($"| **{sevTag}** | `{MdCode(mf.Category)}` | `{MdCode(mf.RuleId)}` | `{MdCode(loc)}` | {Md(mf.Title)} |");
+            }
+
+            if (managedPrList.Findings.Count > MaxListed) b.L($"| | _...and {managedPrList.Findings.Count - MaxListed} more_ | | | |");
+            b.L();
+        }
 
         if (r.Health?.PolicyViolations is { Count: > 0 } healthViol)
         {
@@ -454,6 +490,87 @@ public static class MarkdownRenderer
         }
 
         if (projects.Count > max) b.L($"  - _...and {projects.Count - max} more {(isTest ? "test" : "production")} project(s)_");
+    }
+
+    private static string FormatManagedLocation(ManagedFinding mf)
+    {
+        if (mf.Category == ManagedCategories.Containers && mf.PackageName is not null)
+        {
+            return $"{mf.Target} ({mf.PackageType}:{mf.PackageName}@{mf.InstalledVersion}{(mf.FixedVersion is not null ? $" -> >={mf.FixedVersion}" : ", no fix")})";
+        }
+
+        var loc = mf.StartLine is { } sl
+            ? mf.EndLine is { } el && el != sl ? $"{mf.Target}:{sl}-{el}" : $"{mf.Target}:{sl}"
+            : mf.Target;
+        return string.IsNullOrEmpty(mf.Resource) ? loc : $"{loc} ({mf.Resource})";
+    }
+
+    private static void Managed(StringBuilder b, AssessmentReport r, bool table)
+    {
+        if (r.Managed is not { } managed) return;
+        b.L($"## Managed Scanners ({managed.Findings.Count} displayed{(managed.Metrics.FilteredOutFindings > 0 ? $" of {managed.Metrics.TotalFindings}" : "")})").L();
+        foreach (var run in managed.Runs)
+        {
+            var ver = string.IsNullOrEmpty(run.EngineVersion) ? "" : " " + run.EngineVersion;
+            var detail = run.Status == ManagedRunStatuses.Failed
+                ? $"{run.ProblemCode}: {run.ProblemMessage}"
+                : run.CoverageNote ?? $"{run.FindingCount} finding(s)";
+            b.L($"- **{Md(run.Engine + ver)} · `{MdCode(run.Category)}`** (`{MdCode(run.Status)}`) — {Md(detail)}");
+        }
+
+        if (managed.BaselineSummary is { } mb)
+        {
+            b.L($"- **Managed Baseline:** `{mb.NewCount}` new | `{mb.ExistingCount}` existing | `{mb.ResolvedCount}` resolved"
+                + (mb.SuppressedCount > 0 ? $" | `{mb.SuppressedCount}` suppressed" : "")
+                + (mb.UnconfirmedCount > 0 ? $" | `{mb.UnconfirmedCount}` unconfirmed" : "")
+                + (!mb.Comparable && !string.IsNullOrEmpty(mb.IncomparableReason) ? $" — _{Md(mb.IncomparableReason)}_" : ""));
+        }
+
+        b.L();
+        if (managed.Findings.Count > 0)
+        {
+            if (table)
+            {
+                b.L("| Severity | Category | Rule | Target / Location | Title | Guidance |\n| --- | --- | --- | --- | --- | --- |");
+                foreach (var mf in managed.Findings)
+                {
+                    var sev = Upper(mf.Severity) + (mf.BaselineStatus is { } st ? $" `{Upper(st)}`" : "");
+                    b.L($"| **{sev}** | `{MdCode(mf.Category)}` | `{MdCode(mf.RuleId)}` | `{MdCode(FormatManagedLocation(mf))}` | {Md(mf.Title)} | {Md(mf.Guidance ?? "")} |");
+                }
+            }
+            else
+            {
+                foreach (var mf in managed.Findings)
+                {
+                    var sev = Upper(mf.Severity) + (mf.BaselineStatus is { } st ? $" · {Upper(st)}" : "");
+                    b.L($"- **[{sev}]** `{MdCode(mf.Category)}` `{MdCode(mf.RuleId)}` `{MdCode(FormatManagedLocation(mf))}` — {Md(mf.Title)}{(string.IsNullOrEmpty(mf.Guidance) ? "" : " (" + Md(mf.Guidance) + ")")}");
+                }
+            }
+
+            b.L();
+        }
+
+        if (managed.SuppressedFindings is { Count: > 0 } mSup)
+        {
+            b.L($"### Managed Suppressed Findings ({mSup.Count})").L();
+            foreach (var x in mSup)
+            {
+                b.L($"- `trivy/{MdCode(x.Category)}` `{MdCode(x.RuleId)}` on `{MdCode(x.Target)}` — {Md(x.Reason)} _(expires `{MdCode(x.Expires)}`{(x.Author is null ? "" : ", author: " + Md(x.Author))})_");
+            }
+
+            b.L();
+        }
+
+        if (managed.ExpiredSuppressions is { Count: > 0 } mExp)
+        {
+            b.L($"### Managed Expired Suppressions Warning ({mExp.Count})").L();
+            foreach (var x in mExp)
+            {
+                b.L($"- **Expired {Md(x.Expires)}** (`trivy/{MdCode(x.Category)}` `{MdCode(x.RuleId)}`): {Md(x.Message)}");
+            }
+
+            b.L();
+        }
     }
 
     private static void Licenses(StringBuilder b, AssessmentReport r, bool table)
