@@ -41,7 +41,9 @@ public sealed partial class TuiApp
     public static readonly string[] GroupModes = ["package", "finding", "project"];
     public static readonly string[] SortModes = ["cvss", "epss", "count", "package", "severity", "reachability"];
     public static readonly string[] LicenseTierFilters = ["all", LicenseTiers.StrongCopyleft, LicenseTiers.WeakCopyleft, LicenseTiers.Unknown, LicenseTiers.Permissive];
-    public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
+    /// <summary>Export-only choice: the HTML report with the offline interactive controls (<c>--html-interactive</c>).</summary>
+    public const string InteractiveHtml = "html-interactive";
+    public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, InteractiveHtml, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table];
 
     private readonly Func<ScanOptions, Action<ScanProgress>, CancellationToken, Task<ScanOutcome>> _scanner;
     private volatile ScanProgress? _progress;
@@ -138,7 +140,7 @@ public sealed partial class TuiApp
     public int ExportFormatIndex { get; private set; }
     public bool ExportFull { get; private set; }
     private string? _overwritePath;
-    public string ExportPath { get; private set; } = "tromba-report" + ReportFormats.FileExtension(ExportFormats[0]);
+    public string ExportPath { get; private set; } = DefaultExportName(ExportFormats[0]);
     public string? ExportError { get; private set; }
     private TuiScreen _exportReturn = TuiScreen.Results;
     private int _viewportRows = 10;
@@ -1046,7 +1048,7 @@ public sealed partial class TuiApp
             case ConsoleKey.UpArrow or ConsoleKey.DownArrow:
             {
                 var dir = k.Key is ConsoleKey.LeftArrow or ConsoleKey.UpArrow ? -1 : 1;
-                var previous = ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
+                var previous = ExportFormats[ExportFormatIndex];
                 ExportFormatIndex = (ExportFormatIndex + dir + ExportFormats.Length) % ExportFormats.Length;
                 UpdateExportExtension(previous);
                 return;
@@ -1060,17 +1062,32 @@ public sealed partial class TuiApp
         ExportPath = Edit("export", ExportPath, k);
     }
 
+    public static string ExportExtension(string format) => format == InteractiveHtml ? ".html" : ReportFormats.FileExtension(format);
+
+    public static string DefaultExportName(string format) => format switch
+    {
+        ReportFormats.ActionMarkdown => "tromba-action-plan",
+        ReportFormats.PrComment => "tromba-pr-comment",
+        InteractiveHtml => "tromba-report-interactive",
+        ReportFormats.Sarif or ReportFormats.Csv => "tromba-findings",
+        ReportFormats.CycloneDx => "tromba-sbom",
+        _ => "tromba-report",
+    } + ExportExtension(format);
+
     private void UpdateExportExtension(string previous)
     {
         var path = ExportPath.TrimEnd();
         var name = Path.GetFileName(path);
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") return;
 
-        // Strip only a report extension, preferring the previous format's, so dotted stems such as release.2026 or audit.cdx survive.
-        var ext = ExportFormats.Select(ReportFormats.FileExtension).OrderByDescending(e => e.Length).Prepend(previous)
-            .FirstOrDefault(e => name.Length > e.Length && name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        // An unedited default name follows the report type. Otherwise strip only a report extension, preferring the
+        // previous format's, so dotted stems such as release.2026 or audit.cdx survive.
+        var format = ExportFormats[ExportFormatIndex];
+        var ext = string.Equals(name, DefaultExportName(previous), StringComparison.OrdinalIgnoreCase) ? name
+            : ExportFormats.Select(ExportExtension).OrderByDescending(e => e.Length).Prepend(ExportExtension(previous))
+                .FirstOrDefault(e => name.Length > e.Length && name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
         var stem = ext is null ? path : path[..^ext.Length];
-        ExportPath = stem + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
+        ExportPath = stem + (ext == name ? DefaultExportName(format) : ExportExtension(format));
         if (_editing == "export" && (_caret > stem.Length || _caret >= path.Length))
             _caret = ExportPath.Length;
     }
@@ -1087,7 +1104,8 @@ public sealed partial class TuiApp
             return;
         }
 
-        var fmt = ExportFormats[ExportFormatIndex];
+        var choice = ExportFormats[ExportFormatIndex];
+        var fmt = choice == InteractiveHtml ? ReportFormats.Html : choice;
         try
         {
             var full = Path.GetFullPath(path);
@@ -1097,7 +1115,7 @@ public sealed partial class TuiApp
                 return;
             }
 
-            var settings = new RenderSettings { GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140, Manifests = FileManifestLocator.ForTarget(Outcome!.Report.Metadata.TargetPath) };
+            var settings = new RenderSettings { HtmlInteractive = choice == InteractiveHtml, GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140, Manifests = FileManifestLocator.ForTarget(Outcome!.Report.Metadata.TargetPath) };
             if (File.Exists(full) && _overwritePath != full)
             {
                 _overwritePath = full;
@@ -1110,7 +1128,7 @@ public sealed partial class TuiApp
             _overwritePath = null;
             ExportError = null;
             Screen = _exportReturn;
-            SetToast($"Exported {report.Findings.Count} finding(s) as {fmt} to {full}", error: false);
+            SetToast($"Exported {report.Findings.Count} finding(s) as {choice} to {full}", error: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
