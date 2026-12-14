@@ -9,6 +9,14 @@ public sealed record SuppressionOutcome(List<Finding> Active, List<SuppressedFin
     public IReadOnlyList<SuppressionDecision> Decisions { get; init; } = [];
 }
 
+public sealed record ManagedSuppressionOutcome(
+    List<ManagedFinding> Active,
+    List<ManagedSuppressedFinding> Suppressed,
+    List<ManagedExpiredSuppression> Expired)
+{
+    public IReadOnlyList<ManagedSuppressionDecision> Decisions { get; init; } = [];
+}
+
 /// <summary>Time-bounded suppressions: active through the UTC end of <c>expires</c>; expired rules warn and suppress nothing.</summary>
 public static class Suppressions
 {
@@ -110,5 +118,171 @@ public static class Suppressions
         }
 
         return string.Equals(f.Package.Name, pkg, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Applies time-bounded managed suppressions (active through the UTC end of <c>expires</c>).
+    /// Native package suppressions never suppress managed findings; expired rules warn and suppress nothing.
+    /// </summary>
+    public static ManagedSuppressionOutcome ApplyManaged(IReadOnlyList<ManagedFinding> findings, IReadOnlyList<ManagedSuppressionRule> rules, DateTimeOffset now)
+    {
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var decisions = new List<ManagedSuppressionDecision>(rules.Count);
+        var active = new List<(ManagedSuppressionRule Rule, ManagedSuppressionDecision Decision)>();
+        var expired = new List<ManagedExpiredSuppression>();
+
+        foreach (var r in rules)
+        {
+            var cat = r.Category.Trim().ToLowerInvariant();
+            var ruleId = r.Rule.Trim();
+            var target = NormalizeManagedTarget(cat, r.Target);
+            var resource = string.IsNullOrWhiteSpace(r.Resource) ? null : r.Resource.Trim();
+            var pkg = string.IsNullOrWhiteSpace(r.Package) ? null : r.Package.Trim();
+            var exp = r.Expires.Trim();
+            var kind = string.IsNullOrWhiteSpace(r.Kind) ? "risk-accepted" : r.Kind.Trim().ToLowerInvariant();
+            var author = string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim();
+            var reason = r.Reason.Trim();
+
+            var daysRemaining = DateOnly.TryParseExact(exp, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+                ? end.DayNumber - today.DayNumber
+                : (int?)null;
+            var decision = new ManagedSuppressionDecision(cat, ruleId, target, resource, pkg, kind, reason, author, exp, daysRemaining);
+            decisions.Add(decision);
+
+            if (decision.Expired)
+            {
+                expired.Add(new ManagedExpiredSuppression
+                {
+                    Category = cat,
+                    RuleId = ruleId,
+                    Target = target,
+                    Resource = resource,
+                    Package = pkg,
+                    Reason = reason,
+                    Author = author,
+                    Expires = exp,
+                    Message = $"managed suppression for trivy/{cat} {ruleId} ({target}) expired on {exp} and is no longer suppressing findings",
+                });
+                continue;
+            }
+
+            active.Add((r, decision));
+        }
+
+        expired = expired
+            .OrderBy(e => e.Expires, StringComparer.Ordinal)
+            .ThenBy(e => e.Category, StringComparer.Ordinal)
+            .ThenBy(e => e.RuleId, StringComparer.Ordinal)
+            .ThenBy(e => e.Target, StringComparer.Ordinal)
+            .ToList();
+
+        if (active.Count == 0)
+        {
+            return new ManagedSuppressionOutcome([.. findings], [], expired) { Decisions = decisions };
+        }
+
+        var kept = new List<ManagedFinding>();
+        var suppressed = new List<ManagedSuppressedFinding>();
+        foreach (var f in findings)
+        {
+            var (rule, applied) = active.FirstOrDefault(x => MatchesManaged(x.Rule, f));
+            if (rule is null)
+            {
+                kept.Add(f);
+                continue;
+            }
+
+            var clone = f.ShallowClone();
+            clone.Disposition = ManagedDispositions.Suppressed;
+            applied.Matches.Add(clone);
+            suppressed.Add(new ManagedSuppressedFinding
+            {
+                Finding = clone,
+                Category = applied.Category,
+                RuleId = applied.RuleId,
+                Target = applied.Target,
+                Resource = applied.Resource,
+                Package = applied.Package,
+                Kind = string.IsNullOrWhiteSpace(rule.Kind) ? null : applied.Kind,
+                Reason = applied.Reason,
+                Author = applied.Author,
+                Expires = applied.Expires,
+            });
+        }
+
+        return new ManagedSuppressionOutcome(kept, suppressed, expired) { Decisions = decisions };
+    }
+
+    internal static bool MatchesManaged(ManagedSuppressionRule r, ManagedFinding f)
+    {
+        var cat = r.Category.Trim().ToLowerInvariant();
+        if (!string.Equals(f.Category, cat, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var ruleId = r.Rule.Trim();
+        if (ruleId.Length == 0 || !string.Equals(f.RuleId, ruleId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var target = NormalizeManagedTarget(cat, r.Target);
+        if (cat == ManagedCategories.Containers)
+        {
+            if (!string.Equals(f.Target, target, StringComparison.Ordinal)
+                && !string.Equals(f.ImageReference, target, StringComparison.Ordinal)
+                && !string.Equals(f.ResolvedDigest, target, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        else if (!string.Equals(NormalizeManagedTarget(cat, f.Target), target, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.Resource)
+            && !string.Equals(f.Resource ?? "", r.Resource.Trim(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.Package))
+        {
+            var pkg = r.Package.Trim();
+            var colon = pkg.IndexOf(':', StringComparison.Ordinal);
+            if (colon > 0)
+            {
+                if (!string.Equals(f.PackageType ?? "", pkg[..colon].Trim(), StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(f.PackageName ?? "", pkg[(colon + 1)..].Trim(), StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            else if (!string.Equals(f.PackageName ?? "", pkg, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static string NormalizeManagedTarget(string category, string target)
+    {
+        var t = target.Trim();
+        if (category == ManagedCategories.Containers)
+        {
+            return t;
+        }
+
+        t = t.Replace('\\', '/');
+        while (t.StartsWith("./", StringComparison.Ordinal))
+        {
+            t = t[2..];
+        }
+
+        return t;
     }
 }

@@ -189,6 +189,17 @@ public static class ConfigMerger
             }
         }
 
+        if (cfg.Integrations.Trivy.Required is { Count: > 0 } reqTrivy)
+        {
+            o.RequiredTrivy = reqTrivy
+                .Select(c => c.Trim().ToLowerInvariant())
+                .Where(c => c.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+        }
+
+        o.ManagedSuppressions = cfg.Integrations.Trivy.Suppressions;
+
         ApplyDerivedDefaults(o);
         return warnings;
     }

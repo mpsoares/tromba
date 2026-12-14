@@ -72,7 +72,7 @@ public static class CliApp
         // TUI: forced by --tui or `tui`; by default for `tromba [target]` and `tromba scan` on an interactive terminal unless
         // --no-tui or explicit CLI output flags ask for plain output. `scan` and --tui run the scan immediately.
         var forced = parsed.ForceTui || parsed.Command == CliCommand.Tui;
-        var byDefault = parsed.Command is CliCommand.Interactive or CliCommand.Scan && !parsed.ExplicitCliOutput && !parsed.NoTui;
+        var byDefault = parsed.Command is CliCommand.Interactive or CliCommand.Scan && !parsed.ExplicitCliOutput && !parsed.NoTui && parsed.Options.Trivy.Count == 0;
         if (forced || (byDefault && terminal is not null))
         {
             if (terminal is null)

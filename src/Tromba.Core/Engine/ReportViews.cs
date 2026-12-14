@@ -32,7 +32,27 @@ public static class ReportViews
         return m.ScanTimestamp + "/" + Convert.ToHexStringLower(hash.AsSpan(0, 12));
     }
 
-    internal static void Evaluate(AssessmentReport report, IReadOnlyList<Finding> active)
+    public static List<ManagedFinding> FilterManaged(IReadOnlyList<ManagedFinding> findings, FilterOptions opts)
+    {
+        var allow = new HashSet<string>(opts.Severities, StringComparer.Ordinal);
+        if (allow.Count == 0 && string.IsNullOrEmpty(opts.MinSeverity))
+        {
+            return [.. findings];
+        }
+
+        var result = new List<ManagedFinding>(findings.Count);
+        foreach (var f in findings)
+        {
+            if (allow.Count > 0 && !allow.Contains(f.Severity)) continue;
+            if (!string.IsNullOrEmpty(opts.MinSeverity)
+                && (f.Severity == Model.Severities.Unknown || Model.Severities.Rank(f.Severity) < Model.Severities.Rank(opts.MinSeverity))) continue;
+            result.Add(f);
+        }
+
+        return result;
+    }
+
+    internal static void Evaluate(AssessmentReport report, IReadOnlyList<Finding> active, IReadOnlyList<ManagedFinding>? allActiveManaged = null)
     {
         var m = report.Metadata;
         var o = m.EffectiveOptions;
@@ -41,6 +61,14 @@ public static class ReportViews
         var visible = FindingSorter.Sort(FindingFilter.Apply(active, filters), o.Sort);
         report.Findings = visible;
         report.Metrics = MetricsCalculator.Compute(visible, active.Count, o.Reachability);
+        var managedActive = allActiveManaged ?? report.Managed?.Findings;
+        if (report.Managed is not null && managedActive is not null)
+        {
+            var visibleManaged = FilterManaged(managedActive, filters);
+            report.Managed.Findings = visibleManaged;
+            report.Managed.Metrics = ManagedMetrics.Compute(visibleManaged, managedActive.Count);
+        }
+
         m.ReportView = Describe(active.Count, visible.Count, predicates);
         m.PolicyDecision = PolicyEvaluator.Decide(report.AssessmentStatus, o.FilterAffectsPolicy ? visible : active, report.Coverage, new PolicyOptions
         {
@@ -54,7 +82,7 @@ public static class ReportViews
             FailOnEpss = o.FailOnEpss,
             FailOnNewOnly = o.FailOnNewOnly,
             IgnoreUnreachableInPolicy = o.IgnoreUnreachableInPolicy,
-        }, o.FilterAffectsPolicy ? predicates : [], report.Licenses?.PolicyViolations?.Count ?? 0, report.Health?.PolicyViolations?.Count ?? 0);
+        }, o.FilterAffectsPolicy ? predicates : [], report.Licenses?.PolicyViolations?.Count ?? 0, report.Health?.PolicyViolations?.Count ?? 0, managedActive);
         report.PolicyStatus = m.PolicyDecision.Status;
     }
 
@@ -63,13 +91,23 @@ public static class ReportViews
             total, visible, filters, splitKey);
 
     public static AssessmentReport Project(AssessmentReport source, List<Finding> visible, int total,
-        IReadOnlyList<string> filters, string? splitKey = null)
+        IReadOnlyList<string> filters, string? splitKey = null, List<ManagedFinding>? visibleManaged = null, int? totalManaged = null)
     {
         var r = source.ShallowClone();
         r.Metadata = source.Metadata.ShallowClone();
         r.Metadata.ReportView = Describe(total, visible.Count, filters, splitKey);
         r.Findings = visible;
         r.Metrics = MetricsCalculator.Compute(visible, total, source.Metadata.EffectiveOptions.Reachability);
+        if (source.Managed is not null)
+        {
+            r.Managed = source.Managed.ShallowClone();
+            if (visibleManaged is not null)
+            {
+                r.Managed.Findings = visibleManaged;
+                r.Managed.Metrics = ManagedMetrics.Compute(visibleManaged, totalManaged ?? visibleManaged.Count);
+            }
+        }
+
         return r;
     }
 }

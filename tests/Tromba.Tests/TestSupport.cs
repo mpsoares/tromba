@@ -27,6 +27,7 @@ internal static class TestSupport
         Delay = (_, _) => Task.CompletedTask,
         RestoreRunnerFactory = (_, _) => new FakeRestoreRunner(_ => throw new InvalidOperationException("real dotnet restore attempted in test")),
         ToolRunnerFactory = () => throw new InvalidOperationException("real fix verification tool attempted in test"),
+        ManagedScannerFactory = (_, _) => throw new InvalidOperationException("real managed scanner attempted in test"),
     };
 
     /// <summary>Scripted restore runner: the callback decides what a restore of each project does.</summary>

@@ -111,6 +111,11 @@ internal static class OrgCommand
             {
                 return await Usage(stderr, "report output options (--format, --output, --emit, --view, ...) are not accepted by org").ConfigureAwait(false);
             }
+
+            if (probe.Options.Trivy.Count > 0 || probe.Options.TrivyPath is not null)
+            {
+                return await Usage(stderr, "--trivy is not supported in org yet").ConfigureAwait(false);
+            }
         }
         catch (UsageException ex)
         {

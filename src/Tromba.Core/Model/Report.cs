@@ -157,6 +157,9 @@ public sealed class EffectiveOptions
     public List<string>? Health { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int AbandonedAfterDays { get; init; }
     public List<string>? FailOnHealth { get; init; }
+    public List<string>? Trivy { get; init; }
+    public List<string>? Images { get; init; }
+    public List<string>? ImageArchives { get; init; }
     public List<string>? Severities { get; init; }
     public string? MinSeverity { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FixableOnly { get; init; }
@@ -219,7 +222,9 @@ public sealed record PolicyDecision(string Status, string Scope, int InputFindin
 {
     // View filters may clone a finding and trim its locations. Keep the original gate membership.
     internal HashSet<(FindingPackage, FindingAdvisory)> Blockers { get; init; } = [];
+    internal HashSet<string> ManagedBlockers { get; init; } = [];
     public bool Blocks(Finding finding) => Blockers.Contains((finding.Package, finding.Advisory));
+    public bool BlocksManaged(ManagedFinding finding) => ManagedBlockers.Contains(finding.Id);
 }
 
 public sealed record ProviderEvidence(string Name, string Kind, string Status, string CheckedAt,
@@ -399,6 +404,7 @@ public sealed class AssessmentReport
     public BaselineSummary? BaselineSummary { get; set; }
     public LicenseSummary? Licenses { get; set; }
     public HealthSummary? Health { get; set; }
+    public ManagedScanSection? Managed { get; set; }
     [JsonIgnore] public IReadOnlyList<SuppressionDecision> SuppressionDecisions { get; set; } = [];
     public List<SuppressedFinding>? SuppressedFindings { get; set; }
     public List<ExpiredSuppression>? ExpiredSuppressions { get; set; }

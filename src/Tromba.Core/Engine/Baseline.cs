@@ -24,9 +24,18 @@ public sealed class BaselineException : Exception
 public sealed record BaselineFinding(string AdvisoryId, string Ecosystem, string Package, string ResolvedVersion, string Severity, IReadOnlyList<string> Projects, bool KnownExploited,
     IReadOnlyList<string>? Aliases = null);
 
+public sealed record BaselineManagedRun(string Engine, string Category, string Target, string? ResolvedTarget, string Status);
+
+public sealed record BaselineManagedFinding(string Engine, string Category, string Id, string RuleId, string Severity, string Target,
+    string? Resource = null, string? PackageType = null, string? PackageName = null, string? InstalledVersion = null);
+
+public sealed record BaselineData(List<BaselineFinding> Findings, List<BaselineManagedRun>? ManagedRuns, List<BaselineManagedFinding>? ManagedFindings);
+
 public static class Baseline
 {
-    public static List<BaselineFinding> Load(string path)
+    public static List<BaselineFinding> Load(string path) => LoadFull(path).Findings;
+
+    public static BaselineData LoadFull(string path)
     {
         ReadOnlyMemory<byte> raw;
         try
@@ -99,7 +108,67 @@ public static class Baseline
                     JsonUtil.Str(sev, "normalized"), projects, JsonUtil.Bool(ti, "knownExploited"), JsonUtil.StringArray(adv, "aliases").ToList()));
             }
 
-            return list;
+            List<BaselineManagedRun>? managedRuns = null;
+            List<BaselineManagedFinding>? managedFindings = null;
+            if (JsonUtil.TryObject(root, "managed", out var managedEl))
+            {
+                managedRuns = [];
+                if (managedEl.TryGetProperty("runs", out var runsEl) && runsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var r in runsEl.EnumerateArray())
+                    {
+                        var engine = JsonUtil.Str(r, "engine");
+                        var category = JsonUtil.Str(r, "category");
+                        var target = JsonUtil.Str(r, "target");
+                        var status = JsonUtil.Str(r, "status");
+                        if (engine.Length > 0 && category.Length > 0)
+                        {
+                            var resolvedTarget = JsonUtil.Str(r, "resolvedTarget");
+                            managedRuns.Add(new BaselineManagedRun(engine, category, target, resolvedTarget.Length > 0 ? resolvedTarget : null, status));
+                        }
+                    }
+                }
+
+                managedFindings = [];
+                if (managedEl.TryGetProperty("findings", out var mFindingsEl) && mFindingsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var mf in mFindingsEl.EnumerateArray())
+                    {
+                        var disp = JsonUtil.Str(mf, "disposition");
+                        if (string.Equals(disp, ManagedDispositions.Suppressed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var mid = JsonUtil.Str(mf, "id");
+                        var mRule = JsonUtil.Str(mf, "ruleId");
+                        if (mid.Length == 0 || mRule.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        static string? OptStr(JsonElement e, string prop)
+                        {
+                            var v = JsonUtil.Str(e, prop);
+                            return v.Length > 0 ? v : null;
+                        }
+
+                        managedFindings.Add(new BaselineManagedFinding(
+                            JsonUtil.Str(mf, "engine"),
+                            JsonUtil.Str(mf, "category"),
+                            mid,
+                            mRule,
+                            JsonUtil.Str(mf, "severity"),
+                            JsonUtil.Str(mf, "target"),
+                            OptStr(mf, "resource"),
+                            OptStr(mf, "packageType"),
+                            OptStr(mf, "packageName"),
+                            OptStr(mf, "installedVersion")));
+                    }
+                }
+            }
+
+            return new BaselineData(list, managedRuns, managedFindings);
         }
     }
 
@@ -111,6 +180,11 @@ public static class Baseline
         if (JsonUtil.TryObject(root, "metrics", out var metrics)
             && (JsonUtil.Int(metrics, "filteredOutFindings") > 0
                 || JsonUtil.Int(metrics, "displayedFindings") < JsonUtil.Int(metrics, "totalFindings"))) return false;
+
+        if (JsonUtil.TryObject(root, "managed", out var managed)
+            && JsonUtil.TryObject(managed, "metrics", out var mMetrics)
+            && (JsonUtil.Int(mMetrics, "filteredOutFindings") > 0
+                || JsonUtil.Int(mMetrics, "displayedFindings") < JsonUtil.Int(mMetrics, "totalFindings"))) return false;
 
         if (metadata.TryGetProperty("reportView", out var view))
         {
@@ -345,5 +419,173 @@ public static class Baseline
         }
 
         return projects.Select(p => prefix + p.Trim().Replace('\\', '/')).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static (string Engine, string Category, string TargetKey) ManagedScopeKey(string engine, string category, string target) =>
+        (engine.Trim().ToLowerInvariant(), category.Trim().ToLowerInvariant(),
+            ManagedCategories.IsFilesystem(category.Trim().ToLowerInvariant()) ? "" : target.Trim());
+
+    private static string DescribeManagedScope(string engine, string category, string target) =>
+        ManagedCategories.IsFilesystem(category) ? $"{engine}/{category}" : $"{engine}/{category} ({target})";
+
+    /// <summary>Returns descriptions of requested managed scopes missing complete/inapplicable evidence in the baseline.</summary>
+    public static List<string> CheckManagedComparability(IReadOnlyList<(string Engine, string Category, string Target)> requested, BaselineData baseline)
+    {
+        var missing = new List<string>();
+        var comparable = (baseline.ManagedRuns ?? [])
+            .Where(r => r.Status is ManagedRunStatuses.Complete or ManagedRunStatuses.Inapplicable)
+            .Select(r => ManagedScopeKey(r.Engine, r.Category, r.Target))
+            .ToHashSet();
+        foreach (var (engine, category, target) in requested)
+        {
+            if (!comparable.Contains(ManagedScopeKey(engine, category, target)))
+            {
+                missing.Add(DescribeManagedScope(engine, category, target));
+            }
+        }
+
+        return missing;
+    }
+
+    /// <summary>
+    /// Compares managed findings against a prior complete full baseline report. Only comparable (engine, category, target)
+    /// scopes classify findings as new/existing or confirm resolutions; new scopes, removed scopes, and failed current
+    /// runs never claim missing baseline findings were resolved.
+    /// </summary>
+    public static ManagedBaselineSummary ApplyManaged(
+        IReadOnlyList<ManagedRun> currentRuns,
+        IReadOnlyList<ManagedFinding> activeManaged,
+        IReadOnlyList<ManagedSuppressedFinding>? suppressedManaged,
+        BaselineData baseline)
+    {
+        var summary = new ManagedBaselineSummary();
+        var comparableBaselineScopes = (baseline.ManagedRuns ?? [])
+            .Where(r => r.Status is ManagedRunStatuses.Complete or ManagedRunStatuses.Inapplicable)
+            .Select(r => ManagedScopeKey(r.Engine, r.Category, r.Target))
+            .ToHashSet();
+
+        var missingFromBaseline = new List<string>();
+        var currentScopeStatus = new Dictionary<(string Engine, string Category, string TargetKey), string>();
+        var runById = new Dictionary<string, ManagedRun>(StringComparer.Ordinal);
+        foreach (var run in currentRuns)
+        {
+            runById[run.Id] = run;
+            var key = ManagedScopeKey(run.Engine, run.Category, run.Target);
+            currentScopeStatus[key] = run.Status;
+            if (!comparableBaselineScopes.Contains(key))
+            {
+                missingFromBaseline.Add(DescribeManagedScope(run.Engine, run.Category, run.Target));
+            }
+        }
+
+        if (missingFromBaseline.Count > 0)
+        {
+            summary.Comparable = false;
+            summary.IncomparableReason = baseline.ManagedRuns is null
+                ? $"baseline has no managed scan evidence for {string.Join(", ", missingFromBaseline)}"
+                : $"baseline lacks comparable managed runs for {string.Join(", ", missingFromBaseline)}";
+        }
+
+        var baselineById = (baseline.ManagedFindings ?? [])
+            .Select(f => f.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var currentActiveIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var mf in activeManaged)
+        {
+            currentActiveIds.Add(mf.Id);
+            var scope = runById.TryGetValue(mf.RunId, out var run)
+                ? ManagedScopeKey(run.Engine, run.Category, run.Target)
+                : ManagedScopeKey(mf.Engine, mf.Category, mf.Target);
+
+            if (!comparableBaselineScopes.Contains(scope))
+            {
+                mf.BaselineStatus = null;
+                continue;
+            }
+
+            if (baselineById.Contains(mf.Id))
+            {
+                mf.BaselineStatus = "existing";
+                summary.ExistingCount++;
+            }
+            else
+            {
+                mf.BaselineStatus = "new";
+                summary.NewCount++;
+            }
+        }
+
+        var suppressedIds = (suppressedManaged ?? [])
+            .Select(s => s.Finding.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var resolved = new List<ManagedResolvedFindingSummary>();
+        var suppressedCount = 0;
+        var unconfirmed = 0;
+        var unconfirmedFailed = 0;
+        var unconfirmedScopeChanged = 0;
+
+        foreach (var bf in baseline.ManagedFindings ?? [])
+        {
+            if (currentActiveIds.Contains(bf.Id))
+            {
+                continue;
+            }
+
+            if (suppressedIds.Contains(bf.Id))
+            {
+                suppressedCount++;
+                continue;
+            }
+
+            var scope = ManagedScopeKey(bf.Engine, bf.Category, bf.Target);
+            if (!currentScopeStatus.TryGetValue(scope, out var status))
+            {
+                unconfirmed++;
+                unconfirmedScopeChanged++;
+                continue;
+            }
+
+            if (status == ManagedRunStatuses.Failed)
+            {
+                unconfirmed++;
+                unconfirmedFailed++;
+                continue;
+            }
+
+            resolved.Add(new ManagedResolvedFindingSummary
+            {
+                Engine = bf.Engine,
+                Category = bf.Category,
+                RuleId = bf.RuleId,
+                Target = bf.Target,
+                Severity = bf.Severity,
+                Resource = bf.Resource,
+                PackageName = bf.PackageName,
+                InstalledVersion = bf.InstalledVersion,
+            });
+        }
+
+        resolved = resolved
+            .OrderBy(r => r.Category, StringComparer.Ordinal)
+            .ThenBy(r => r.Target, StringComparer.Ordinal)
+            .ThenBy(r => r.RuleId, StringComparer.Ordinal)
+            .ThenBy(r => r.PackageName ?? r.Resource ?? "", StringComparer.Ordinal)
+            .ToList();
+
+        summary.ResolvedCount = resolved.Count;
+        summary.ResolvedFindings = resolved.Count > 0 ? resolved : null;
+        summary.SuppressedCount = suppressedCount;
+        summary.UnconfirmedCount = unconfirmed;
+        if (unconfirmed > 0)
+        {
+            var reasons = new List<string>();
+            if (unconfirmedFailed > 0) reasons.Add($"{unconfirmedFailed} finding(s) belong to managed check(s) that failed in this scan");
+            if (unconfirmedScopeChanged > 0) reasons.Add($"{unconfirmedScopeChanged} finding(s) belong to managed scope(s) not reassessed in this scan");
+            summary.UnconfirmedReason = string.Join("; ", reasons) + " and could not be confirmed as resolved";
+        }
+
+        return summary;
     }
 }

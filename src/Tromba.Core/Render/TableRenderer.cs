@@ -103,6 +103,14 @@ public static class TableRenderer
                  + (health.PolicyViolations is { Count: > 0 } hv ? "  " + Color($"violations {hv.Count}", "1;31") : ""));
         }
 
+        if (r.Managed is { } managed)
+        {
+            var mm = managed.Metrics;
+            var ms = mm.BySeverity;
+            var runsSummary = string.Join(", ", managed.Runs.Select(x => $"{x.Engine}:{x.Category}={x.Status}"));
+            Line($"Managed:  {TerminalText.Sanitize(runsSummary)} | {mm.DisplayedFindings} finding(s) | {Sev(Severities.Critical)} {ms.Critical}  {Sev(Severities.High)} {ms.High}  {Sev(Severities.Medium)} {ms.Medium}  {Sev(Severities.Low)} {ms.Low}  {Sev(Severities.Unknown)} {ms.Unknown}");
+        }
+
         Line();
 
         var findings = r.Findings;
@@ -277,6 +285,49 @@ public static class TableRenderer
             foreach (var x in res)
             {
                 Line($"  {TerminalText.Sanitize(x.AdvisoryId)} {TerminalText.Sanitize($"{x.Ecosystem}:{x.Package}@{x.ResolvedVersion}")} [{x.Severity}]");
+            }
+        }
+
+        if (r.Managed is { } managedSec)
+        {
+            Line();
+            var mHeader = $"Managed findings ({managedSec.Findings.Count}";
+            if (managedSec.Metrics.FilteredOutFindings > 0) mHeader += $" of {managedSec.Metrics.TotalFindings}";
+            if (managedSec.SuppressedFindings is { Count: > 0 } mSup) mHeader += $", {mSup.Count} suppressed";
+            if (managedSec.ExpiredSuppressions is { Count: > 0 } mExp) mHeader += $", {mExp.Count} expired suppression(s)";
+            mHeader += "):";
+            Line(mHeader);
+            if (managedSec.BaselineSummary is { } mb)
+            {
+                var mbLine = $"  Managed baseline: {mb.NewCount} new, {mb.ExistingCount} existing, {mb.ResolvedCount} resolved";
+                if (mb.SuppressedCount > 0) mbLine += $", {mb.SuppressedCount} suppressed";
+                if (mb.UnconfirmedCount > 0) mbLine += $", {mb.UnconfirmedCount} unconfirmed";
+                if (!mb.Comparable && !string.IsNullOrEmpty(mb.IncomparableReason)) mbLine += $" (not fully comparable: {mb.IncomparableReason})";
+                Line(TerminalText.Sanitize(mbLine));
+                if (!string.IsNullOrEmpty(mb.UnconfirmedReason))
+                {
+                    Line($"  Managed baseline note: {TerminalText.Sanitize(mb.UnconfirmedReason)}");
+                }
+            }
+
+            foreach (var run in managedSec.Runs)
+            {
+                var ver = string.IsNullOrEmpty(run.EngineVersion) ? "" : " " + run.EngineVersion;
+                var detail = run.Status == ManagedRunStatuses.Failed
+                    ? $"{run.ProblemCode}: {run.ProblemMessage}"
+                    : run.CoverageNote ?? $"{run.FindingCount} finding(s)";
+                Line($"  [{run.Engine}{ver} {run.Category}] {run.Status} - {TerminalText.Sanitize(detail)}");
+            }
+
+            foreach (var mf in managedSec.Findings)
+            {
+                var loc = mf.Category == ManagedCategories.Containers && mf.PackageName is not null
+                    ? $"{mf.Target} ({mf.PackageName}@{mf.InstalledVersion}{(mf.FixedVersion is not null ? $" -> >={mf.FixedVersion}" : ", no fix")})"
+                    : mf.StartLine is { } sl
+                        ? mf.EndLine is { } el && el != sl ? $"{mf.Target}:{sl}-{el}" : $"{mf.Target}:{sl}"
+                        : mf.Target;
+                var tag = mf.BaselineStatus is not null ? $" [{mf.BaselineStatus}]" : "";
+                Line($"  {Sev(mf.Severity)}  [{mf.Category}]{tag} {TerminalText.Sanitize(mf.RuleId)}  {TerminalText.Sanitize(loc)}  {TerminalText.Sanitize(mf.Title)}");
             }
         }
 

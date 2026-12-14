@@ -37,6 +37,20 @@ public sealed class ScanOptions
     public int AbandonedAfterDays { get; set; } = global::Tromba.Health.PackageHealth.DefaultAbandonedAfterDays;
     /// <summary>Health kinds that fail the policy (--fail-on-health).</summary>
     public List<string> FailOnHealth { get; set; } = [];
+    /// <summary>Explicitly selected managed Trivy categories (--trivy): secrets, iac, containers.</summary>
+    public List<string> Trivy { get; set; } = [];
+    /// <summary>Caller-supplied remote OCI image references (--image); requires --trivy containers.</summary>
+    public List<string> Images { get; set; } = [];
+    /// <summary>Caller-supplied local OCI image tar archives (--image-tar); requires --trivy containers.</summary>
+    public List<string> ImageArchives { get; set; } = [];
+    /// <summary>Caller-supplied absolute path to the Trivy executable (--trivy-path); never read from repo config.</summary>
+    public string? TrivyPath { get; set; }
+    /// <summary>Categories required by repository config (integrations.trivy.required); validates selection, never grants execution.</summary>
+    public List<string> RequiredTrivy { get; set; } = [];
+    /// <summary>Typed managed suppressions from integrations.trivy.suppressions.</summary>
+    public List<Config.ManagedSuppressionRule> ManagedSuppressions { get; set; } = [];
+    /// <summary>False for non-assessment commands like fix so integrations.trivy.required never blocks native fix workflows.</summary>
+    public bool EnforceRequiredManaged { get; set; } = true;
     public string Ecosystem { get; set; } = "all";
     public List<string> Sources { get; set; } = [];
     /// <summary>kev | epss, in request order.</summary>
@@ -125,6 +139,9 @@ public sealed class ScanOptions
         Health = Health.Count > 0 ? [.. Health] : null,
         AbandonedAfterDays = Health.Contains(HealthKinds.Abandoned) ? AbandonedAfterDays : 0,
         FailOnHealth = FailOnHealth.Count > 0 ? [.. FailOnHealth] : null,
+        Trivy = Trivy.Count > 0 ? [.. Trivy] : null,
+        Images = Images.Count > 0 ? [.. Images] : null,
+        ImageArchives = ImageArchives.Count > 0 ? [.. ImageArchives] : null,
         ConfigPath = ConfigPath,
         FailOnKev = FailOnKev,
         FailOnEpss = FailOnEpss,
