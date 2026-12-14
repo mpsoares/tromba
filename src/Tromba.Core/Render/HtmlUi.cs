@@ -24,6 +24,12 @@ internal static class HtmlUi
         "Permissive" => "data-filter='tier' data-value='permissive'",
         "Weak Copyleft" => "data-filter='tier' data-value='weak-copyleft'",
         "Strong Copyleft" => "data-filter='tier' data-value='strong-copyleft'",
+        "Proprietary" => "data-filter='tier' data-value='proprietary'",
+        "Curated" => "data-filter='curation' data-value='curated'",
+        "Conflicts" => "data-filter='curation' data-value='conflict'",
+        "Review overdue" => "data-filter='curation' data-value='overdue'",
+        "Expired overrides" => "data-filter='curation' data-value='expired'",
+        "Unresolved" => "data-filter='resolution' data-value='unresolved'",
         "Unknown" => "data-filter='tier' data-value='unknown'",
         "Violations" => "data-filter='status' data-value='violation'",
         "Exceptions" => "data-filter='status' data-value='excepted'",
@@ -104,6 +110,11 @@ internal static class HtmlUi
         }
         .section {margin:16px 0;border:1px solid #dbe3ee;border-radius:8px;background:white}
         summary {cursor:pointer;padding:12px 14px;font-weight:650;font-size:15px;color:#0f2744;background:#f4f7fb;border-radius:7px}
+        .curation {max-width:225px;margin-top:5px}
+        .curation summary {font-size:12px;padding:5px 7px}
+        .curation dl {width:190px;max-width:100%;margin:4px 0;padding:0 6px;overflow-wrap:anywhere}
+        .curation dt {font-weight:600;color:#475569;margin-top:6px}
+        .curation dd {margin:0}
         summary:hover {background:#e8f1fc}
         :focus-visible {outline:3px solid #1565c0;outline-offset:2px}
         .section-body {padding:10px;overflow-x:auto}

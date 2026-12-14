@@ -279,6 +279,7 @@ public static class ScanPipeline
         {
             var ignoreDevLic = opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly);
             report.Licenses = LicenseInventory.Build(disc.Occurrences, opts.FailOnLicense, ignoreDevLic, opts.LicenseConfig, opts.DenyLicenses, opts.AllowLicenses, deps.Clock());
+            warnings.AddRange(report.Licenses.CurationDiagnostics ?? []);
             if (report.Licenses.ExpiredExceptions is { } expiredLic)
             {
                 warnings.AddRange(expiredLic.Select(e => e.Message));

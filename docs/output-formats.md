@@ -24,7 +24,7 @@ tromba scan . --format <fmt> [--report-scope current|full] [--output <file>] [--
 
 ## HTML reports
 
-Generate findings and suppression reports from one scan, or request just the register. Use the separate [licenses command](licenses.md) for compliance reports.
+Generate findings and suppression reports from one scan, or request just the register. Use the separate [licenses command](licenses.md) for compliance reports. The [curation guide](licenses.md#reading-the-audit) describes the proprietary tier, evidence and policy statuses. CycloneDX components with matching rules include `tromba:license-source`, `tromba:license-detected` and `tromba:license-curation` properties.
 
 ```sh
 tromba scan . --format html --output findings.html --emit suppressions-html=suppressions.html --html-interactive

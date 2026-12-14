@@ -107,7 +107,9 @@ public static class HtmlRenderer
             var lt = lic.ByTier;
             b.A("<div style=\"background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;\">")
                 .A($"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">License Inventory ({lic.TotalPackages} packages)</h3>")
-                .A($"<div style=\"font-size:12px;color:#334155;\">Permissive: <strong>{lt.Permissive}</strong> &nbsp;|&nbsp; Weak-Copyleft: <strong>{lt.WeakCopyleft}</strong> &nbsp;|&nbsp; Strong-Copyleft: <strong>{lt.StrongCopyleft}</strong> &nbsp;|&nbsp; Unknown: <strong>{lt.Unknown}</strong></div>");
+                .A($"<div style=\"font-size:12px;color:#334155;\">Permissive: <strong>{lt.Permissive}</strong> &nbsp;|&nbsp; Weak-Copyleft: <strong>{lt.WeakCopyleft}</strong> &nbsp;|&nbsp; Strong-Copyleft: <strong>{lt.StrongCopyleft}</strong> &nbsp;|&nbsp; Proprietary: <strong>{lt.Proprietary}</strong> &nbsp;|&nbsp; Unknown: <strong>{lt.Unknown}</strong></div>");
+            foreach (var p in lic.Packages.Where(p => p.Curation is not null))
+                b.A($"<details><summary>{Html(p.Name)}@{Html(p.ResolvedVersion)} ({Html(p.Curation!.Status)})</summary>{Html(LicenseReportRenderer.AuditText(p))}</details>");
             if (lic.PolicyViolations is { Count: > 0 } viol)
             {
                 b.A($"<div style=\"margin-top:8px;color:#991b1b;font-size:12px;\"><strong>License Policy Violations ({viol.Count}):</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;\">");

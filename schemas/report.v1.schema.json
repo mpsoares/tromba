@@ -308,7 +308,7 @@
               "resolvedVersion": { "type": "string" },
               "localAlias": { "type": "string" },
               "license": { "type": "string" },
-              "licenseTier": { "type": "string", "enum": ["permissive", "weak-copyleft", "strong-copyleft", "unknown"] }
+              "licenseTier": { "type": "string", "enum": ["permissive", "weak-copyleft", "strong-copyleft", "proprietary", "unknown"] }
             }
           },
           "locations": {
@@ -461,6 +461,7 @@
           "properties": {
             "permissive": { "type": "integer" },
             "weakCopyleft": { "type": "integer" },
+            "proprietary": { "type": "integer" },
             "strongCopyleft": { "type": "integer" },
             "unknown": { "type": "integer" }
           }
@@ -475,7 +476,7 @@
               "package": { "type": "string" },
               "resolvedVersion": { "type": "string" },
               "license": { "type": "string" },
-              "tier": { "type": "string", "enum": ["permissive", "weak-copyleft", "strong-copyleft", "unknown"] },
+              "tier": { "type": "string", "enum": ["permissive", "weak-copyleft", "strong-copyleft", "proprietary", "unknown"] },
               "projects": { "type": "array", "items": { "type": "string" } },
               "rule": { "type": "string", "enum": ["deny-license", "fail-on-tier"] },
               "matchedLicense": { "type": "string" },
@@ -497,7 +498,27 @@
             }
           }
         },
-        "packages": { "type": "array", "items": { "type": "object" } }
+        "curationDiagnostics": { "type": "array", "items": { "type": "string" } },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tier": { "enum": ["permissive", "weak-copyleft", "strong-copyleft", "proprietary", "unknown"] },
+              "curation": {
+                "type": "object", "required": ["detectedLicense", "status"],
+                "properties": {
+                  "detectedLicense": { "type": "string" }, "detectedSource": { "type": "string" },
+                  "status": { "enum": ["curated", "conflict", "preserved", "expired", "overdue"] },
+                  "package": { "type": "string" }, "version": { "type": "string" }, "catalog": { "type": "string" },
+                  "reason": { "type": "string" }, "author": { "type": "string" }, "reference": { "type": "string" },
+                  "reviewBy": { "type": "string" }, "expires": { "type": "string" },
+                  "when": { "type": "string" }, "replacement": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "health": {

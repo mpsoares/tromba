@@ -10,6 +10,7 @@ public static class LicenseTiers
     public const string Permissive = "permissive";
     public const string WeakCopyleft = "weak-copyleft";
     public const string StrongCopyleft = "strong-copyleft";
+    public const string Proprietary = "proprietary";
     public const string Unknown = "unknown";
 
     public static bool IsKnownSpdxId(string id) => !string.IsNullOrWhiteSpace(id) && Builtin.ContainsKey(id.Trim().ToUpperInvariant());
@@ -42,7 +43,7 @@ public static class LicenseTiers
         ["OSL-3.0"] = StrongCopyleft, ["CPAL-1.0"] = StrongCopyleft, ["SLEEPYCAT"] = StrongCopyleft,
     };
 
-    public static bool IsValid(string t) => t is Permissive or WeakCopyleft or StrongCopyleft or Unknown;
+    public static bool IsValid(string t) => t is Permissive or WeakCopyleft or StrongCopyleft or Proprietary or Unknown;
 
     /// <summary>Parses a comma-separated tier list (case-insensitive, empty items skipped); at least one tier is required.</summary>
     public static List<string> ParseList(string raw, string what, Func<string, Exception> error)
@@ -58,7 +59,7 @@ public static class LicenseTiers
 
             if (!IsValid(v))
             {
-                throw error($"invalid {what} tier \"{v}\"; expected comma-separated list of: permissive, weak-copyleft, strong-copyleft, unknown");
+                throw error($"invalid {what} tier \"{v}\"; expected comma-separated list of: permissive, weak-copyleft, strong-copyleft, proprietary, unknown");
             }
 
             if (!outList.Contains(v, StringComparer.Ordinal))
@@ -67,14 +68,14 @@ public static class LicenseTiers
             }
         }
 
-        return outList.Count > 0 ? outList : throw error($"{what} requires at least one tier (permissive, weak-copyleft, strong-copyleft, unknown)");
+        return outList.Count > 0 ? outList : throw error($"{what} requires at least one tier (permissive, weak-copyleft, strong-copyleft, proprietary, unknown)");
     }
 
     /// <summary>Lower = more permissive (OR picks the minimum).</summary>
-    private static int PermissiveRank(string t) => t switch { Permissive => 1, WeakCopyleft => 2, StrongCopyleft => 3, _ => 4 };
+    private static int PermissiveRank(string t) => t switch { Permissive => 1, WeakCopyleft => 2, StrongCopyleft => 3, Proprietary => 4, _ => 5 };
 
     /// <summary>Higher = more restrictive (AND picks the maximum; unknown ranks below strong copyleft).</summary>
-    public static int RestrictiveRank(string t) => t switch { Permissive => 1, WeakCopyleft => 2, StrongCopyleft => 4, _ => 3 };
+    public static int RestrictiveRank(string t) => t switch { Permissive => 1, WeakCopyleft => 2, StrongCopyleft => 5, Proprietary => 4, _ => 3 };
 
     /// <summary>
     /// SPDX expression → tier. OR takes the most permissive branch, AND the most restrictive, WITH classifies the base
@@ -136,7 +137,7 @@ public static class LicenseTiers
         return overrides.TryGetValue(canon, out o) && IsValid(o) ? o : Builtin.GetValueOrDefault(canon, Unknown);
     }
 
-    internal static bool IsUnknownMarker(string clean) =>
+    public static bool IsUnknownMarker(string clean) =>
         clean.Length == 0 || clean.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) || clean.Equals("UNLICENSED", StringComparison.OrdinalIgnoreCase)
         || clean.StartsWith("SEE LICENSE", StringComparison.OrdinalIgnoreCase);
 
@@ -294,6 +295,9 @@ public static class LicenseTiers
 
 public static class LicenseInventory
 {
+    internal static (string, string, string) Identity(string ecosystem, string name, string version) =>
+        (ecosystem, Ecosystems.IsCaseInsensitive(ecosystem) ? name.ToUpperInvariant() : name, version);
+
     /// <summary>
     /// Annotates occurrences with License/LicenseTier (in place) and builds the deduplicated inventory plus license policy
     /// violations (<see cref="LicensePolicy"/>). Packages with an active <c>licenses.allow</c> exception never violate; expired
@@ -305,7 +309,9 @@ public static class LicenseInventory
     {
         var overrides = (cfg?.Tiers ?? []).ToDictionary(t => t.Key.Trim().ToUpperInvariant(), t => t.Value.Trim().ToLowerInvariant(), StringComparer.Ordinal);
         var policy = new LicensePolicy(failOnTiers, denyLicenses ?? cfg?.DenyLicenses ?? [], allowLicenses ?? cfg?.AllowLicenses ?? [], overrides);
-        var (allow, expired) = SplitExpired(cfg?.Allow ?? [], now ?? DateTimeOffset.UtcNow);
+        var instant = now ?? DateTimeOffset.UtcNow;
+        var (allow, expired) = SplitExpired(cfg?.Allow ?? [], instant);
+        var curator = new LicenseCurationEngine(cfg?.Overrides ?? [], instant);
         var detailsCache = new Dictionary<string, PackageLicenseDetails?>(StringComparer.Ordinal);
         var agg = new Dictionary<(string, string, string), (LicenseInventoryItemBuilder B, HashSet<string> Projects)>();
         var order = new List<(string, string, string)>();
@@ -313,6 +319,7 @@ public static class LicenseInventory
         foreach (var o in occurrences)
         {
             var details = new PackageLicenseDetails();
+            PackageLicenseDetails? conflictingLocal = null;
             if (!string.IsNullOrWhiteSpace(o.RawLicense))
             {
                 details.License = o.RawLicense.Trim();
@@ -338,7 +345,13 @@ public static class LicenseInventory
                     detailsCache[key] = npmDetails = LocalPackageMetadataReader.ReadNpmPackageDir(dirs, o.ResolvedVersion);
                 }
 
-                details.MergeFrom(npmDetails);
+                // Keep bundled texts under their own declaration when the lockfile disagrees.
+                if (npmDetails?.License is { } local && !LicenseTiers.IsUnknownMarker(local)
+                    && details.License is { } locked && !LicenseTiers.IsUnknownMarker(locked)
+                    && !locked.Equals(local, StringComparison.OrdinalIgnoreCase))
+                    conflictingLocal = npmDetails;
+                else
+                    details.MergeFrom(npmDetails);
             }
 
             if (registryMeta is not null
@@ -361,27 +374,20 @@ public static class LicenseInventory
                 }
             }
 
-            var license = string.IsNullOrWhiteSpace(details.License) ? "UNKNOWN" : details.License.Trim();
-            var tier = LicenseTiers.Classify(license, overrides);
-            o.License = license;
-            o.LicenseTier = tier;
-
-            var k = (o.Ecosystem, o.Name, o.ResolvedVersion);
+            var k = Identity(o.Ecosystem, o.Name, o.ResolvedVersion);
             if (!agg.TryGetValue(k, out var a))
             {
                 var rule = MatchAllow(o.Ecosystem, o.Name, allow);
-                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, license, tier, o.DependencyContext, rule, details), new HashSet<string>(StringComparer.Ordinal));
+                a = (new LicenseInventoryItemBuilder(o.Ecosystem, o.Name, o.ResolvedVersion, o.DependencyContext, rule), new HashSet<string>(StringComparer.Ordinal));
                 agg[k] = a;
                 order.Add(k);
             }
 
             var b = a.B;
-            b.Details.MergeFrom(details);
-            if (b.License == "UNKNOWN" && license != "UNKNOWN")
-            {
-                b.License = license;
-                b.Tier = tier;
-            }
+            b.Record(details);
+            if (conflictingLocal is not null) b.Record(conflictingLocal);
+            o.License = details.License is { } declaration && !LicenseTiers.IsUnknownMarker(declaration) ? declaration : null;
+            b.Occurrences.Add(o);
 
             if (o.DependencyContext == DependencyRelationships.Direct) b.Relationship = DependencyRelationships.Direct;
             if (o.IsDev is { } dev)
@@ -411,11 +417,11 @@ public static class LicenseInventory
             if (o.ProjectPath.Length > 0) a.Projects.Add(o.ProjectPath);
         }
 
-        var items = order.Select(k => agg[k]).Select(a => a.B.Build(a.Projects.Order(StringComparer.Ordinal).ToList()))
+        var items = order.Select(k => agg[k]).Select(a => a.B.Build(a.Projects.Order(StringComparer.Ordinal).ToList(), curator, overrides, policy))
             .OrderByDescending(i => LicenseTiers.RestrictiveRank(i.Tier)).ThenBy(i => i.Ecosystem, StringComparer.Ordinal)
             .ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.ResolvedVersion, StringComparer.Ordinal).ToList();
 
-        var summary = new LicenseSummary { Packages = items, TotalPackages = items.Count, ExpiredExceptions = expired.Count > 0 ? expired : null };
+        var summary = new LicenseSummary { CurationDiagnostics = curator.Diagnostics(), Packages = items, TotalPackages = items.Count, ExpiredExceptions = expired.Count > 0 ? expired : null };
         var violations = new List<LicenseViolation>();
         foreach (var i in items)
         {
@@ -424,6 +430,7 @@ public static class LicenseInventory
                 case LicenseTiers.Permissive: summary.ByTier.Permissive++; break;
                 case LicenseTiers.WeakCopyleft: summary.ByTier.WeakCopyleft++; break;
                 case LicenseTiers.StrongCopyleft: summary.ByTier.StrongCopyleft++; break;
+                case LicenseTiers.Proprietary: summary.ByTier.Proprietary++; break;
                 default: summary.ByTier.Unknown++; break;
             }
 
@@ -499,10 +506,11 @@ public static class LicenseInventory
         return null;
     }
 
-    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string license, string tier, string relationship, LicenseAllowRule? rule, PackageLicenseDetails details)
+    private sealed class LicenseInventoryItemBuilder(string eco, string name, string version, string relationship, LicenseAllowRule? rule)
     {
-        public string License { get; set; } = license;
-        public string Tier { get; set; } = tier;
+        public List<PackageOccurrence> Occurrences { get; } = [];
+        private readonly Dictionary<string, PackageLicenseDetails> _declarations = new(StringComparer.OrdinalIgnoreCase);
+        private readonly PackageLicenseDetails _unresolved = new();
         public string Relationship { get; set; } = relationship;
         public bool HasDev { get; set; }
         public bool AllDev { get; set; } = true;
@@ -510,37 +518,81 @@ public static class LicenseInventory
         public bool AllOptional { get; set; } = true;
         public List<LicenseLocation>? Locations { get; set; }
         public bool AllTest { get; set; } = true;
-        public PackageLicenseDetails Details { get; } = details;
-
-        public LicenseInventoryItem Build(List<string> projects)
+        public void Record(PackageLicenseDetails details)
         {
-            var obligations = LicenseObligations.For(License, Tier);
+            if (details.License is not { } id || LicenseTiers.IsUnknownMarker(id))
+            {
+                _unresolved.MergeFrom(details);
+                return;
+            }
+
+            // Do not mix license files, attribution or URLs across conflicting declarations.
+            if (!_declarations.TryGetValue(id, out var evidence))
+                _declarations[id] = evidence = new PackageLicenseDetails();
+            evidence.MergeFrom(details);
+        }
+
+        public LicenseInventoryItem Build(List<string> projects, LicenseCurationEngine curator, IReadOnlyDictionary<string, string> tiers, LicensePolicy policy)
+        {
+            var details = _unresolved;
+            List<LicenseEvidence>? additional = null;
+            if (_declarations.Count == 1)
+            {
+                details = _declarations.Values.First();
+                details.MergeFrom(_unresolved);
+            }
+            else if (_declarations.Count > 1)
+            {
+                // A permissive declaration in one project must never hide a violation in another.
+                var selected = _declarations.Keys.OrderByDescending(id => policy.Evaluate(id).Violates)
+                    .ThenByDescending(id => LicenseTiers.RestrictiveRank(LicenseTiers.Classify(id, tiers)))
+                    .ThenBy(id => id, StringComparer.Ordinal).First();
+                details = _declarations[selected];
+                curator.ReportDisagreement(eco, name, version, _declarations.Keys, selected);
+                additional = _declarations.Where(pair => pair.Key != selected).OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => new LicenseEvidence(pair.Key, pair.Value.LicenseText, pair.Value.NoticeText)).ToList();
+                if (_unresolved.LicenseText is not null || _unresolved.NoticeText is not null)
+                    additional.Add(new(_unresolved.License ?? "UNKNOWN", _unresolved.LicenseText, _unresolved.NoticeText));
+            }
+            var detected = string.IsNullOrWhiteSpace(details.License) ? "UNKNOWN" : details.License.Trim();
+            var decision = curator.Resolve(eco, name, version, detected, details.LicenseSource);
+            var applied = decision?.Status == "curated";
+            var effective = applied ? decision!.Replacement! : detected;
+            var tier = LicenseTiers.Classify(effective, tiers);
+            foreach (var occurrence in Occurrences)
+            {
+                occurrence.License ??= effective;
+                occurrence.LicenseTier = occurrence.License == effective ? tier : LicenseTiers.Classify(occurrence.License, tiers);
+            }
+            var obligations = LicenseObligations.For(effective, tier, tiers);
             return new()
             {
                 Ecosystem = eco,
                 Name = name,
                 ResolvedVersion = version,
-                License = License,
-                Tier = Tier,
+                License = effective,
+                Tier = tier,
+                Curation = decision,
                 Relationship = Relationship,
                 IsDev = HasDev ? AllDev : null,
                 IsOptional = HasOptional ? AllOptional : null,
                 Locations = Locations?.Distinct().ToList() ?? [],
                 IsTestOnly = projects.Count > 0 && AllTest,
                 Projects = projects.Count > 0 ? projects : null,
-                Authors = Details.Authors,
-                Copyright = Details.Copyright,
-                ProjectUrl = Details.ProjectUrl,
-                RepositoryUrl = Details.RepositoryUrl,
-                LicenseUrl = Details.LicenseUrl,
-                LicenseSource = License == "UNKNOWN" ? null : Details.LicenseSource,
+                Authors = details.Authors,
+                Copyright = details.Copyright,
+                ProjectUrl = details.ProjectUrl,
+                RepositoryUrl = details.RepositoryUrl,
+                LicenseUrl = details.LicenseUrl,
+                LicenseSource = applied ? "config" : details.LicenseSource,
+                AdditionalEvidence = additional ?? [],
                 Obligations = obligations.Count > 0 ? obligations : null,
                 Allowed = rule is not null,
                 AllowReason = string.IsNullOrWhiteSpace(rule?.Reason) ? null : rule.Reason.Trim(),
                 AllowAuthor = string.IsNullOrWhiteSpace(rule?.Author) ? null : rule.Author.Trim(),
                 AllowExpires = string.IsNullOrWhiteSpace(rule?.Expires) ? null : rule.Expires.Trim(),
-                LicenseText = Details.LicenseText,
-                NoticeText = Details.NoticeText,
+                LicenseText = details.LicenseText,
+                NoticeText = details.NoticeText,
             };
         }
     }
@@ -571,6 +623,9 @@ public sealed class LicensePolicy
     public LicensePolicy(IEnumerable<string> failOnTiers, IEnumerable<string> denyLicenses, IEnumerable<string> allowLicenses, IReadOnlyDictionary<string, string>? overrides = null)
     {
         _failTiers = failOnTiers.Select(t => t.Trim().ToLowerInvariant()).Where(LicenseTiers.IsValid).ToHashSet(StringComparer.Ordinal);
+        // A fail-on list covering all original tiers implements an explicit allow-list.
+        if (_failTiers.IsSupersetOf([LicenseTiers.Permissive, LicenseTiers.WeakCopyleft, LicenseTiers.StrongCopyleft, LicenseTiers.Unknown]))
+            _failTiers.Add(LicenseTiers.Proprietary);
         _deny = denyLicenses.Where(d => !string.IsNullOrWhiteSpace(d)).Select(Canon).ToHashSet(StringComparer.Ordinal);
         _allow = allowLicenses.Where(d => !string.IsNullOrWhiteSpace(d)).Select(Canon).ToHashSet(StringComparer.Ordinal);
         _overrides = overrides ?? new Dictionary<string, string>(StringComparer.Ordinal);

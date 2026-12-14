@@ -246,7 +246,7 @@ public sealed class HtmlAuditTests
     }
 
     [Fact]
-    public void Dev_packages_excluded_from_policy_are_not_reported_compliant_in_html_only()
+    public void Dev_packages_excluded_from_policy_are_not_reported_compliant_in_any_export()
     {
         var summary = LicenseInventory.Build([Occurrence("prod", "app", "direct", false), Occurrence("tool", "app", "direct", true)],
             ["strong-copyleft"], true, null, captureLocations: true);
@@ -256,7 +256,8 @@ public sealed class HtmlAuditTests
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "data-status='excluded'"));
         Assert.Contains("excluded (dev)", html, StringComparison.Ordinal);
         var csv = LicenseReportRenderer.Render(report, "csv");
-        Assert.Equal(2, csv.Split('\n').Count(line => line.Contains(",compliant,", StringComparison.Ordinal)));
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(LicenseReportRenderer.Render(report, "json"), "\"policyStatus\":\\s*\"compliant\"").Count);
+        Assert.Equal(1, csv.Split('\n').Count(line => line.Contains(",compliant,", StringComparison.Ordinal)));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(LicenseReportRenderer.Render(report, "json"), "\"policyStatus\":\\s*\"compliant\""));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(LicenseReportRenderer.Render(report, "json"), "\"policyStatus\":\\s*\"excluded\""));
     }
 }

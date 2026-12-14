@@ -88,6 +88,8 @@ public sealed class HealthConfig
 
 public sealed class LicenseConfig
 {
+    public string? OverridesFile { get; set; }
+    public List<LicenseOverride> Overrides { get; set; } = [];
     public bool? Enabled { get; set; }
     public List<string>? FailOn { get; set; }
     /// <summary>SPDX id → tier overrides, in file order.</summary>
@@ -107,7 +109,7 @@ public sealed class RepoConfig
     public const string SchemaUrl = "https://raw.githubusercontent.com/mpsoares/tromba/main/schemas/config.v1.schema.json";
     public const string SchemaHeader = "# yaml-language-server: $schema=" + SchemaUrl;
 
-    public static readonly string[] LicenseTiers = ["permissive", "weak-copyleft", "strong-copyleft", "unknown"];
+    public static readonly string[] LicenseTiers = ["permissive", "weak-copyleft", "strong-copyleft", "proprietary", "unknown"];
 
     public string? Ecosystem { get; set; }
     public List<string>? Sources { get; set; }
@@ -188,14 +190,42 @@ public sealed class RepoConfig
 
         try
         {
-            var cfg = Parse(text);
-            cfg.Validate();
-            return cfg;
+            return ParseFile(text, path);
         }
         catch (Exception ex) when (ex is YamlException or ConfigException)
         {
             throw new ConfigException($"invalid config \"{path}\": {ex.Message}", ex);
         }
+    }
+
+    public static RepoConfig ParseFile(string text, string path)
+    {
+        var cfg = Parse(text);
+        cfg.Validate();
+        if (cfg.Licenses.OverridesFile is { } file)
+        {
+            try
+            {
+                var catalogPath = LicenseOverride.CatalogPath(path, file);
+                var yaml = new System.Text.UTF8Encoding(false, true).GetString(FileUtil.ReadStripped(catalogPath).Span);
+                var root = YamlParser.Parse(yaml) ?? throw new ConfigException("empty catalog");
+                var reader = new Reader();
+                foreach (var (key, node) in reader.Map(root, "catalog"))
+                    if (key is not ("tiers" or "overrides")) throw reader.Unknown(node, "catalog", key);
+
+                var shared = ReadLicenses(reader, root);
+                new RepoConfig { Licenses = shared }.Validate();
+                var tiers = (shared.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase);
+                foreach (var t in cfg.Licenses.Tiers ?? []) tiers[t.Key.Trim()] = t.Value;
+                cfg.Licenses.Tiers = tiers.ToList();
+                cfg.Licenses.Overrides.AddRange(shared.Overrides.Select(o => o with { Catalog = file }));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or ConfigException or YamlException)
+            {
+                throw new ConfigException($"licenses.overrides_file '{file}': {ex.Message}", ex);
+            }
+        }
+        return cfg;
     }
 
     public static RepoConfig Parse(string text)
@@ -379,6 +409,22 @@ public sealed class RepoConfig
                 case "fail_on": l.FailOn = r.StrList(v, path); break;
                 case "deny_licenses": l.DenyLicenses = r.StrList(v, path); break;
                 case "allow_licenses": l.AllowLicenses = r.StrList(v, path); break;
+                case "overrides_file": l.OverridesFile = r.Str(v, path)?.Trim() ?? ""; break;
+                case "overrides":
+                    foreach (var item in r.Seq(v, path))
+                    {
+                        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var (name, value) in r.Map(item, path))
+                        {
+                            if (name is not ("package" or "license" or "version" or "when" or "reason" or "author" or "reference" or "review_by" or "expires"))
+                                throw r.Unknown(value, path, name);
+                            fields[name] = r.Str(value, path + "." + name)?.Trim() ?? "";
+                        }
+                        string? Get(string name) => fields.GetValueOrDefault(name);
+                        l.Overrides.Add(new LicenseOverride(Get("package") ?? "", Get("license") ?? "", Get("reason") ?? "",
+                            Get("version"), Get("when") ?? "unknown-only", Get("author"), Get("reference"), Get("review_by"), Get("expires")));
+                    }
+                    break;
                 case "tiers":
                     l.Tiers = r.Map(v, path).Select(e => new KeyValuePair<string, string>(e.Key, r.Str(e.Value, path + "." + e.Key) ?? "")).ToList();
                     break;
@@ -557,7 +603,7 @@ public sealed class RepoConfig
             {
                 if (!LicenseTiers.Contains(part.ToLowerInvariant(), StringComparer.Ordinal))
                 {
-                    throw E($"licenses.fail_on[{i}] \"{Licenses.FailOn[i]}\": expected permissive, weak-copyleft, strong-copyleft, or unknown");
+                    throw E($"licenses.fail_on[{i}] \"{Licenses.FailOn[i]}\": expected permissive, weak-copyleft, strong-copyleft, proprietary, or unknown");
                 }
             }
         }
@@ -568,6 +614,9 @@ public sealed class RepoConfig
             {
                 throw E($"licenses.allow[{i}].package is required");
             }
+
+            if (Licenses.Allow[i].Package.IndexOfAny(['*', '?']) >= 0)
+                throw E($"licenses.allow[{i}].package must be exact. Use licenses.overrides for metadata patterns.");
 
             if (Licenses.Allow[i].Expires is { } exp && !IsDate(exp.Trim()))
             {
@@ -597,8 +646,12 @@ public sealed class RepoConfig
             }
         }
 
+        if (Licenses.OverridesFile is { } file) LicenseOverride.ValidatePath(file);
+        for (var i = 0; i < Licenses.Overrides.Count; i++) Licenses.Overrides[i].Validate(i);
+        var tierKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, tier) in Licenses.Tiers ?? [])
         {
+            if (!tierKeys.Add(id.Trim())) throw E($"duplicate licenses.tiers entry for {id}");
             if (id.Trim().Length == 0)
             {
                 throw E("licenses.tiers cannot contain an empty SPDX identifier");
@@ -606,7 +659,7 @@ public sealed class RepoConfig
 
             if (!LicenseTiers.Contains(tier.Trim().ToLowerInvariant(), StringComparer.Ordinal))
             {
-                throw E($"invalid licenses.tiers[\"{id}\"] = \"{tier}\" (expected permissive, weak-copyleft, strong-copyleft, or unknown)");
+                throw E($"invalid licenses.tiers[\"{id}\"] = \"{tier}\" (expected permissive, weak-copyleft, strong-copyleft, proprietary, or unknown)");
             }
         }
     }

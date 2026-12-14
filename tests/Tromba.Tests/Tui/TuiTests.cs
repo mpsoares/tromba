@@ -263,7 +263,7 @@ public sealed partial class TuiTests
         Assert.True(all > 0);
         app.HandleKey(C('l')); // strong-copyleft
         Assert.All(app.VisibleLicenses(), l => Assert.Equal("strong-copyleft", l.Tier));
-        for (var i = 0; i < 4; i++)
+        for (var i = 1; i < TuiApp.LicenseTierFilters.Length; i++)
         {
             app.HandleKey(C('l'));
         }

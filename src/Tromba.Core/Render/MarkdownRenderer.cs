@@ -462,10 +462,12 @@ public static class MarkdownRenderer
         var t = lic.ByTier;
         var viol = lic.PolicyViolations ?? [];
         b.L($"## License Inventory ({lic.TotalPackages} packages)").L();
+        foreach (var p in lic.Packages.Where(p => p.Curation is not null))
+            b.L($"- {Md(p.Name)}@{Md(p.ResolvedVersion)} {Md(LicenseReportRenderer.AuditText(p))}").L();
         if (table)
         {
-            b.L("| Permissive | Weak-Copyleft | Strong-Copyleft | Unknown | Policy Violations |\n| ---: | ---: | ---: | ---: | ---: |");
-            b.L($"| {t.Permissive} | {t.WeakCopyleft} | {t.StrongCopyleft} | {t.Unknown} | {viol.Count} |").L();
+            b.L("| Permissive | Weak-Copyleft | Strong-Copyleft | Proprietary | Unknown | Policy Violations |\n| ---: | ---: | ---: | ---: | ---: | ---: |");
+            b.L($"| {t.Permissive} | {t.WeakCopyleft} | {t.StrongCopyleft} | {t.Proprietary} | {t.Unknown} | {viol.Count} |").L();
             if (viol.Count > 0)
             {
                 b.L("| Tier | Ecosystem | Package | Version | License | Rule | Reason |\n| --- | --- | --- | --- | --- | --- | --- |");
@@ -477,7 +479,7 @@ public static class MarkdownRenderer
             return;
         }
 
-        b.L($"- Permissive: `{t.Permissive}` | Weak-Copyleft: `{t.WeakCopyleft}` | Strong-Copyleft: `{t.StrongCopyleft}` | Unknown: `{t.Unknown}`");
+        b.L($"- Permissive: `{t.Permissive}` | Weak-Copyleft: `{t.WeakCopyleft}` | Strong-Copyleft: `{t.StrongCopyleft}` | Proprietary: `{t.Proprietary}` | Unknown: `{t.Unknown}`");
         if (viol.Count > 0)
         {
             b.L($"- **License Policy Violations ({viol.Count}):**");

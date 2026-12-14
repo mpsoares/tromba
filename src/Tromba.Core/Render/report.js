@@ -9,6 +9,7 @@
         status: 'Status', severity: 'Severity', ecosystem: 'Ecosystem', project: 'Project',
         relationship: 'Relationship', environment: 'Environment', fix: 'Fix', kev: 'KEV',
         reachability: 'Reachability', baseline: 'Baseline', policy: 'Policy', change: 'Upgrade',
+        resolution: 'Metadata', source: 'License source', curation: 'Curation', curator: 'Override author', review: 'Review by',
         license: 'License', tier: 'Risk tier', identified: 'Identification', author: 'Author',
         kind: 'Decision', expiry: 'Expiry', scope: 'Scope', attribution: 'Attribution'
     };

@@ -118,8 +118,47 @@ public static class LicenseReportRenderer
     {
         if (viols.ContainsKey((p.Ecosystem, p.Name, p.ResolvedVersion))) return "violation";
         if (p.Allowed) return "excepted";
+        if (p.PolicyExcluded) return "excluded";
         return policyActive ? "compliant" : "informational";
     }
+
+    public static string AuditText(LicenseInventoryItem p)
+    {
+        if (p.Curation is not { } c) return "";
+        return $"{c.Status} | detected {c.DetectedLicense} ({c.DetectedSource ?? "unresolved"}) | effective {p.License} ({p.LicenseSource ?? "unresolved"})"
+            + (c.Package is null ? "" : $" | {c.Catalog ?? "inline"} rule {c.Package}@{c.Version ?? "*"} -> {c.Replacement} ({c.When})")
+            + $" | reason {c.Reason} | author {c.Author ?? "missing"}"
+            + (c.Reference is null ? "" : $" | reference {c.Reference}")
+            + (c.ReviewBy is null ? "" : $" | review by {c.ReviewBy}")
+            + (c.Expires is null ? "" : $" | expires {c.Expires}");
+    }
+
+    private static string AuditDetails(LicenseInventoryItem p)
+    {
+        if (p.Curation is not { } c) return "";
+        var b = new StringBuilder($"<details class='curation'><summary>{Html(c.Status)}</summary><dl>");
+        void Field(string name, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) b.Append($"<dt>{name}</dt><dd>{Html(value)}</dd>");
+        }
+        Field("Detected", $"{c.DetectedLicense} ({c.DetectedSource ?? "unresolved"})");
+        Field("Effective", $"{p.License} ({p.LicenseSource ?? "unresolved"})");
+        if (c.Package is not null)
+        {
+            Field("Rule", $"{c.Package}@{c.Version ?? "*"} ({c.When})");
+            Field("Proposed", c.Replacement);
+            Field("Catalog", c.Catalog ?? "inline");
+        }
+        Field("Reason", c.Reason);
+        Field("Author", string.IsNullOrWhiteSpace(c.Author) ? "missing" : c.Author);
+        Field("Reference", c.Reference);
+        Field("Review by", c.ReviewBy);
+        Field("Expires", c.Expires);
+        return b.Append("</dl></details>").ToString();
+    }
+
+    private static string Decision(LicenseInventoryItem p) =>
+        p.Curation?.Status ?? (LicenseTiers.IsUnknownMarker(p.License) ? "unresolved" : "detected");
 
     private static bool IsPolicyActive(LicenseAuditReport r) =>
         r.FailOnLicense.Count > 0 || r.DenyLicenses.Count > 0 || (r.Summary.PolicyViolations?.Count ?? 0) > 0;
@@ -190,7 +229,7 @@ public static class LicenseReportRenderer
         var policyCol = r.PolicyStatus == PolicyStatuses.Pass ? C(r.PolicyStatus, "32") : r.PolicyStatus == PolicyStatuses.Fail ? C(r.PolicyStatus, "1;31") : C(r.PolicyStatus, "2");
         sb.Append(CultureInfo.InvariantCulture, $"Status:    assessment={r.AssessmentStatus}  policy={policyCol}\n");
         sb.Append(CultureInfo.InvariantCulture,
-            $"Summary:   {s.TotalPackages} packages ({F1(IdentifiedPercent(s))}% identified) · permissive {s.ByTier.Permissive} · weak-copyleft {s.ByTier.WeakCopyleft} · strong-copyleft {s.ByTier.StrongCopyleft} · unknown {s.ByTier.Unknown}\n");
+            $"Summary:   {s.TotalPackages} packages ({F1(IdentifiedPercent(s))}% identified) · permissive {s.ByTier.Permissive} · weak-copyleft {s.ByTier.WeakCopyleft} · strong-copyleft {s.ByTier.StrongCopyleft} · proprietary {s.ByTier.Proprietary} · unknown {s.ByTier.Unknown}\n");
 
         var obligations = ObligationCounts(s);
         if (obligations.Count > 0)
@@ -237,6 +276,7 @@ public static class LicenseReportRenderer
             {
                 "violation" => C(status.PadRight(10), "1;31"),
                 "excepted" => C(status.PadRight(10), "33"),
+                "excluded" => C(status.PadRight(10), "2"),
                 "compliant" => C(status.PadRight(10), "32"),
                 _ => C("-".PadRight(10), "2"),
             };
@@ -246,6 +286,7 @@ public static class LicenseReportRenderer
             var srcLabel = Truncate(S(p.LicenseSource ?? "-"), 12);
             var authors = Truncate(S(p.Authors ?? p.Copyright ?? "-"), 36);
             sb.Append(CultureInfo.InvariantCulture, $"  {TierColor(p.Tier.PadRight(15))} {statusText} {licLabel,-24} {pkgLabel,-38} {scopeLabel,-16} {srcLabel,-12} {authors}\n");
+            if (p.Curation is not null) sb.Append("    ").Append(S(AuditText(p))).Append('\n');
         }
 
         return sb.ToString();
@@ -295,11 +336,26 @@ public static class LicenseReportRenderer
         Kpi(b, "Permissive", s.ByTier.Permissive.ToString(CultureInfo.InvariantCulture), "#15803d", "#f0fdf4");
         Kpi(b, "Weak Copyleft", s.ByTier.WeakCopyleft.ToString(CultureInfo.InvariantCulture), "#b45309", "#fffbeb");
         Kpi(b, "Strong Copyleft", s.ByTier.StrongCopyleft.ToString(CultureInfo.InvariantCulture), "#dc2626", "#fef2f2");
+        Kpi(b, "Proprietary", s.ByTier.Proprietary.ToString(CultureInfo.InvariantCulture), "#4338ca", "#eef2ff");
         Kpi(b, "Unknown", s.ByTier.Unknown.ToString(CultureInfo.InvariantCulture), "#475569", "#f1f5f9");
         Kpi(b, "Violations", violCount.ToString(CultureInfo.InvariantCulture), violCount > 0 ? "#dc2626" : "#15803d", violCount > 0 ? "#fef2f2" : "#f0fdf4");
         Kpi(b, "Exceptions", exceptionsCount.ToString(CultureInfo.InvariantCulture), "#6b21a8", "#faf5ff");
         b.Append("</tr></table>");
 
+        if (s.Packages.Any(p => p.Curation is not null || Decision(p) == "unresolved"))
+        {
+            b.Append("<table role='presentation' width='100%' cellspacing='8'><tr>");
+            Kpi(b, "Unresolved", s.Packages.Count(p => LicenseTiers.IsUnknownMarker(p.License)).ToString(CultureInfo.InvariantCulture), "#334155", "#f8fafc");
+            foreach (var (label, key) in new[] { ("Curated", "curated"), ("Conflicts", "conflict"), ("Review overdue", "overdue"), ("Expired overrides", "expired") })
+                Kpi(b, label, s.Packages.Count(p => Decision(p) == key).ToString(CultureInfo.InvariantCulture), "#334155", "#f8fafc");
+            b.Append("</tr></table>");
+        }
+        if (s.CurationDiagnostics is { Count: > 0 } diagnostics)
+        {
+            b.Append($"<details open><summary>License override diagnostics ({diagnostics.Count})</summary><ul>");
+            foreach (var warning in diagnostics) b.Append($"<li>{Html(warning)}</li>");
+            b.Append("</ul></details>");
+        }
         if (interactive) b.Append(HtmlUi.Controls("packages"));
         var keys = s.Packages.Select((p, index) => (p, index))
             .ToDictionary(x => (x.p.Ecosystem, x.p.Name, x.p.ResolvedVersion), x => x.index);
@@ -396,9 +452,7 @@ public static class LicenseReportRenderer
             .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>Package</th><th>License</th><th>Tier</th><th>Status</th><th>Scope</th><th>Obligations</th><th>Author / Copyright</th><th>Source</th><th>Projects</th></tr></thead><tbody>");
         foreach (var p in s.Packages)
         {
-            // Other formats keep their status contract. HTML separates dev-only packages that the policy skipped.
             var status = PolicyStatusOf(p, viols, policyActive);
-            if (status == "compliant" && p.PolicyExcluded) status = "excluded";
             var pkgUrl = SafeUrl(BestPackageUrl(p));
             var pkgCell = pkgUrl is not null
                 ? $"<a href=\"{Html(pkgUrl)}\" style=\"color:#1d4ed8;text-decoration:none;font-weight:600;\">{Html(p.Name)}</a> <code style=\"{Mono}color:#475569;\">{Html(p.ResolvedVersion)}</code>"
@@ -420,7 +474,10 @@ public static class LicenseReportRenderer
             if (interactive)
             {
                 var identified = p.Tier == LicenseTiers.Unknown ? "Unknown" : "Identified";
-                var common = $"data-search='{Html($"{p.Name} {p.ResolvedVersion} {p.Authors} {p.AllowReason}")}' data-license='{Html(p.License)}' "
+                var curator = p.Curation is null ? "n/a" : string.IsNullOrWhiteSpace(p.Curation.Author) ? "missing" : "present";
+                var resolution = LicenseTiers.IsUnknownMarker(p.License) ? "unresolved" : "declared or curated";
+                var common = $"data-resolution='{resolution}' data-source='{Html(p.LicenseSource ?? "unresolved")}' data-curation='{Decision(p)}' data-curator='{curator}' "
+                    + $"data-review='{Html(p.Curation?.ReviewBy ?? "none")}' data-search='{Html($"{p.Name} {p.ResolvedVersion} {p.Authors} {p.AllowReason} {AuditText(p)}")}' data-license='{Html(p.License)}' "
                     + $"data-tier='{Html(p.Tier)}' data-status='{status}' data-identified='{identified}' data-ecosystem='{Html(p.Ecosystem)}'";
                 IEnumerable<LicenseLocation> locations = p.Locations.Count > 0 ? p.Locations
                     : (p.Projects ?? []).DefaultIfEmpty("").Select(project => new LicenseLocation(project, p.Relationship, p.IsDev, p.IsTestOnly));
@@ -431,7 +488,9 @@ public static class LicenseReportRenderer
             }
 
             b.Append($"{pkgCell}<div style=\"color:#64748b;font-size:11px;\">{Html(p.Ecosystem)}</div></td>")
-                .Append($"<td>{licCell}</td>")
+                .Append($"<td>{licCell}")
+                .Append(AuditDetails(p))
+                .Append("</td>")
                 .Append($"<td data-sort='{LicenseTiers.RestrictiveRank(p.Tier)}'>{TierBadge(p.Tier)}</td>")
                 .Append($"<td>{StatusBadge(status)}</td>")
                 .Append($"<td>{Html(ScopeTag(p))}</td>")
@@ -480,7 +539,7 @@ public static class LicenseReportRenderer
         b.Append(CultureInfo.InvariantCulture, $"- **Generated:** {Md(r.ScanTimestamp)} (`{ToolInfo.Name} {r.ToolVersion}`)\n");
         b.Append(CultureInfo.InvariantCulture, $"- **Scope:** {ScopeFilterSummary(r)} ({r.Coverage.Assessed}/{Eligible(r.Coverage)} projects assessed, {F1(r.Coverage.CoveragePercent)}%)\n");
         b.Append(CultureInfo.InvariantCulture, $"- **Status:** assessment `{r.AssessmentStatus}` · policy **{Upper(r.PolicyStatus)}**\n");
-        b.Append(CultureInfo.InvariantCulture, $"- **Packages:** **{s.TotalPackages}** ({F1(IdentifiedPercent(s))}% identified) — permissive `{s.ByTier.Permissive}`, weak-copyleft `{s.ByTier.WeakCopyleft}`, strong-copyleft `{s.ByTier.StrongCopyleft}`, unknown `{s.ByTier.Unknown}`\n\n");
+        b.Append(CultureInfo.InvariantCulture, $"- **Packages:** **{s.TotalPackages}** ({F1(IdentifiedPercent(s))}% identified) — permissive `{s.ByTier.Permissive}`, weak-copyleft `{s.ByTier.WeakCopyleft}`, strong-copyleft `{s.ByTier.StrongCopyleft}`, proprietary `{s.ByTier.Proprietary}`, unknown `{s.ByTier.Unknown}`\n\n");
 
         if (s.PolicyViolations is { Count: > 0 } pvs)
         {
@@ -542,6 +601,10 @@ public static class LicenseReportRenderer
         }
 
         b.Append(CultureInfo.InvariantCulture, $"## Package Inventory ({s.TotalPackages})\n\n");
+        foreach (var warning in s.CurationDiagnostics ?? []) b.Append($"- {Md(warning)}\n");
+        foreach (var item in s.Packages.Where(item => item.Curation is not null))
+            b.Append($"- {Md(item.Ecosystem)} {Md(item.Name)} {Md(item.ResolvedVersion)} — {Md(AuditText(item))}\n");
+        b.Append('\n');
         b.Append("| Ecosystem | Package | Version | License | Tier | Status | Scope | Obligations | Authors / Copyright | Source | Projects |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
         foreach (var p in s.Packages)
         {
@@ -581,7 +644,9 @@ public static class LicenseReportRenderer
 
         Row("ecosystem", "package", "version", "license", "tier", "policy_status", "policy_rule", "policy_reason",
             "obligations", "relationship", "is_dev", "is_optional", "is_test_only", "authors", "copyright",
-            "project_url", "repository_url", "license_url", "license_source", "allow_reason", "allow_author", "allow_expires", "projects");
+            "project_url", "repository_url", "license_url", "license_source", "allow_reason", "allow_author", "allow_expires", "projects",
+            "detected_license", "detected_source", "curation_status", "override_package", "override_version", "override_catalog",
+            "override_reason", "override_author", "override_reference", "review_by", "override_expires", "override_when", "override_license");
 
         foreach (var p in s.Packages)
         {
@@ -609,7 +674,11 @@ public static class LicenseReportRenderer
                 p.AllowReason ?? "",
                 p.AllowAuthor ?? "",
                 p.AllowExpires ?? "",
-                p.Projects is { Count: > 0 } ps ? string.Join(';', ps) : "");
+                p.Projects is { Count: > 0 } ps ? string.Join(';', ps) : "",
+                p.Curation?.DetectedLicense ?? p.License, (p.Curation is null ? p.LicenseSource : p.Curation.DetectedSource) ?? "",
+                Decision(p), p.Curation?.Package ?? "", p.Curation?.Version ?? "", p.Curation?.Catalog ?? "",
+                p.Curation?.Reason ?? "", p.Curation?.Author ?? "", p.Curation?.Reference ?? "", p.Curation?.ReviewBy ?? "",
+                p.Curation?.Expires ?? "", p.Curation?.When ?? "", p.Curation?.Replacement ?? "");
         }
 
         return sb.ToString();
@@ -631,20 +700,35 @@ public static class LicenseReportRenderer
         b.Append("This software incorporates components from the third-party packages listed below.\n\n");
 
         // Deduplicate full license texts by SHA-256 into a clean appendix.
-        var appendixByHash = new Dictionary<string, int>(StringComparer.Ordinal);
+        var appendixByHash = new Dictionary<(string License, string Hash), int>();
         var appendixTexts = new List<(int Index, string License, string Text)>();
         int RegisterText(string license, string rawText)
         {
             var normalized = rawText.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
             var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
-            if (!appendixByHash.TryGetValue(hash, out var idx))
+            if (!appendixByHash.TryGetValue((license, hash), out var idx))
             {
                 idx = appendixTexts.Count + 1;
-                appendixByHash[hash] = idx;
+                appendixByHash[(license, hash)] = idx;
                 appendixTexts.Add((idx, license, normalized));
             }
 
             return idx;
+        }
+
+        void AppendEvidence(string license, string? text, string? notice)
+        {
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                var idx = RegisterText(license, text);
+                b.Append(CultureInfo.InvariantCulture, $"LicenseText: See Appendix License Text #{idx}\n");
+            }
+            if (!string.IsNullOrWhiteSpace(notice))
+            {
+                b.Append("\n--- Upstream NOTICE ---\n");
+                b.Append(notice.Replace("\r\n", "\n", StringComparison.Ordinal).Trim()).Append('\n');
+                b.Append("--- End NOTICE ---\n");
+            }
         }
 
         // Order alphabetically by package name for easy legal review.
@@ -677,23 +761,21 @@ public static class LicenseReportRenderer
             b.Append('\n');
             b.Append(CultureInfo.InvariantCulture, $"Package:    {TerminalText.Sanitize(p.Name)} {TerminalText.Sanitize(p.ResolvedVersion)} ({p.Ecosystem})\n");
             b.Append(CultureInfo.InvariantCulture, $"License:    {TerminalText.Sanitize(p.License)}\n");
+            if (p.LicenseSource == "config" && p.Curation is not null)
+                b.Append($"Source:     config (detected {TerminalText.Sanitize(p.Curation.DetectedLicense)})\n");
             if (!string.IsNullOrWhiteSpace(p.Authors)) b.Append(CultureInfo.InvariantCulture, $"Author(s):  {TerminalText.Sanitize(p.Authors)}\n");
             if (!string.IsNullOrWhiteSpace(p.Copyright)) b.Append(CultureInfo.InvariantCulture, $"Copyright:  {TerminalText.Sanitize(p.Copyright)}\n");
             b.Append(CultureInfo.InvariantCulture, $"URL:        {BestPackageUrl(p)}\n");
             if (CanonicalLicenseUrl(p) is { } lu) b.Append(CultureInfo.InvariantCulture, $"LicenseURL: {lu}\n");
             if (p.Obligations is { Count: > 0 } obs) b.Append(CultureInfo.InvariantCulture, $"Obligations: {string.Join(", ", obs)}\n");
 
-            if (!string.IsNullOrWhiteSpace(p.LicenseText))
+            if (p.AdditionalEvidence.Count > 0)
+                b.Append("WARNING: Conflicting declarations. Review each set of upstream terms below.\n");
+            AppendEvidence(p.License, p.LicenseText, p.NoticeText);
+            foreach (var other in p.AdditionalEvidence)
             {
-                var idx = RegisterText(p.License, p.LicenseText);
-                b.Append(CultureInfo.InvariantCulture, $"LicenseText: See Appendix License Text #{idx}\n");
-            }
-
-            if (!string.IsNullOrWhiteSpace(p.NoticeText))
-            {
-                b.Append("\n--- Upstream NOTICE ---\n");
-                b.Append(p.NoticeText.Replace("\r\n", "\n", StringComparison.Ordinal).Trim()).Append('\n');
-                b.Append("--- End NOTICE ---\n");
+                b.Append($"Additional declaration: {TerminalText.Sanitize(other.License)}\n");
+                AppendEvidence(other.License, other.LicenseText, other.NoticeText);
             }
         }
 
@@ -770,12 +852,14 @@ public static class LicenseReportRenderer
 
         w.WriteStartObject("summary");
         w.WriteNumber("totalPackages", s.TotalPackages);
+        if (s.CurationDiagnostics is { } warnings) w.Strings("curationDiagnostics", warnings);
         w.WriteNumber("identifiedPackages", s.TotalPackages - s.ByTier.Unknown);
         w.WriteNumber("identifiedPercent", IdentifiedPercent(s));
         w.WriteStartObject("byTier");
         w.WriteNumber("permissive", s.ByTier.Permissive);
         w.WriteNumber("weakCopyleft", s.ByTier.WeakCopyleft);
         w.WriteNumber("strongCopyleft", s.ByTier.StrongCopyleft);
+        w.WriteNumber("proprietary", s.ByTier.Proprietary);
         w.WriteNumber("unknown", s.ByTier.Unknown);
         w.WriteEndObject();
 
@@ -869,6 +953,11 @@ public static class LicenseReportRenderer
             if (p.Copyright is not null) w.WriteString("copyright", p.Copyright);
             if (p.ProjectUrl is not null) w.WriteString("projectUrl", p.ProjectUrl);
             if (p.RepositoryUrl is not null) w.WriteString("repositoryUrl", p.RepositoryUrl);
+            if (p.Curation is { } curation)
+            {
+                w.WritePropertyName("curation");
+                JsonSerializer.Serialize(w, curation, ReportJsonContext.Default.LicenseCuration);
+            }
             if (p.LicenseUrl is not null) w.WriteString("licenseUrl", p.LicenseUrl);
             if (p.LicenseSource is not null) w.WriteString("licenseSource", p.LicenseSource);
             if (p.Obligations is { Count: > 0 } obs) w.Strings("obligations", obs);
@@ -885,6 +974,19 @@ public static class LicenseReportRenderer
             {
                 if (p.LicenseText is not null) w.WriteString("licenseText", p.LicenseText);
                 if (p.NoticeText is not null) w.WriteString("noticeText", p.NoticeText);
+                if (p.AdditionalEvidence.Count > 0)
+                {
+                    w.WriteStartArray("additionalEvidence");
+                    foreach (var other in p.AdditionalEvidence)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("license", other.License);
+                        if (other.LicenseText is not null) w.WriteString("licenseText", other.LicenseText);
+                        if (other.NoticeText is not null) w.WriteString("noticeText", other.NoticeText);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
             }
 
             w.WriteEndObject();
@@ -927,6 +1029,7 @@ public static class LicenseReportRenderer
 
     private static string TierBadge(string tier) => tier switch
     {
+        LicenseTiers.Proprietary => "<span style='background:#eef2ff;color:#4338ca;padding:2px 6px;font-weight:600'>proprietary</span>",
         LicenseTiers.StrongCopyleft => "<span style=\"background:#fee2e2;color:#991b1b;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;white-space:nowrap;\">strong-copyleft</span>",
         LicenseTiers.WeakCopyleft => "<span style=\"background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;white-space:nowrap;\">weak-copyleft</span>",
         LicenseTiers.Permissive => "<span style=\"background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;white-space:nowrap;\">permissive</span>",
@@ -935,6 +1038,7 @@ public static class LicenseReportRenderer
 
     private static string TierBarColor(string tier) => tier switch
     {
+        LicenseTiers.Proprietary => "#4338ca",
         LicenseTiers.StrongCopyleft => "#dc2626",
         LicenseTiers.WeakCopyleft => "#d97706",
         LicenseTiers.Permissive => "#16a34a",
