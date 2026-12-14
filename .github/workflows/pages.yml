@@ -42,6 +42,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/help"
           "$t" --help > "$RUNNER_TEMP/help/tromba.txt"
           "$t" fix --help > "$RUNNER_TEMP/help/fix.txt"
+          "$t" why --help > "$RUNNER_TEMP/help/why.txt"
+          "$t" licenses --help > "$RUNNER_TEMP/help/licenses.txt"
           "$t" org --help > "$RUNNER_TEMP/help/org.txt"
           "$t" ado pr-comment --help > "$RUNNER_TEMP/help/ado.txt"
       - name: Build site

@@ -40,41 +40,77 @@ drive() { # drive <name> <cols> <rows> <script-json> <cwd> -- cmd...
 
 SHOP="$WORK/repos/shop"
 echo "== terminal captures"
-drive cli 118 60 '[{"wait":4,"snap":"cli-table"}]' "$SHOP" -- \
-  "$T" scan . --no-tui --source "local:$ADV" --view compact --limit 14 --max-width 116
-drive fix 118 120 '[{"wait":4,"snap":"fix-dry-run"}]' "$SHOP" -- \
+drive cli 124 60 '[{"wait":4,"snap":"cli-table"}]' "$SHOP" -- \
+  "$T" scan . --no-tui --source "local:$ADV" --view compact --limit 14 --max-width 122
+drive fix 124 120 '[{"wait":4,"snap":"fix-dry-run"}]' "$SHOP" -- \
   "$T" fix . --source "local:$ADV"
-drive tui 120 36 '[
+drive tui 128 36 '[
   {"wait":2.5,"snap":"tui-config"},
-  {"keys":"\u0012","wait":4,"snap":"tui-results"},
+  {"keys":"\r","wait":4,"snap":"tui-results"},
   {"keys":"\u001b[B\r","wait":1,"snap":"tui-detail"},
+  {"keys":"\u001b\u001b[By","wait":1,"snap":"tui-why"},
   {"keys":"\u001b","wait":0.5},
-  {"keys":"gg","wait":0.5},
   {"keys":"/axios\r","wait":1,"snap":"tui-search"},
-  {"keys":"\u001b","wait":0.3},
   {"keys":"x3","wait":1,"snap":"tui-licenses"},
   {"keys":"?","wait":1,"snap":"tui-help"}
 ]' "$SHOP" -- "$T" tui . --source "local:$ADV" --licenses
 
 cat > "$WORK/vt/jobs.json" <<JSON
 [
-  {"vt":"$WORK/vt/cli-table.vt","cols":118,"rows":60,"showRows":40,"out":"$OUT/cli-table.png","title":"tromba scan . --view compact"},
-  {"vt":"$WORK/vt/fix-dry-run.vt","cols":118,"rows":120,"showRows":44,"out":"$OUT/fix-dry-run.png","title":"tromba fix ."},
-  {"vt":"$WORK/vt/tui-config.vt","cols":120,"rows":36,"out":"$OUT/tui-config.png","title":"tromba"},
-  {"vt":"$WORK/vt/tui-results.vt","cols":120,"rows":36,"out":"$OUT/tui-results.png","title":"tromba"},
-  {"vt":"$WORK/vt/tui-detail.vt","cols":120,"rows":36,"out":"$OUT/tui-detail.png","title":"tromba"},
-  {"vt":"$WORK/vt/tui-search.vt","cols":120,"rows":36,"out":"$OUT/tui-search.png","title":"tromba"},
-  {"vt":"$WORK/vt/tui-licenses.vt","cols":120,"rows":36,"out":"$OUT/tui-licenses.png","title":"tromba"},
-  {"vt":"$WORK/vt/tui-help.vt","cols":120,"rows":36,"out":"$OUT/tui-help.png","title":"tromba"}
+  {"vt":"$WORK/vt/cli-table.vt","cols":124,"rows":60,"showRows":40,"out":"$OUT/cli-table.png","title":"tromba scan . --view compact"},
+  {"vt":"$WORK/vt/fix-dry-run.vt","cols":124,"rows":120,"showRows":44,"out":"$OUT/fix-dry-run.png","title":"tromba fix ."},
+  {"vt":"$WORK/vt/tui-config.vt","cols":128,"rows":36,"out":"$OUT/tui-config.png","title":"tromba"},
+  {"vt":"$WORK/vt/tui-results.vt","cols":128,"rows":36,"out":"$OUT/tui-results.png","title":"tromba"},
+  {"vt":"$WORK/vt/tui-detail.vt","cols":128,"rows":36,"out":"$OUT/tui-detail.png","title":"tromba"},
+  {"vt":"$WORK/vt/tui-why.vt","cols":128,"rows":36,"out":"$OUT/tui-why.png","title":"tromba — dependency paths (why)"},
+  {"vt":"$WORK/vt/tui-search.vt","cols":128,"rows":36,"out":"$OUT/tui-search.png","title":"tromba"},
+  {"vt":"$WORK/vt/tui-licenses.vt","cols":128,"rows":36,"out":"$OUT/tui-licenses.png","title":"tromba"},
+  {"vt":"$WORK/vt/tui-help.vt","cols":128,"rows":36,"out":"$OUT/tui-help.png","title":"tromba"}
 ]
 JSON
 node "$HERE/render-vt.js" "$WORK/vt/jobs.json"
 
 echo "== reports"
 rm -rf "$SAMPLES" && mkdir -p "$SAMPLES"
-(cd "$SHOP" && "$T" scan . --no-tui --source "local:$ADV" --licenses --format html --output "$SAMPLES/report.html" \
+(cd "$SHOP" && "$T" scan . --no-tui --source "local:$ADV" --licenses --html-interactive \
+  --format html --output "$SAMPLES/report.html" \
   --emit action-md="$SAMPLES/action-plan.md" --emit sarif="$SAMPLES/report.sarif" \
-  --emit json="$SAMPLES/report.json" || [ $? -eq 1 ])
+  --emit json="$SAMPLES/report.json" --emit cyclonedx-json="$SAMPLES/sbom.cdx.json" || [ $? -eq 1 ])
+(cd "$SHOP" && "$T" licenses . --format html --html-interactive --output "$SAMPLES/licenses.html" \
+  --emit notices="$SAMPLES/THIRD-PARTY-NOTICES.txt" || [ $? -eq 1 ])
+
+echo "== suppression register"
+cp -r "$SHOP" "$WORK/repos-suppressed"
+SOON_DATE="$(date -u -d '+14 days' '+%Y-%m-%d' 2>/dev/null || python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=14)).strftime("%Y-%m-%d"))')"
+cat > "$WORK/repos-suppressed/.tromba.yaml" <<YAML
+suppressions:
+  - id: CVE-2023-28155
+    package: npm:request
+    kind: risk-accepted
+    reason: "No fixed version; replacement tracked in SHOP-142"
+    author: "platform-team@example.com"
+    expires: "2027-03-31"
+  - id: GHSA-5crp-9r3c-p9vr
+    package: nuget:Newtonsoft.Json
+    kind: mitigated
+    reason: "MaxDepth configured on JsonSerializerSettings pending upgrade"
+    author: "api-team@example.com"
+    expires: "$SOON_DATE"
+  - id: CVE-2021-23337
+    package: npm:lodash
+    kind: risk-accepted
+    reason: "Legacy storefront helper scheduled for removal"
+    author: "web-team@example.com"
+    expires: "2025-12-31"
+  - id: CVE-2020-9999
+    package: nuget:Legacy.XmlParser
+    kind: not-affected
+    reason: "Old package removed after migration"
+    author: "platform-team@example.com"
+    expires: "2027-06-30"
+YAML
+(cd "$WORK/repos-suppressed" && "$T" scan . --no-tui --source "local:$ADV" --html-interactive \
+  --format suppressions-html --output "$SAMPLES/suppressions.html" || [ $? -eq 1 ])
 
 echo "== PR comment against a baseline (a branch that upgrades lodash and express)"
 cp -r "$SHOP" "$WORK/repos-pr-shop"
@@ -97,6 +133,8 @@ find "$SAMPLES/org/repos" -name '*.json' -delete
 cat > "$WORK/pages.json" <<JSON
 [
   {"html":"$SAMPLES/report.html","out":"$OUT/html-report.png","width":1280,"height":900},
+  {"html":"$SAMPLES/licenses.html","out":"$OUT/licenses-html.png","width":1280,"height":900},
+  {"html":"$SAMPLES/suppressions.html","out":"$OUT/suppressions-html.png","width":1280,"height":900},
   {"html":"$SAMPLES/org/index.html","out":"$OUT/org-dashboard.png","width":1280,"height":900}
 ]
 JSON
