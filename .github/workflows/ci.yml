@@ -42,6 +42,7 @@ jobs:
   # so any new trim/AOT warning fails the publish; the parity script then runs offline scenarios (all formats, config,
   # baseline, split, fix, org, reachability over a real built app) and requires byte-identical output to the JIT build.
   aot:
+    timeout-minutes: 20   # a stalled apt/docker fetch otherwise holds the job for the 6h default
     strategy:
       fail-fast: false
       matrix:
