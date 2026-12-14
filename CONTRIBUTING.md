@@ -22,7 +22,7 @@ dotnet publish src/Tromba.Cli -c Release -r win-x64 -p:PublishAot=true -o out
 
 Release Linux binaries link against a glibc 2.27 sysroot so they run on older distros than the build host (`ci/aot-sysroot.sh x64|arm64`, then add `-p:SysRoot=/crossrootfs/<arch> -p:LinkerFlavor=lld`; `linux-arm64` cross-compiles from x64 this way). A self-contained single-file (JIT) build still works anywhere the SDK runs: `dotnet publish src/Tromba.Cli -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out`.
 
-Trim/AOT warnings are errors (`TreatWarningsAsErrors` covers ILLink and ILC). CI publishes AOT and trimmed builds for every release RID and runs `ci/aot-parity.sh`, which requires byte-identical output from the JIT, AOT and trimmed builds across 27 offline scenarios, including reachability over a real built app. Run it locally after changes that touch reflection, JSON or IL reading:
+Trim/AOT warnings are errors (`TreatWarningsAsErrors` covers ILLink and ILC). CI publishes AOT and trimmed builds for every release RID and runs `ci/aot-parity.sh`, which requires byte-identical output from the JIT, AOT and trimmed builds across 31 offline scenarios, including reachability over a real built app. Run it locally after changes that touch reflection, JSON or IL reading:
 
 ```
 dotnet build src/Tromba.Cli -c Release -o out/jit && dotnet publish src/Tromba.Cli -c Release -r linux-x64 -p:PublishAot=true -o out/aot && ci/aot-parity.sh "dotnet out/jit/tromba.dll" out/aot/tromba

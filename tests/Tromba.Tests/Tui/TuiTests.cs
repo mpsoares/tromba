@@ -330,6 +330,8 @@ public sealed partial class TuiTests
         Assert.Equal(7, app.Outcome.Report.Metadata.PolicyDecision!.InputFindings);
         Assert.Equal(3, app.Outcome.Report.Metadata.PolicyDecision.BlockingFindings);
         Assert.Contains("Suppressed CVE-2021-23337", app.Toast, StringComparison.Ordinal);
+        var decision = Assert.Single(app.Outcome.FullReport().SuppressionDecisions);
+        Assert.Equal(("CVE-2021-23337", "Applied", 1), (decision.Id, decision.Status, decision.Matches.Count));
         var yaml = File.ReadAllText(cfgPath);
         Assert.StartsWith("# keep me\npolicy:\n  fail_on: high # inline\n", yaml, StringComparison.Ordinal);
         var rule = Assert.Single(RepoConfig.Parse(yaml).Suppressions);
@@ -460,6 +462,93 @@ public sealed partial class TuiTests
         Assert.Equal(original.AssessmentId, meta.GetProperty("assessmentId").GetString());
         Assert.Equal(2, meta.GetProperty("policyDecision").GetProperty("inputFindings").GetInt32());
         Assert.Single(app.Filtered);
+    }
+
+    [Fact]
+    public async Task Export_switching_an_edited_path_to_html_updates_the_display_and_overwrite_target()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        var stem = Path.Combine(TestSupport.NewTempDir(), "release.2026");
+        File.WriteAllText(stem + ".md", "original markdown");
+        File.WriteAllText(stem + ".html", "original html");
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, stem + ".md");
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Contains("overwrite", app.ExportError, StringComparison.Ordinal);
+
+        app.HandleKey(K(ConsoleKey.DownArrow)); // pr-comment
+        app.HandleKey(K(ConsoleKey.DownArrow)); // html
+        Assert.Equal("html", TuiApp.ExportFormats[app.ExportFormatIndex]);
+        Assert.Equal(stem + ".html", app.ExportPath);
+        Assert.Contains("release.2026.html█", string.Join('\n', app.Render(80, 24)), StringComparison.Ordinal);
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Contains("overwrite", app.ExportError, StringComparison.Ordinal);
+        Assert.Equal("original html", File.ReadAllText(stem + ".html"));
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(stem + ".html"), StringComparison.Ordinal);
+        Assert.Equal("original markdown", File.ReadAllText(stem + ".md"));
+
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.LeftArrow));
+        Assert.Equal(stem + ".md", app.ExportPath);
+    }
+
+    [Fact]
+    public async Task Export_custom_filename_follows_every_format_without_accumulating_extensions()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        var stem = Path.Combine("reports.v2", "my report");
+        Type(app, stem);
+        for (var i = 0; i < TuiApp.ExportFormats.Length; i++)
+        {
+            app.HandleKey(K(ConsoleKey.UpArrow));
+            var format = TuiApp.ExportFormats[app.ExportFormatIndex];
+            Assert.Equal(stem + Tromba.Render.ReportFormats.FileExtension(format), app.ExportPath);
+        }
+
+        app.HandleKey(K(ConsoleKey.Home));
+        Type(app, "new-");
+        app.HandleKey(K(ConsoleKey.DownArrow));
+        app.HandleKey(K(ConsoleKey.DownArrow));
+        Type(app, "team-");
+        Assert.Equal("new-team-" + stem + ".html", app.ExportPath);
+    }
+
+    [Fact]
+    public async Task Export_format_change_keeps_dotted_and_compound_stems()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, "audit.cdx.md");
+        foreach (var expected in new[] { "audit.cdx.md", "audit.cdx.html", "audit.cdx.json", "audit.cdx.md" })
+        {
+            app.HandleKey(K(ConsoleKey.DownArrow)); // pr-comment, html, json, markdown
+            Assert.Equal(expected, app.ExportPath);
+        }
+
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        Type(app, "release.2026");
+        app.HandleKey(K(ConsoleKey.UpArrow)); // json
+        Assert.Equal("release.2026.json", app.ExportPath);
+    }
+
+    [Fact]
+    public async Task Export_format_change_preserves_empty_and_directory_only_input()
+    {
+        var app = await Scanned(CleanRepo(), "--source", Src, "--enrich", "none");
+        app.HandleKey(C('e'));
+        app.HandleKey(K(ConsoleKey.U, '\u0015', ConsoleModifiers.Control));
+        app.HandleKey(K(ConsoleKey.UpArrow));
+        Assert.Empty(app.ExportPath);
+        var dir = TestSupport.NewTempDir() + Path.DirectorySeparatorChar;
+        Type(app, dir);
+        app.HandleKey(K(ConsoleKey.UpArrow));
+        Assert.Equal(dir, app.ExportPath);
     }
 
     [Fact]

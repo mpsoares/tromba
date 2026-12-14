@@ -16,10 +16,28 @@ tromba scan . --format <fmt> [--report-scope current|full] [--output <file>] [--
 | `markdown` / `md` | Findings and coverage as Markdown for wikis and issues. |
 | `action-md` | Remediation plan. One queue ordered by risk (KEV, severity, CVSS, EPSS, advisory count) with a global rank: **P0** = KEV or critical, **P1** high, **P2** medium, **P3** rest. Each item is tagged with the fix type (`patch`/`minor`/`major` upgrade for direct references, `pin` for transitive, or `no fix`), then per-package details, per-project checklists and fix commands, and a Definition of Done. |
 | `pr-comment` | Compact PR comment: policy verdict, severity counts, new / resolved findings against `--baseline`, coverage, top 5 actions (rest folded). Sized for a PR thread. Not valid with `--split-by`. |
-| `html` | The remediation plan as one self-contained page (inline CSS, no scripts). |
+| `html` | Self-contained remediation queue with expandable package details. |
+| `suppressions-html` | A whole-scan register of configured suppression rules and the findings each rule suppressed. |
 | `sarif` | SARIF 2.1.0. Rules carry `security-severity` from CVSS; results have stable fingerprints and point at the line to edit (see below). License violations are rules `tromba/license/*`, health signals `tromba/health/*`. |
 | `csv` | One row per finding (locations joined), RFC 4180, CRLF. Cells starting with `= + - @` are prefixed with `'` (formula-injection guard). |
 | `cyclonedx-json` / `cyclonedx` | CycloneDX 1.5 SBOM of every resolved component with dependency edges, scope, licenses, validated lockfile hashes (`SHA-512` / `SHA-384` / `SHA-256` / `SHA-1`), and embedded VEX `vulnerabilities` (active and suppressed findings, CVSS ratings, recommendations, and VEX `analysis` statements from `--reachability` and repository `suppressions` using `kind`: `risk-accepted`, `mitigated`, `not-affected`, or `false-positive`). Tromba-specific properties: `tromba:license-tier`, `tromba:license-policy`, `tromba:health`, `tromba:kev`, `tromba:epss`, `tromba:reachability`, `tromba:suppressed`, `tromba:suppression-kind`. |
+
+## HTML reports
+
+Generate findings and suppression reports from one scan, or request just the register. Use the separate [licenses command](licenses.md) for compliance reports.
+
+```sh
+tromba scan . --format html --output findings.html --emit suppressions-html=suppressions.html --html-interactive
+tromba scan . --format suppressions-html --output register.html
+tromba licenses . --format html --output licenses.html --html-interactive
+```
+
+All three reports work offline and are script-free by default. Expand a section by selecting its heading. Add `--html-interactive` for text search, combined filters, sortable column headings, clickable summary cards and expand/collapse controls. This affects both primary and extra HTML files. If a viewer blocks JavaScript, the original rows and native sections remain available. Print from a browser to include the active filter summary and matching rows. Expand sections first in viewers that cannot print folded content.
+
+- **Findings** show one row per package version. Filters must match the same finding and location. The queue and details stay together. The original priority and summary still describe the entire exported package. The interactive report lists each underlying advisory and its locations. A KEV value of *Not flagged* can also mean enrichment was unavailable.
+- **Suppressions** show one row per configured rule before active-finding display filters, even with `--report-scope current`. Applied rules expand to show affected advisory IDs, aliases, packages, projects, inventory files, dependency paths and recommended fixes where available. Expired and unmatched rules are separate. A missing match gives no assurance that the rule is safe to remove. A warning identifies incomplete assessments or missing coverage.
+- **Expiry** uses the UTC scan date. A rule stays valid through its expiry date. The due-soon card includes today through day 30. Review flags can overlap, so their counts need not add up to the number of rules. The register counts rules, suppressed findings and locations separately.
+- **Presentation** filters only affect the rows visible in the browser. The scan verdict, assessment evidence, original totals and exit status stay fixed. Clearing filters restores the exported rows. Browser filtering does not redact data from the file.
 
 ## Report scope
 
@@ -32,7 +50,7 @@ tromba scan . --severity critical --format html --output critical.html
 tromba scan . --report-scope full --format json --output baseline.json
 ```
 
-In the TUI, press `i` for assessment details and `e` to export. Press `Tab` to change scope. The current view includes live search. If the destination already exists, press Enter again to replace it. Saving a suppression refreshes the policy decision, baseline counts and both export scopes.
+In the TUI, press `i` for assessment details and `e` to export. Press `Tab` to change scope. Use Up or Down to change format. The filename extension follows the selected format even after you edit the directory or filename. The current view includes live search. If the destination already exists, press Enter again to replace it. Saving a suppression refreshes the policy decision, baseline counts and both export scopes.
 
 The JSON `metadata` object records how to interpret the report.
 
@@ -76,9 +94,9 @@ tromba scan . --split-by service --output-dir reports
 - `--split-by service`: one report per owning service. The service is the first path segment, or the first two when the first is a monorepo container folder (`services`, `apps`, `packages`, `nugetpackages`, `src`, `libs`, `modules`, `microservices`) and the path is deep enough.
 - `--split-by package`: one report per `ecosystem/name@version`.
 - Each report is scoped to its key (metrics recomputed); `index.md` (or `index.html` for `--format html`) lists all items by priority.
-- Default format with `--split-by` is `action-md`. Not combinable with `--output`, `cyclonedx-json` or `pr-comment`.
+- Default format with `--split-by` is `action-md`. Cannot be combined with `--output`, `cyclonedx-json`, `suppressions-html` or `pr-comment`.
 - The output directory is created if missing. File names are filesystem-safe and unique case-insensitively.
 
 ## Security of rendered output
 
-Advisory text is untrusted. Markdown output escapes inline-significant characters, links are emitted only for absolute `http(s)` URLs, HTML is fully escaped and script-free, and table output strips control characters.
+Advisory text is untrusted. Markdown output escapes inline-significant characters, links are emitted only for absolute `http(s)` URLs, HTML escapes untrusted content, and table output strips control characters. Interactive HTML embeds a fixed script that reads escaped values locally and requires no network requests or external libraries.

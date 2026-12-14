@@ -175,6 +175,7 @@ public static class CliApp
 
         var settings = new RenderSettings
         {
+            HtmlInteractive = opts.HtmlInteractive,
             UseColor = !opts.NoColor && opts.Output is null && stdoutIsTerminal && Environment.GetEnvironmentVariable("NO_COLOR") is null,
             View = opts.View,
             Limit = opts.Limit,

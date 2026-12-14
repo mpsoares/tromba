@@ -399,6 +399,7 @@ public sealed class AssessmentReport
     public BaselineSummary? BaselineSummary { get; set; }
     public LicenseSummary? Licenses { get; set; }
     public HealthSummary? Health { get; set; }
+    [JsonIgnore] public IReadOnlyList<SuppressionDecision> SuppressionDecisions { get; set; } = [];
     public List<SuppressedFinding>? SuppressedFindings { get; set; }
     public List<ExpiredSuppression>? ExpiredSuppressions { get; set; }
     public List<OperationalError> OperationalErrors { get; set; } = [];
@@ -427,6 +428,16 @@ public sealed class BaselineSummary
     public string? UnconfirmedReason { get; set; }
     [JsonPropertyName("newlyKev"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int NewlyKevCount { get; set; }
     public List<ResolvedFindingSummary>? ResolvedFindings { get; set; }
+}
+
+/// <summary>One configured rule in declaration order. Matches are credited only to the rule that suppressed them.</summary>
+public sealed record SuppressionDecision(string Id, string? Package, string Kind, string Reason,
+    string? Author, string Expires, int? DaysRemaining)
+{
+    public List<Finding> Matches { get; } = [];
+    public bool Expired => DaysRemaining < 0;
+    public bool ExpiringSoon => DaysRemaining is >= 0 and <= 30;
+    public string Status => Expired ? "Expired" : Matches.Count == 0 ? "Unmatched" : "Applied";
 }
 
 public sealed class SuppressedFinding
@@ -459,8 +470,13 @@ public sealed class LicenseTierCounts
     public int Unknown { get; set; }
 }
 
+internal sealed record LicenseLocation(string Project, string Relationship, bool? Dev, bool Test);
+
 public sealed class LicenseInventoryItem
 {
+    internal IReadOnlyList<LicenseLocation> Locations { get; init; } = [];
+    /// <summary>Dev-only package skipped by an active license policy; HTML reports it apart from compliant packages.</summary>
+    internal bool PolicyExcluded { get; set; }
     public required string Ecosystem { get; init; }
     public required string Name { get; init; }
     public required string ResolvedVersion { get; init; }

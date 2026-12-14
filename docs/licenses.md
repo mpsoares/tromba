@@ -3,7 +3,7 @@
 Generate third-party license compliance audits, full all-package spreadsheets, and shipping `THIRD-PARTY-NOTICES` attribution files without running a vulnerability scan.
 
 ```
-tromba licenses [target] [--format table|html|markdown|csv|json|notices] [--output <file>] [--emit <fmt>=<file> ...]
+tromba licenses [target] [--format table|html|markdown|csv|json|notices] [--output <file>] [--emit <fmt>=<file> ...] [--html-interactive]
 ```
 
 ## Common workflows
@@ -14,6 +14,12 @@ tromba licenses [target] [--format table|html|markdown|csv|json|notices] [--outp
 | Generate HTML + CSV spreadsheet + `THIRD-PARTY-NOTICES.txt` in one run | `tromba licenses . --prod-only --exclude-test-projects --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt` |
 | Resolve missing pnpm/Yarn or unrestored NuGet licenses via cached registries | `tromba licenses . --fetch-metadata --cache-dir .tromba-cache --format html --output licenses.html` |
 | CI license compliance gate | `tromba licenses . --fail-on-license strong-copyleft,unknown --deny-license AGPL-3.0-only,SSPL-1.0` |
+
+## Interactive HTML
+
+Use `tromba licenses . --format html --output licenses.html --html-interactive` to search packages and filter by project, ecosystem, dependency relationship, environment, license, risk tier and policy status. Selecting a summary card applies its filter. Select a table heading to change sort order. Clear filters to restore the full exported inventory.
+
+The package list, violations and approved exceptions follow the filters. Headline totals, obligations, distribution, expired exceptions, assessed files and the policy verdict still refer to the original audit. The report works offline and retains expandable sections with JavaScript disabled. The flag also applies to `--emit html=licenses.html`.
 
 ## Metadata sources
 
@@ -31,7 +37,7 @@ Tromba collects license expressions, authors, copyright notices, project/reposit
 | Format | Audience / Use |
 | --- | --- |
 | `table` (default) | Terminal summary, policy violations, expired exceptions, license distribution, and full package inventory |
-| `html` | Self-contained, script-free auditor dashboard: KPI cards, violations, compliance obligations, license distribution bars, approved exceptions sign-off table, complete package inventory, and assessed lockfile SHA-256 digests |
+| `html` | Self-contained auditor dashboard (script-free by default) with KPI cards, violations, compliance obligations, license distribution bars, approved exceptions sign-off table, complete package inventory, and assessed lockfile SHA-256 digests |
 | `markdown` (`md`) | Compliance audit document for wikis, release notes, or PR reviews |
 | `csv` | Full all-packages RFC 4180 spreadsheet with formula-injection protection (23 columns: license, tier, policy verdict, obligations, scope, authors, copyright, URLs, source, exceptions, projects) |
 | `notices` | `THIRD-PARTY-NOTICES` attribution file listing every component with author/copyright/URL, verbatim upstream `NOTICE` excerpts, a SHA-256-deduplicated Appendix of local license texts, and a Standard License References appendix for packages without local license files on disk |

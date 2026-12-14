@@ -32,6 +32,7 @@ public sealed class LicenseAuditReport
 
 public sealed class LicenseRenderOptions
 {
+    public bool HtmlInteractive { get; init; }
     public bool UseColor { get; init; }
     public bool IncludeLicenseTexts { get; init; }
 }
@@ -63,7 +64,7 @@ public static class LicenseReportRenderer
         var o = opts ?? new LicenseRenderOptions();
         return NormalizeFormat(format) switch
         {
-            "html" => RenderHtml(r),
+            "html" => RenderHtml(r, o.HtmlInteractive),
             "markdown" => RenderMarkdown(r),
             "csv" => RenderCsv(r),
             "json" => RenderJson(r, o.IncludeLicenseTexts),
@@ -252,7 +253,7 @@ public static class LicenseReportRenderer
 
     // ------------------------------------------------------------------ HTML (auditor dashboard)
 
-    public static string RenderHtml(LicenseAuditReport r)
+    public static string RenderHtml(LicenseAuditReport r, bool interactive = false)
     {
         var b = new StringBuilder();
         var s = r.Summary;
@@ -260,8 +261,8 @@ public static class LicenseReportRenderer
         var policyActive = IsPolicyActive(r);
         var title = $"{ToolInfo.Name} Third-Party License Compliance Report" + (ScopeTitle(r.TargetPath) is { Length: > 0 } t ? " — " + t : "");
 
-        b.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
-            .Append($"<title>{Html(title)}</title>\n").Append(Brand.FaviconLink).Append("</head>\n")
+        b.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta charset=\"utf-8\">\n")
+            .Append($"<title>{Html(title)}</title>\n").Append(Brand.FaviconLink).Append(HtmlUi.Styles).Append("</head>\n")
             .Append("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
             .Append("<div style=\"max-width:1160px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
 
@@ -299,16 +300,19 @@ public static class LicenseReportRenderer
         Kpi(b, "Exceptions", exceptionsCount.ToString(CultureInfo.InvariantCulture), "#6b21a8", "#faf5ff");
         b.Append("</tr></table>");
 
+        if (interactive) b.Append(HtmlUi.Controls("packages"));
+        var keys = s.Packages.Select((p, index) => (p, index))
+            .ToDictionary(x => (x.p.Ecosystem, x.p.Name, x.p.ResolvedVersion), x => x.index);
+
         // Policy violations
         if (s.PolicyViolations is { Count: > 0 } pvs)
         {
-            b.Append("<div style=\"background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:6px;padding:14px 16px;margin-bottom:18px;\">")
-                .Append($"<h2 style=\"margin:0 0 8px 0;font-size:15px;color:#991b1b;\">License Policy Violations ({pvs.Count})</h2>")
-                .Append("<table width=\"100%\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;\">")
+            b.Append(HtmlUi.Section($"License Policy Violations ({pvs.Count})", open: true))
+                .Append("<table data-grid width=\"100%\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;\">")
                 .Append("<thead><tr style=\"text-align:left;border-bottom:1px solid #fecaca;color:#7f1d1d;\"><th>Tier</th><th>Package</th><th>License</th><th>Rule</th><th>Reason</th></tr></thead><tbody>");
             foreach (var v in pvs)
             {
-                b.Append("<tr style=\"border-bottom:1px solid #fee2e2;\">")
+                b.Append($"<tr data-mirror='{keys[(v.Ecosystem, v.Package, v.ResolvedVersion)]}' style=\"border-bottom:1px solid #fee2e2;\">")
                     .Append($"<td>{TierBadge(v.Tier)}</td>")
                     .Append($"<td><code style=\"{Mono}\">{Html(v.Package)}@{Html(v.ResolvedVersion)}</code> <span style=\"color:#6b7280;\">({Html(v.Ecosystem)})</span></td>")
                     .Append($"<td><code style=\"{Mono}\">{Html(v.License)}</code></td>")
@@ -316,43 +320,42 @@ public static class LicenseReportRenderer
                     .Append($"<td>{Html(v.Reason)}</td></tr>");
             }
 
-            b.Append("</tbody></table></div>");
+            b.Append("</tbody></table>").Append(HtmlUi.End);
         }
 
         // Expired exceptions
         if (s.ExpiredExceptions is { Count: > 0 } exp)
         {
-            b.Append("<div style=\"background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;padding:12px 16px;margin-bottom:18px;\">")
-                .Append($"<h2 style=\"margin:0 0 6px 0;font-size:14px;color:#92400e;\">Expired License Exceptions ({exp.Count})</h2><ul style=\"margin:0;padding-left:18px;font-size:13px;\">");
+            b.Append(HtmlUi.Section($"Expired License Exceptions ({exp.Count})", open: true)).Append("<ul style=\"margin:0;padding-left:18px;font-size:13px;\">");
             foreach (var e in exp)
             {
                 b.Append($"<li><strong>Expired {Html(e.Expires)}</strong> &mdash; <code style=\"{Mono}\">{Html(e.Package)}</code>{(e.Reason is null ? "" : ": " + Html(e.Reason))}{(e.Author is null ? "" : " <em>(" + Html(e.Author) + ")</em>")}</li>");
             }
 
-            b.Append("</ul></div>");
+            b.Append("</ul>").Append(HtmlUi.End);
         }
 
         // Obligations summary
         var obligations = ObligationCounts(s);
         if (obligations.Count > 0)
         {
-            b.Append("<h2 style=\"margin:18px 0 8px 0;font-size:15px;color:#0f172a;\">Compliance Obligations Summary</h2>")
-                .Append("<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
+            b.Append(HtmlUi.Section("Compliance Obligations Summary"))
+                .Append("<table data-grid width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
                 .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>Obligation</th><th>Packages</th><th>Audit Requirement</th></tr></thead><tbody>");
             foreach (var (ob, count) in obligations)
             {
                 b.Append($"<tr style=\"border-bottom:1px solid #f1f5f9;\"><td><code style=\"{Mono}font-weight:600;\">{Html(ob)}</code></td><td><strong>{count}</strong></td><td>{Html(LicenseObligations.Describe(ob))}</td></tr>");
             }
 
-            b.Append("</tbody></table>");
+            b.Append("</tbody></table>").Append(HtmlUi.End);
         }
 
         // License distribution
         var dist = Distribution(s);
         if (dist.Count > 0)
         {
-            b.Append("<h2 style=\"margin:18px 0 8px 0;font-size:15px;color:#0f172a;\">License Distribution</h2>")
-                .Append("<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
+            b.Append(HtmlUi.Section("License Distribution"))
+                .Append("<table data-grid width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
                 .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>License</th><th>Tier</th><th>Packages</th><th>Share</th></tr></thead><tbody>");
             foreach (var d in dist)
             {
@@ -364,19 +367,19 @@ public static class LicenseReportRenderer
                     .Append($"<td style=\"width:220px;\"><div style=\"display:flex;align-items:center;gap:8px;\"><div style=\"flex:1;background:#e5e7eb;height:8px;border-radius:4px;overflow:hidden;\"><div style=\"width:{barW}%;background:{TierBarColor(d.Tier)};height:100%;\"></div></div><span style=\"width:44px;text-align:right;color:#475569;\">{F1(d.Percent)}%</span></div></td></tr>");
             }
 
-            b.Append("</tbody></table>");
+            b.Append("</tbody></table>").Append(HtmlUi.End);
         }
 
         // Approved exceptions
         var approved = s.Packages.Where(p => p.Allowed).ToList();
         if (approved.Count > 0)
         {
-            b.Append($"<h2 style=\"margin:18px 0 8px 0;font-size:15px;color:#0f172a;\">Approved License Exceptions ({approved.Count})</h2>")
-                .Append("<table width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
+            b.Append(HtmlUi.Section($"Approved License Exceptions ({approved.Count})"))
+                .Append("<table data-grid width=\"100%\" cellpadding=\"7\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:13px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
                 .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>Package</th><th>License</th><th>Reason</th><th>Author</th><th>Expires</th></tr></thead><tbody>");
             foreach (var p in approved)
             {
-                b.Append("<tr style=\"border-bottom:1px solid #f1f5f9;\">")
+                b.Append($"<tr data-mirror='{keys[(p.Ecosystem, p.Name, p.ResolvedVersion)]}' style=\"border-bottom:1px solid #f1f5f9;\">")
                     .Append($"<td><code style=\"{Mono}\">{Html(p.Name)}@{Html(p.ResolvedVersion)}</code> ({Html(p.Ecosystem)})</td>")
                     .Append($"<td><code style=\"{Mono}\">{Html(p.License)}</code></td>")
                     .Append($"<td>{Html(p.AllowReason ?? "-")}</td>")
@@ -384,16 +387,18 @@ public static class LicenseReportRenderer
                     .Append($"<td>{Html(p.AllowExpires ?? "no expiry")}</td></tr>");
             }
 
-            b.Append("</tbody></table>");
+            b.Append("</tbody></table>").Append(HtmlUi.End);
         }
 
         // Full Third-Party Package Inventory
-        b.Append($"<h2 style=\"margin:18px 0 8px 0;font-size:15px;color:#0f172a;\">Complete Third-Party Package Inventory ({s.TotalPackages})</h2>")
-            .Append("<table width=\"100%\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
+        b.Append(HtmlUi.Section($"Complete Third-Party Package Inventory ({s.TotalPackages})"))
+            .Append("<table data-grid width=\"100%\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px;border:1px solid #e5e7eb;margin-bottom:18px;\">")
             .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>Package</th><th>License</th><th>Tier</th><th>Status</th><th>Scope</th><th>Obligations</th><th>Author / Copyright</th><th>Source</th><th>Projects</th></tr></thead><tbody>");
         foreach (var p in s.Packages)
         {
+            // Other formats keep their status contract. HTML separates dev-only packages that the policy skipped.
             var status = PolicyStatusOf(p, viols, policyActive);
+            if (status == "compliant" && p.PolicyExcluded) status = "excluded";
             var pkgUrl = SafeUrl(BestPackageUrl(p));
             var pkgCell = pkgUrl is not null
                 ? $"<a href=\"{Html(pkgUrl)}\" style=\"color:#1d4ed8;text-decoration:none;font-weight:600;\">{Html(p.Name)}</a> <code style=\"{Mono}color:#475569;\">{Html(p.ResolvedVersion)}</code>"
@@ -407,12 +412,27 @@ public static class LicenseReportRenderer
             if (!string.IsNullOrWhiteSpace(p.Copyright)) authorParts.Add($"<span style=\"color:#64748b;\">{Html(p.Copyright)}</span>");
             var authorCell = authorParts.Count > 0 ? string.Join("<br>", authorParts) : "<span style=\"color:#94a3b8;\">—</span>";
             var obCell = p.Obligations is { Count: > 0 } obs ? Html(string.Join(", ", obs)) : "<span style=\"color:#94a3b8;\">none</span>";
-            var projCell = p.Projects is { Count: > 0 } ps ? Html(string.Join(", ", ps)) : "—";
+            var projCell = p.Locations.Count > 0
+                ? string.Join("<br>", p.Locations.Select(l => $"{Html(l.Project)} · {Html(l.Relationship)} · {HtmlUi.Scope(l.Dev, l.Test)}"))
+                : p.Projects is { Count: > 0 } ps ? Html(string.Join(", ", ps)) : "—";
 
-            b.Append("<tr style=\"border-bottom:1px solid #f1f5f9;vertical-align:top;\">")
-                .Append($"<td>{pkgCell}<div style=\"color:#64748b;font-size:11px;\">{Html(p.Ecosystem)}</div></td>")
+            b.Append($"<tr data-item data-key='{keys[(p.Ecosystem, p.Name, p.ResolvedVersion)]}' style='border-bottom:1px solid #f1f5f9;vertical-align:top'><td>");
+            if (interactive)
+            {
+                var identified = p.Tier == LicenseTiers.Unknown ? "Unknown" : "Identified";
+                var common = $"data-search='{Html($"{p.Name} {p.ResolvedVersion} {p.Authors} {p.AllowReason}")}' data-license='{Html(p.License)}' "
+                    + $"data-tier='{Html(p.Tier)}' data-status='{status}' data-identified='{identified}' data-ecosystem='{Html(p.Ecosystem)}'";
+                IEnumerable<LicenseLocation> locations = p.Locations.Count > 0 ? p.Locations
+                    : (p.Projects ?? []).DefaultIfEmpty("").Select(project => new LicenseLocation(project, p.Relationship, p.IsDev, p.IsTestOnly));
+                foreach (var loc in locations)
+                {
+                    b.Append($"<span hidden data-fact {common} data-project='{Html(loc.Project)}' data-relationship='{Html(loc.Relationship)}' data-environment='{HtmlUi.Scope(loc.Dev, loc.Test)}'></span>");
+                }
+            }
+
+            b.Append($"{pkgCell}<div style=\"color:#64748b;font-size:11px;\">{Html(p.Ecosystem)}</div></td>")
                 .Append($"<td>{licCell}</td>")
-                .Append($"<td>{TierBadge(p.Tier)}</td>")
+                .Append($"<td data-sort='{LicenseTiers.RestrictiveRank(p.Tier)}'>{TierBadge(p.Tier)}</td>")
                 .Append($"<td>{StatusBadge(status)}</td>")
                 .Append($"<td>{Html(ScopeTag(p))}</td>")
                 .Append($"<td>{obCell}</td>")
@@ -421,26 +441,28 @@ public static class LicenseReportRenderer
                 .Append($"<td>{projCell}</td></tr>");
         }
 
-        b.Append("</tbody></table>");
+        b.Append("</tbody></table>").Append(HtmlUi.End);
 
         // Assessed inventories (audit trail with SHA-256)
         if (r.AssessedFiles.Count > 0)
         {
-            b.Append($"<h2 style=\"margin:18px 0 8px 0;font-size:14px;color:#0f172a;\">Assessed Dependency Inventories ({r.AssessedFiles.Count})</h2>")
-                .Append("<table width=\"100%\" cellpadding=\"5\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px;border:1px solid #e5e7eb;\">")
+            b.Append(HtmlUi.Section($"Assessed Dependency Inventories ({r.AssessedFiles.Count})"))
+                .Append("<table data-grid width=\"100%\" cellpadding=\"5\" cellspacing=\"0\" style=\"border-collapse:collapse;font-size:12px;border:1px solid #e5e7eb;\">")
                 .Append("<thead><tr style=\"background:#f8fafc;text-align:left;border-bottom:1px solid #e5e7eb;\"><th>File</th><th>Kind</th><th>Ecosystem</th><th>SHA-256</th></tr></thead><tbody>");
             foreach (var f in r.AssessedFiles)
             {
                 b.Append($"<tr style=\"border-bottom:1px solid #f1f5f9;\"><td><code style=\"{Mono}\">{Html(f.Path)}</code></td><td>{Html(f.Kind)}</td><td>{Html(f.Ecosystem)}</td><td><code style=\"{Mono}font-size:11px;color:#475569;\">{Html(f.Sha256)}</code></td></tr>");
             }
 
-            b.Append("</tbody></table>");
+            b.Append("</tbody></table>").Append(HtmlUi.End);
         }
 
         b.Append("<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#64748b;\">")
             .Append("Generated by ").Append(Html(ToolInfo.Name)).Append(' ').Append(Html(r.ToolVersion))
             .Append(". License data is derived from assessed lockfiles, local package metadata (.nuspec / node_modules / packaged LICENSE files), and optional registry lookups. This report assists software compliance review and does not constitute legal advice.")
-            .Append("</div></div></div></body></html>\n");
+            .Append("</div></div></div>");
+        if (interactive) b.Append(HtmlUi.Script);
+        b.Append("</body></html>\n");
         return b.ToString();
     }
 
@@ -901,7 +923,7 @@ public static class LicenseReportRenderer
     // ------------------------------------------------------------------ HTML helpers
 
     private static void Kpi(StringBuilder b, string label, string value, string fg, string bg) =>
-        b.Append($"<td style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 8px;text-align:center;\"><div style=\"font-size:18px;font-weight:700;color:{fg};\">{Html(value)}</div><div style=\"font-size:11px;color:#64748b;margin-top:2px;\">{Html(label)}</div></td>");
+        b.Append($"<td {HtmlUi.Card(label)} style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 8px;text-align:center;\"><div style=\"font-size:18px;font-weight:700;color:{fg};\">{Html(value)}</div><div style=\"font-size:11px;color:#64748b;margin-top:2px;\">{Html(label)}</div></td>");
 
     private static string TierBadge(string tier) => tier switch
     {
@@ -924,6 +946,7 @@ public static class LicenseReportRenderer
         "violation" => "<span style=\"background:#dc2626;color:#fff;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;\">violation</span>",
         "excepted" => "<span style=\"background:#f3e8ff;color:#6b21a8;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;\">excepted</span>",
         "compliant" => "<span style=\"background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;\">compliant</span>",
+        "excluded" => "<span style=\"background:#f1f5f9;color:#475569;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;\">excluded (dev)</span>",
         _ => "<span style=\"color:#94a3b8;\">—</span>",
     };
 

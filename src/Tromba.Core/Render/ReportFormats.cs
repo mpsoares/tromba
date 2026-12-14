@@ -6,6 +6,7 @@ namespace Tromba.Render;
 /// <summary>Presentation settings shared by every renderer (ignored where a format has no such concept).</summary>
 public sealed record RenderSettings
 {
+    public bool HtmlInteractive { get; init; }
     public bool UseColor { get; init; }
     public string View { get; init; } = "compact";
     public int Limit { get; init; }
@@ -25,16 +26,17 @@ public static class ReportFormats
     public const string Json = "json";
     public const string Markdown = "markdown";
     public const string ActionMarkdown = "action-md";
+    public const string SuppressionsHtml = "suppressions-html";
     public const string Html = "html";
     public const string Sarif = "sarif";
     public const string Csv = "csv";
     public const string CycloneDx = "cyclonedx-json";
     public const string PrComment = "pr-comment";
 
-    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, PrComment, Html, Sarif, Csv, CycloneDx];
+    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, CycloneDx];
 
     /// <summary>Accepted spellings, including aliases (<c>md</c>, <c>cyclonedx</c>).</summary>
-    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, PrComment, Html, Sarif, Csv, CycloneDx, "cyclonedx"];
+    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, CycloneDx, "cyclonedx"];
 
     public static string? Normalize(string value) => value.ToLowerInvariant() switch
     {
@@ -47,7 +49,7 @@ public static class ReportFormats
     public static string FileExtension(string format) => format switch
     {
         Json => ".json",
-        Html => ".html",
+        Html or SuppressionsHtml => ".html",
         Sarif => ".sarif",
         Csv => ".csv",
         Table => ".txt",
@@ -61,7 +63,8 @@ public static class ReportFormats
         Markdown => Utf8(MarkdownRenderer.Render(report, new MarkdownOptions { GroupBy = s.GroupBy, View = s.View, Sort = s.Sort, Limit = s.Limit })),
         ActionMarkdown => Utf8(MarkdownRenderer.RenderAction(report, s.Manifests)),
         PrComment => Utf8(MarkdownRenderer.RenderPrComment(report, s.Manifests)),
-        Html => Utf8(HtmlRenderer.Render(report, s.Manifests)),
+        Html => Utf8(HtmlRenderer.Render(report, s.Manifests, s.HtmlInteractive)),
+        SuppressionsHtml => Utf8(SuppressionHtmlRenderer.Render(report, s.HtmlInteractive)),
         Sarif => Utf8(SarifRenderer.Render(report, s.Manifests)),
         Csv => Utf8(CsvRenderer.Render(report)),
         CycloneDx => Utf8(CycloneDxRenderer.Render(report, occurrences ?? [])),

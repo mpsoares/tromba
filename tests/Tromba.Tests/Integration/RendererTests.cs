@@ -330,7 +330,13 @@ public sealed class RendererTests
 
         var html = (await Run(null, "scan", repo, "--source", src, "--enrich", "none", "--format", "html")).Stdout;
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html, StringComparison.Ordinal);
+        var interactive = (await Run(null, "scan", repo, "--source", src, "--enrich", "none", "--format", "html", "--html-interactive")).Stdout;
+        Assert.Contains("All advisories and locations", interactive, StringComparison.Ordinal);
+        Assert.DoesNotContain("javascript:", interactive, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<script>alert", interactive, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", interactive, StringComparison.Ordinal);
         Assert.StartsWith("<!DOCTYPE html>", html, StringComparison.Ordinal);
+        Assert.Contains("<summary>Remediation Queue", html, StringComparison.Ordinal);
         Assert.Contains(Tromba.Render.Brand.HeaderIcon(32), html, StringComparison.Ordinal);
         Assert.Contains(Tromba.Render.Brand.FaviconLink, html, StringComparison.Ordinal);
 

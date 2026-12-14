@@ -138,9 +138,8 @@ public sealed partial class TuiApp
     public int ExportFormatIndex { get; private set; }
     public bool ExportFull { get; private set; }
     private string? _overwritePath;
-    public string ExportPath { get; private set; } = "tromba-report.md";
+    public string ExportPath { get; private set; } = "tromba-report" + ReportFormats.FileExtension(ExportFormats[0]);
     public string? ExportError { get; private set; }
-    private bool _exportPathEdited;
     private TuiScreen _exportReturn = TuiScreen.Results;
     private int _viewportRows = 10;
 
@@ -1004,7 +1003,7 @@ public sealed partial class TuiApp
 
         if (Form[ConfigForm.Target] == Outcome!.Report.Metadata.TargetPath) Form.LoadedConfigPath = dest;
         _active = result.Active;
-        Outcome!.ApplySuppressions(result.Active, result.Suppressed);
+        Outcome!.ApplySuppressions(result.Active, result.Suppressed, result.Decisions);
         _diagnostics = Diagnostics(Outcome);
         Recompute();
         SuppressError = null;
@@ -1018,11 +1017,6 @@ public sealed partial class TuiApp
         _exportReturn = returnTo;
         _overwritePath = null;
         ExportError = null;
-        if (!_exportPathEdited)
-        {
-            ExportPath = "tromba-report" + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
-        }
-
         Screen = TuiScreen.Export;
     }
 
@@ -1052,12 +1046,9 @@ public sealed partial class TuiApp
             case ConsoleKey.UpArrow or ConsoleKey.DownArrow:
             {
                 var dir = k.Key is ConsoleKey.LeftArrow or ConsoleKey.UpArrow ? -1 : 1;
+                var previous = ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
                 ExportFormatIndex = (ExportFormatIndex + dir + ExportFormats.Length) % ExportFormats.Length;
-                if (!_exportPathEdited)
-                {
-                    ExportPath = "tromba-report" + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
-                }
-
+                UpdateExportExtension(previous);
                 return;
             }
 
@@ -1066,9 +1057,22 @@ public sealed partial class TuiApp
                 return;
         }
 
-        var path = Edit("export", ExportPath, k);
-        _exportPathEdited |= path != ExportPath;
-        ExportPath = path;
+        ExportPath = Edit("export", ExportPath, k);
+    }
+
+    private void UpdateExportExtension(string previous)
+    {
+        var path = ExportPath.TrimEnd();
+        var name = Path.GetFileName(path);
+        if (string.IsNullOrWhiteSpace(name) || name is "." or "..") return;
+
+        // Strip only a report extension, preferring the previous format's, so dotted stems such as release.2026 or audit.cdx survive.
+        var ext = ExportFormats.Select(ReportFormats.FileExtension).OrderByDescending(e => e.Length).Prepend(previous)
+            .FirstOrDefault(e => name.Length > e.Length && name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        var stem = ext is null ? path : path[..^ext.Length];
+        ExportPath = stem + ReportFormats.FileExtension(ExportFormats[ExportFormatIndex]);
+        if (_editing == "export" && (_caret > stem.Length || _caret >= path.Length))
+            _caret = ExportPath.Length;
     }
 
     /// <summary>The report as currently triaged: filtered findings and their metrics (export and on-screen KPIs).</summary>
