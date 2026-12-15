@@ -67,6 +67,30 @@ public sealed partial class TuiTests
     }
 
     [Fact]
+    public async Task F3_on_results_opens_advanced_options_and_reruns_with_them()
+    {
+        var repo = CleanRepo();
+        var app = App(repo, "--source", Src, "--enrich", "none");
+        app.HandleKey(K(ConsoleKey.Enter));
+        await app.PendingScan!;
+        app.Poll();
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        Assert.Contains("F3 Options", Frame(app), StringComparison.Ordinal);
+        Assert.False(app.LastOptions!.ProdOnly);
+
+        app.HandleKey(K(ConsoleKey.F3));
+        Assert.Equal(TuiScreen.Config, app.Screen);
+        Assert.Contains("F3 Compact", Frame(app), StringComparison.Ordinal);
+        Focus(app, "prod-only");
+        app.HandleKey(K(ConsoleKey.Spacebar));
+        app.HandleKey(K(ConsoleKey.F5));
+        await app.PendingScan!;
+        app.Poll();
+        Assert.Equal(TuiScreen.Results, app.Screen);
+        Assert.True(app.LastOptions!.ProdOnly);
+    }
+
+    [Fact]
     public async Task At_80_by_24_a_hidden_blocker_leads_to_paths_and_a_read_only_manifest_diff()
     {
         var repo = CleanRepo();
