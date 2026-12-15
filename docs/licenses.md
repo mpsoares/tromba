@@ -35,7 +35,7 @@ Use this pattern in `.tromba.yaml` after verifying the relevant packages and ter
 licenses:
   enabled: true
   fail_on: [strong-copyleft, unknown, proprietary]
-  allow_licenses: [LicenseRef-DevExpress-Commercial, LicenseRef-Incadea-Internal]
+  allow_licenses: [LicenseRef-DevExpress-Commercial, LicenseRef-Acme-Internal]
   overrides_file: .tromba/license-catalog.yaml
 ~~~
 
@@ -44,7 +44,7 @@ Commit the catalog alongside the config. Only `tiers` and `overrides` are permit
 ~~~yaml
 tiers:
   LicenseRef-DevExpress-Commercial: proprietary
-  LicenseRef-Incadea-Internal: proprietary
+  LicenseRef-Acme-Internal: proprietary
 overrides:
   - package: "nuget:DevExpress.*"
     version: "24.1.*"
@@ -53,8 +53,8 @@ overrides:
     author: "reviewer@example.com"
     reference: "SEC-123"
     review_by: "2027-06-30"
-  - package: "npm:@incadea/*"
-    license: LicenseRef-Incadea-Internal
+  - package: "npm:@acme/*"
+    license: LicenseRef-Acme-Internal
     reason: "Internal packages covered by the reviewed policy"
     reference: "SEC-124"
 ~~~
