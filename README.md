@@ -29,7 +29,7 @@ Releases: <https://github.com/mpsoares/tromba/releases>. Every merge to `main` i
 | `Tromba.<version>.nupkg` | .NET tool (needs the .NET 10 runtime) |
 | `SHA256SUMS` | checksums for all of the above, by asset name: `sha256sum -c --ignore-missing SHA256SUMS` in the download folder |
 
-**Package managers** (native binaries, upgraded with the package manager):
+**Package managers** (native binaries, upgraded with the package manager). `tromba update` tells you whether a newer release exists and prints the upgrade command for however you installed it:
 
 | Manager | Install | Upgrade |
 | --- | --- | --- |
@@ -112,7 +112,8 @@ tromba init
 | Preview upgrades as a diff | `tromba fix .` |
 | Apply, rebuild and re-scan, roll back on failure | `tromba fix . --verify --max-upgrade minor` |
 | Scan a folder of checkouts into one dashboard | `tromba org C:\src\repos --output-dir org-report --cache-dir .tromba-cache` |
-| Check repo, config, inventories, cache & toolchains (offline; add `--network` to probe APIs) | `tromba doctor .` (or `tromba doctor . --network --json`) |
+| Check repo, config, inventories, cache, toolchains, endpoint reachability & available updates | `tromba doctor .` (or `tromba doctor . --json`) |
+| Check for a newer release and print the upgrade command for this install | `tromba update` |
 | Managed Trivy checks (secrets, IaC, containers) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` (or `--trivy containers --image <ref>` / `--image-tar <file>`) |
 | Cache advisories between runs | `tromba scan . --cache-dir %LOCALAPPDATA%\tromba\cache` (`tromba cache info`, `tromba cache clean`) |
 
@@ -240,6 +241,7 @@ In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tuto
 - `--health deprecated|unlisted|abandoned` query nuget.org / registry.npmjs.org per package name.
 - `GITHUB_TOKEN` is sent only to the GitHub API origin and never logged.
 - `--check-feeds`, `tromba feeds` and `doctor --feeds` send package names to the configured Azure Artifacts feeds only, authenticated with `TROMBA_NUGET_TOKEN` / `TROMBA_NPM_TOKEN` (never logged).
+- `tromba update` and `tromba doctor` query `api.github.com` for the latest release (doctor also probes the configured endpoints); scans never check for updates.
 - `--source local:<path>` with no `--enrich` / `--health` / `--check-feeds` makes zero network calls.
 - Scans never execute build tools or package managers, except `dotnet restore` with `--allow-restore` (for projects with no restore output) and `tromba fix --verify`.
 

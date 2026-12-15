@@ -505,7 +505,7 @@ public sealed class FeedTests
             MockHttpHandler.Json(r.Path.EndsWith("v3/index.json", StringComparison.Ordinal) ? Index.Replace("URL", Nuget, StringComparison.Ordinal)
                 : r.Path.Contains("/flat2/", StringComparison.Ordinal) ? """{"versions":["1.0.0"]}""" : Metadata));
         await Run(Deps(http), "doctor", dir, "--json");
-        Assert.Empty(http.Requests);
+        Assert.DoesNotContain(http.Requests, r => r.Uri.Host == "pkgs.dev.azure.com"); // feeds only with --feeds
         var probe = await Run(Deps(http), "doctor", dir, "--feeds", "--json");
         Assert.Contains(allowed ? "read-confirmed" : "access-denied", probe.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic", probe.Stdout + probe.Stderr, StringComparison.Ordinal);

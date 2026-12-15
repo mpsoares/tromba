@@ -20,10 +20,9 @@ Before your first scan (or whenever you hit missing coverage, config errors, or 
 
 ```
 tromba doctor .
-tromba doctor . --network
 ```
 
-By default `tromba doctor` is completely offline and checks target manifests, restore coverage, `.tromba.yaml` validity and expired suppressions, baseline comparability, cache safety, environment variables (names only, never secret values), toolchains, and optional Trivy availability. Add `--network` to run lightweight HTTPS reachability probes against only the configured endpoints. See [Preflight checks](configuration.md#preflight-checks-tromba-doctor) for full details.
+`tromba doctor` checks target manifests, restore coverage, `.tromba.yaml` validity and expired suppressions, baseline comparability, cache safety, environment variables (names only, never secret values), toolchains, optional Trivy availability, HTTPS reachability of the configured endpoints, and whether a newer tromba release is available (with the upgrade command for your install). Unreachable endpoints are warnings, so it also works offline. See [Preflight checks](configuration.md#preflight-checks-tromba-doctor) for full details.
 
 ## 1. First scan
 
@@ -283,7 +282,7 @@ The scan fails on a missing version even when it has no CVE. `fix --check-feeds`
 | Fail on copyleft, proprietary or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
 | Interactive remediation plan or suppression register | `--html-interactive --format html --emit suppressions-html=suppressions.html` | [output formats](output-formats.md#html-reports) |
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
-| Check repo, config, coverage, cache, toolchains & endpoints | `tromba doctor .` (add `--network` or `--json`) | [configuration](configuration.md#preflight-checks-tromba-doctor) |
+| Check repo, config, coverage, cache, toolchains & endpoints | `tromba doctor .` (add `--json`) | [configuration](configuration.md#preflight-checks-tromba-doctor) |
 | Managed Trivy checks (secrets, IaC, built images) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` | [configuration](configuration.md#managed-trivy-integration) |
 | Confirm resolved versions exist on a private Azure Artifacts feed | `tromba feeds check .` or `--check-feeds` | [Azure DevOps](azure-devops.md#check-approved-versions-before-restore) |
 | CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |

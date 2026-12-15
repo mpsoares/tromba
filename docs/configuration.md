@@ -181,11 +181,11 @@ Run `tromba doctor [target]` to validate a repository and environment without ru
 
 ```
 tromba doctor .
-tromba doctor . --network --json
+tromba doctor . --json
 tromba doctor --trivy
 ```
 
-By default, `tromba doctor` is completely offline and checks:
+`tromba doctor` checks:
 
 - **target** — path exists and is a directory or supported manifest.
 - **config** — locates and validates `tromba.yaml` / `.tromba.yaml`, license override catalogs, local advisory paths, reachability symbol files, and warns on expired suppressions or license exceptions.
@@ -195,6 +195,23 @@ By default, `tromba doctor` is completely offline and checks:
 - **environment** — reports which Tromba auth, proxy, and cache environment variables are set (never prints values) and warns when `ghsa` is configured without `GITHUB_TOKEN`.
 - **trivy** — probes Trivy version compatibility (`>= 0.58.0`) when `--trivy`, `--trivy-path`, or `integrations.trivy.required` is set; otherwise checks `PATH` without spawning a subprocess.
 - **toolchains** — checks `PATH` for `dotnet`, `npm`, `pnpm`, and `yarn` (no subprocesses).
+- **network** — lightweight HTTPS reachability probes against only the configured advisory, enrichment, and registry endpoints (none when every source is `local:`). An unreachable endpoint or a timeout is a warning, so doctor still exits `0` on an offline machine; an HTTP error response is an error.
+- **update** — compares the running version with the latest GitHub release and, when one is newer, prints the upgrade command for how tromba was installed (same as [`tromba update`](#checking-for-updates)). A failed check is a warning.
 - **feeds** — only with `--feeds`: reads probe package metadata from each configured private feed and reports `read-confirmed` or a reason code. See [Verify read access](azure-devops.md#verify-read-access).
 
-Pass `--network` (with optional `--timeout <seconds>`, default `15`) to run lightweight HTTPS reachability probes against only the configured advisory, enrichment, and registry endpoints. `--feeds` implies `--network`. Inventory discovery stops after 30 seconds with a warning, so a target that is not a repository root (such as a home folder) cannot stall doctor. Pass `--trivy` by itself (`tromba doctor --trivy [--trivy-path <abs-path>] [--json]`) for the focused Trivy compatibility report. Exit code is `0` when no check has status `error` (warnings and info exit `0`) and `2` on usage errors or any `error` check.
+`--timeout <seconds>` (default `15`) bounds each network probe and the update check. `--network` is still accepted and changes nothing. Inventory discovery stops after 30 seconds with a warning, so a target that is not a repository root (such as a home folder) cannot stall doctor. Pass `--trivy` by itself (`tromba doctor --trivy [--trivy-path <abs-path>] [--json]`) for the focused Trivy compatibility report. Exit code is `0` when no check has status `error` (warnings and info exit `0`) and `2` on usage errors or any `error` check.
+
+## Checking for updates
+
+`tromba update` asks the GitHub API for the latest release, compares it with the running version and prints the command that upgrades this installation. It never downloads or replaces anything. Only this command and `tromba doctor` check for updates; scans never do.
+
+| Installed with | Detected from | Printed command |
+| --- | --- | --- |
+| Scoop | executable under `scoop\apps\tromba` | `scoop update tromba` |
+| winget | executable under `WinGet\Packages\mpsoares.Tromba*` or `WinGet\Links` | `winget upgrade mpsoares.Tromba` |
+| Homebrew | executable under `Cellar/tromba` | `brew upgrade tromba` |
+| .NET tool (global, `--tool-path` or local) | assembly under `.store/tromba` or the NuGet package folder | `gh release download` of the `.nupkg`, then `dotnet tool update` with the matching scope |
+| container image | `TROMBA_CONTAINER=1`, set by the image | `docker pull ghcr.io/mpsoares/tromba:<version>` |
+| single-file binary | anything else | `gh release download v<version>` of the archive for this OS and architecture, extracted into the current executable's folder |
+
+Exit codes: `0` up to date, `1` update available, `2` the check failed (offline, rate limited). `GITHUB_TOKEN`, when set, is sent to `api.github.com` only and raises the rate limit. `--timeout <seconds>` (default `30`) bounds the request.

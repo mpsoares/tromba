@@ -21,6 +21,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Tromba.Core\Tromba.Core.csproj" />
+    <InternalsVisibleTo Include="Tromba.Tests" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\LICENSES.md" Pack="true" PackagePath="\" />
     <None Include="..\..\assets\brand\tromba-icon-128.png" Pack="true" PackagePath="\icon.png" Visible="false" />
