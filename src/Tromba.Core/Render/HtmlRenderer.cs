@@ -92,12 +92,12 @@ public static class HtmlRenderer
             }
             if (interactive && (hasManagedFindings || r.Feeds is not null))
             {
-                b.A(HtmlUi.Controls(r.Feeds is null ? "findings" : "items")).A("<p style=\"font-size:13px;color:#475569\">Interactive display filters narrow visible rows without altering the assessment policy verdict.</p>");
+                b.A(HtmlUi.Controls(r.Feeds is null ? "findings" : "items", "Interactive display filters narrow visible rows without altering the assessment policy verdict."));
             }
         }
         else
         {
-            if (interactive) b.A(HtmlUi.Controls(hasManagedFindings || r.Feeds is not null ? "items" : "packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
+            if (interactive) b.A(HtmlUi.Controls(hasManagedFindings || r.Feeds is not null ? "items" : "packages", "Filters match individual findings and locations. Each matching package keeps its original priority and summary."));
             b.A(HtmlUi.Section($"Remediation Queue (highest risk first) · {plan.Items.Count} packages", open: true));
             Queue(b, plan, interactive, m.PolicyDecision);
             b.A(HtmlUi.End);
@@ -398,7 +398,7 @@ public static class HtmlRenderer
             if (i.Guidance.Length > 0) b.A($"<div style=\"margin-bottom:8px;font-size:13px;color:#334155;\"><strong>Action:</strong> {Html(i.Guidance)}</div>");
             if (interactive)
             {
-                b.A($"<details><summary>All advisories and locations ({g.Findings.Count} findings)</summary>");
+                b.A($"<details><summary>All advisories and locations ({Plural(g.Findings.Count, "finding", "findings")})</summary>");
                 foreach (var f in g.Findings)
                 {
                     var a = f.Advisory;
@@ -430,10 +430,13 @@ public static class HtmlRenderer
                 b.A("</ul></div>");
             }
 
-            b.A($"<div style=\"margin-bottom:8px;\"><strong style=\"font-size:12px;color:#475569;\">Affected Projects:</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;font-size:12px;{Mono}\">");
-            Projects(b, i.ProdProjects, isTest: false, 15);
-            Projects(b, i.TestProjects, isTest: true, 8);
-            b.A("</ul></div>");
+            if (!interactive) // interactive lists every location under each advisory instead
+            {
+                b.A($"<div style=\"margin-bottom:8px;\"><strong style=\"font-size:12px;color:#475569;\">Affected Projects:</strong><ul style=\"margin:4px 0 0 0;padding-left:18px;font-size:12px;{Mono}\">");
+                Projects(b, i.ProdProjects, isTest: false, 15);
+                Projects(b, i.TestProjects, isTest: true, 8);
+                b.A("</ul></div>");
+            }
             if (i.FixCommands.Count > 0)
             {
                 b.A($"<pre style=\"margin:8px 0 0 0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:4px;{Mono}font-size:12px;overflow-x:auto;\">{string.Join("\n", i.FixCommands.Select(Html))}</pre>");

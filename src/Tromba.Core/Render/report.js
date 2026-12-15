@@ -25,10 +25,13 @@
         return { row, facts };
     });
     const mirrors = all('[data-mirror]');
-    const sections = all('details');
+    const sections = all('details:not(.more)');
     const fields = new Map();
+    // The most useful filters stay inline; the rest go behind "More filters". A single value cannot filter anything.
+    const primary = new Set(['severity', 'kev', 'change', 'project', 'tier', 'status', 'kind', 'expiry', 'category']);
+    const more = tools.querySelector('.more');
     for (const [key, values] of options) {
-        if (!values.size) continue;
+        if (values.size < 2) continue;
         const label = document.createElement('label');
         label.textContent = labels[key];
         const select = document.createElement('select');
@@ -37,8 +40,11 @@
         select.addEventListener('change', update);
         fields.set(key, select);
         label.append(select);
-        tools.querySelector('.fields').append(label);
+        (primary.has(key) ? tools.querySelector('.fields') : more.querySelector('.fields')).append(label);
     }
+    more.hidden = !more.querySelector('label');
+    const cards = [];
+    const summaries = all('.section').map(section => [section, section.querySelector('summary'), section.querySelector('summary').textContent]);
 
     function update() {
         const text = query.value.trim().toLowerCase();
@@ -60,10 +66,25 @@
         if (text) filters.unshift('Search = ' + query.value.trim());
         status.textContent = (count ? '' : 'No matches. ') + 'Showing ' + count + ' of ' +
             items.length + ' ' + tools.dataset.unit + (filters.length ? ' · ' + filters.join(' · ') : '');
-        for (const section of all('.section')) {
-            const rows = section.querySelectorAll('[data-item], [data-mirror]');
-            if (rows.length) section.hidden = !section.querySelector('[data-item]:not([hidden]), [data-mirror]:not([hidden])');
+        for (const [section, summary, label] of summaries) {
+            const rows = section.querySelectorAll('[data-item]').length ? all('[data-item]', section) : all('[data-mirror]', section);
+            if (!rows.length) continue;
+            const shown = rows.filter(row => !row.hidden).length;
+            section.hidden = !shown;
+            summary.textContent = filtering ? label + ' · showing ' + shown + ' of ' + rows.length : label;
         }
+        for (const { card, filter, value } of cards) {
+            const on = filter === 'all' ? !filtering : !text && active.length === 1 && active[0][0] === filter && active[0][1].value === value;
+            card.classList.toggle('active', on);
+            card.querySelector('button').setAttribute('aria-pressed', String(on));
+        }
+        tools.classList.toggle('idle', !filtering);
+        if (active.some(([key]) => !primary.has(key))) more.open = true;
+        // Filters live in the URL so a reload or a shared link keeps the view; #item-N anchors are left alone.
+        const state = new URLSearchParams(active.map(([key, field]) => [key, field.value]));
+        if (text) state.set('q', query.value.trim());
+        const encoded = state.toString();
+        if (encoded || location.hash.includes('=')) history.replaceState(null, '', encoded ? '#' + encoded : location.pathname + location.search);
         if (filtering) {
             for (const table of all('table[data-grid]')) {
                 const section = table.closest('details');
@@ -93,11 +114,13 @@
         const { filter, value } = card.dataset;
         const field = fields.get(filter);
         if (filter !== 'all' && (!field || !options.get(filter).has(value))) continue;
+        cards.push({ card, filter, value });
         button(card, () => {
             clear();
             if (field) field.value = value;
             update();
-            tools.scrollIntoView({ block: 'nearest' });
+            const first = document.querySelector('[data-item]:not([hidden]), [data-mirror]:not([hidden])');
+            (first?.closest('.section') ?? first ?? tools).scrollIntoView({ block: 'start' });
         });
     }
     for (const table of all('table[data-grid]')) {
@@ -119,6 +142,13 @@
         closed.forEach(section => section.open = true);
     });
     window.addEventListener('afterprint', () => closed.forEach(section => section.open = false));
+    window.addEventListener('hashchange', () => document.getElementById(location.hash.slice(1))?.closest('details')?.setAttribute('open', ''));
+    if (location.hash.includes('=')) {
+        for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
+            if (key === 'q') query.value = value;
+            else if (fields.has(key) && [...fields.get(key).options].some(o => o.value === value)) fields.get(key).value = value;
+        }
+    }
     update();
     tools.hidden = false;
 })();
