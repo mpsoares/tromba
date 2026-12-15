@@ -250,6 +250,7 @@ In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tuto
 | `tromba org` | [docs/org.md](https://github.com/mpsoares/tromba/blob/main/docs/org.md) |
 | Reachability analysis | [docs/reachability.md](https://github.com/mpsoares/tromba/blob/main/docs/reachability.md) |
 | Package health signals | [docs/package-health.md](https://github.com/mpsoares/tromba/blob/main/docs/package-health.md) |
+| Tromba vs Trivy comparison & hybrid guide | [docs/trivy.md](https://github.com/mpsoares/tromba/blob/main/docs/trivy.md) |
 | Building, testing, releasing | [CONTRIBUTING.md](https://github.com/mpsoares/tromba/blob/main/CONTRIBUTING.md) |
 
 ## License

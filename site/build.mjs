@@ -34,6 +34,7 @@ const NAV = [
     { slug: 'org', src: 'docs/org.md', title: 'tromba org' },
     { slug: 'reachability', src: 'docs/reachability.md' },
     { slug: 'package-health', src: 'docs/package-health.md' },
+    { slug: 'trivy', src: 'docs/trivy.md', title: 'Tromba vs Trivy' },
     { slug: 'azure-devops', src: 'docs/azure-devops.md', title: 'Azure DevOps' },
   ] },
   { group: 'Reference', items: [
