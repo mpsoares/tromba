@@ -342,6 +342,36 @@ public sealed class FeedTests
     }
 
     [Fact]
+    public async Task Unknown_package_does_not_block_another_packages_fix()
+    {
+        var (dir, source) = VulnerableProject();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"web","dependencies":{"abc":"^1.0.0","zed":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "package-lock.json"), """
+            {"name":"web","lockfileVersion":3,"packages":{"":{"name":"web","dependencies":{"abc":"^1.0.0","zed":"1.0.0"}},"node_modules/abc":{"version":"1.0.0"},"node_modules/zed":{"version":"1.0.0"}}}
+            """);
+        var http = new MockHttpHandler(r => r.Path.EndsWith("/zed", StringComparison.Ordinal) ? MockHttpHandler.Status(HttpStatusCode.Forbidden) : Versions("1.0.0", "1.1.1"));
+        var result = await Run(Deps(http), "fix", dir, "--check-feeds", "--source", "local:" + source, "--apply");
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        Assert.Contains("^1.1.1", File.ReadAllText(Path.Combine(dir, "package.json")), StringComparison.Ordinal);
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+    }
+
+    [Theory]
+    [InlineData(true, "missing", "package-absent")]
+    [InlineData(false, "unknown", "unconfirmed-absence")]
+    public async Task Nuget_404_is_absence_only_after_authenticated_index(bool indexOk, string status, string reason)
+    {
+        var http = new MockHttpHandler(r => r.Path.EndsWith("v3/index.json", StringComparison.Ordinal)
+            ? (indexOk ? MockHttpHandler.Json(Index.Replace("URL", Nuget, StringComparison.Ordinal)) : MockHttpHandler.Status(HttpStatusCode.NotFound))
+            : MockHttpHandler.Status(HttpStatusCode.NotFound));
+        var occurrence = new PackageOccurrence { Ecosystem = Ecosystems.NuGet, Name = "Abc", ResolvedVersion = "1.0.0", ProjectPath = "a.csproj", InventoryPath = "obj/project.assets.json", Context = "net10.0", DependencyContext = "direct" };
+        var report = new FeedReport();
+        await FeedCheck.EvaluateAsync([occurrence], report, Deps(http), Ct);
+        var item = Assert.Single(report.Packages);
+        Assert.Equal((status, reason), (item.Status, item.Reason));
+    }
+
+    [Fact]
     public async Task Additional_advisory_and_disappearing_candidate_prevent_edits()
     {
         var (dir, source) = VulnerableProject();

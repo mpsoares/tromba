@@ -39,7 +39,8 @@ public static class FeedRemediation
             var choices = new List<PackageCoordinate>();
             var reason = "verification-required";
             if (g.TargetFix is null) reason = "no-common-published-fix";
-            else if (complete && report.ExitCode != 2 && report.Evidence.TryGetValue((g.Ecosystem, key), out var evidence))
+            // Gate per package: uncertainty elsewhere in the inventory does not block this package's fix.
+            else if (complete && !Uncertain(report, g.Ecosystem, g.Name) && report.Evidence.TryGetValue((g.Ecosystem, key), out var evidence))
             {
                 var versions = evidence.SelectMany(e => e.Versions).Distinct(StringComparer.Ordinal)
                     .Where(v => SemVer.Compare(v, g.TargetFix) >= 0 && SemVer.Compare(v, g.ResolvedVersion) > 0
@@ -80,6 +81,14 @@ public static class FeedRemediation
             }
         }
         finally { foreach (var client in clients.Values) client.Dispose(); }
+    }
+
+    // A package is uncertain when any of its resolved versions is unknown or its declaration conflicts with the graph.
+    private static bool Uncertain(FeedReport report, string ecosystem, string name)
+    {
+        var comparison = ecosystem == Ecosystems.NuGet ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return report.Packages.Any(p => p.Ecosystem == ecosystem && p.Status == "unknown" && string.Equals(p.Name, name, comparison))
+            || report.Issues.Any(i => i.Reason.Split(' ') is [_, var n, ..] && string.Equals(n, name, comparison));
     }
 
     private static async Task<bool> ListedAsync(FeedReport report, PackageCoordinate candidate,

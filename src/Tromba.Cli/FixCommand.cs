@@ -150,7 +150,9 @@ internal static class FixCommand
             await stderr.WriteLineAsync($"warning: [{e.Code}] {TerminalText.Sanitize(e.Scope)}: {TerminalText.Sanitize(e.Message)}").ConfigureAwait(false);
         }
 
-        if (outcome.Report.Feeds is not null && outcome.Report.AssessmentStatus != AssessmentStatuses.Complete)
+        // Feed uncertainty is gated per package by the feed plan. Incomplete advisory evidence still blocks the run.
+        if (outcome.Report.Feeds is not null && outcome.Report.AssessmentStatus != AssessmentStatuses.Complete
+            && (outcome.Report.Coverage.Failed > 0 || outcome.Report.OperationalErrors.Any(e => e.Code != "FEED_INCOMPLETE")))
         {
             await stderr.WriteLineAsync("Cannot plan fixes with incomplete feed or advisory evidence.");
             return ExitCodes.OperationalError;
