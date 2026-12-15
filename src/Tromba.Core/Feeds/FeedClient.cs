@@ -59,7 +59,8 @@ internal sealed partial class FeedClient : IDisposable
 
     private async Task<JsonDocument> ReadAsync(string url, CancellationToken ct)
     {
-        const int maxBytes = 16 * 1024 * 1024;
+        // Azure serves full npm packuments only (vite is ~40 MB); abbreviated metadata is ignored.
+        const int maxBytes = 64 * 1024 * 1024;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         try

@@ -45,8 +45,12 @@ internal sealed partial class FeedClient
         foreach (var res in resources.EnumerateArray())
         {
             if (Text(res, "@type") != (view ? "VssQualifiedFeedViewId" : "VssFeedId")
-                || Text(res, "@id") is not { } urn || !urn.StartsWith("urn:uuid:", StringComparison.Ordinal)) continue;
-            var value = urn[9..].Replace("%40", "@", StringComparison.Ordinal);
+                || Text(res, "@id") is not { } urn) continue;
+            // Azure Artifacts names a view as com.visualstudio.feeds.feedview:<feed>@<view>.
+            var prefix = urn.StartsWith("urn:uuid:", StringComparison.Ordinal) ? "urn:uuid:"
+                : view && urn.StartsWith("com.visualstudio.feeds.feedview:", StringComparison.Ordinal) ? "com.visualstudio.feeds.feedview:" : null;
+            if (prefix is null) continue;
+            var value = urn[prefix.Length..].Replace("%40", "@", StringComparison.Ordinal);
             var tokens = value.Split('@');
             if (tokens.Length is 1 or 2 && tokens.All(t => Guid.TryParseExact(t, "D", out _))) ids.Add(value);
         }
