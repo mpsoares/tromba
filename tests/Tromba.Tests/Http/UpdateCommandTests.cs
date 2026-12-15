@@ -85,6 +85,7 @@ public sealed class UpdateCommandTests
     [Fact]
     public void Container_and_raw_binary_channels()
     {
+        Assert.Equal("run with dotnet", UpdateCommand.UpgradeCommand("/usr/lib/dotnet/dotnet", "/src/out/", "2.0.0", _ => null).Channel);
         Assert.Equal(("container image", "docker pull ghcr.io/mpsoares/tromba:2.0.0"),
             UpdateCommand.UpgradeCommand("/usr/local/bin/tromba", "/usr/local/bin/", "2.0.0", k => k == "TROMBA_CONTAINER" ? "1" : null));
         var (channel, cmd) = UpdateCommand.UpgradeCommand("/opt/tromba/tromba", "/opt/tromba/", "2.0.0", _ => null);

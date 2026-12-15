@@ -120,7 +120,8 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   run feeds check web --json
   run scan web --source "$src" --check-feeds --format json --emit feeds-csv="$out/feeds.csv"
   run doctor --help
-  run doctor . --json
+  # doctor always probes endpoints and checks for updates: a refusing proxy keeps it offline and deterministic.
+  https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 no_proxy= NO_PROXY= run doctor . --json
   run doctor --trivy --trivy-path "$root/nonexistent-trivy" --json
   mv "$out" "$2"
 }

@@ -122,6 +122,9 @@ internal static class UpdateCommand
         if (dir.Contains("/tromba/", ic) && dir.Contains("/tools/net", ic))
             return (".NET local tool", nupkg + "Tromba --add-source tromba-pkg");
 
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", ic))
+            return ("run with dotnet", $"download the {latest} release from {ReleasesPage}/tag/v{latest}");
+
         var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
         if (OperatingSystem.IsWindows())
             return ("single-file binary", $"gh release download v{latest} -R mpsoares/tromba -p \"tromba-*-win-{arch}.zip\" -O tromba.zip --clobber && tar -xf tromba.zip -C \"{Path.GetDirectoryName(processPath)}\"");
