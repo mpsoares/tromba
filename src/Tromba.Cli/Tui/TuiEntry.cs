@@ -135,6 +135,7 @@ public sealed partial class TuiApp
             if (located.Path is { } path) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
             var network = o.Sources.Where(s => !s.StartsWith("local:", StringComparison.OrdinalIgnoreCase)).Concat(o.Enrichments).ToList();
             if (o.Health.Any(HealthKinds.NeedsRegistry)) network.Add("package registries");
+            if (o.CheckFeeds) network.Add("private feeds");
             if (o.AllowRestore) network.Add("dotnet restore");
             if (o.Trivy.Count > 0) network.Add(o.Trivy.Contains(ManagedCategories.Containers) ? "trivy DB/registry" : "trivy DB/checks");
             var filters = ReportViews.ScanFilters(o.ToEffectiveOptions()).Predicates();

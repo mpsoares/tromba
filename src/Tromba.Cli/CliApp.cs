@@ -11,6 +11,9 @@ public static class CliApp
     /// <param name="terminal">An interactive terminal (stdin and stdout attached to a console), or null when piped / CI.</param>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies? deps = null, CancellationToken ct = default, Tui.ITerminal? terminal = null)
     {
+        if (args.Count > 0 && args[0] == "feeds")
+            return await FeedCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct);
+
         if (args.Count > 0 && args[0] == "cache")
         {
             var d = deps ?? new ScanDependencies();

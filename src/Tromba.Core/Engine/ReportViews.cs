@@ -82,7 +82,7 @@ public static class ReportViews
             FailOnEpss = o.FailOnEpss,
             FailOnNewOnly = o.FailOnNewOnly,
             IgnoreUnreachableInPolicy = o.IgnoreUnreachableInPolicy,
-        }, o.FilterAffectsPolicy ? predicates : [], report.Licenses?.PolicyViolations?.Count ?? 0, report.Health?.PolicyViolations?.Count ?? 0, managedActive);
+        }, o.FilterAffectsPolicy ? predicates : [], report.Licenses?.PolicyViolations?.Count ?? 0, report.Health?.PolicyViolations?.Count ?? 0, managedActive, report.Feeds?.Missing ?? 0);
         report.PolicyStatus = m.PolicyDecision.Status;
     }
 

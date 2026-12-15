@@ -44,6 +44,7 @@ internal static class DoctorCommand
           --trivy                 Probe managed Trivy binary resolution and version compatibility
                                   (by itself without target/other flags, outputs the focused Trivy compatibility report)
           --trivy-path <path>     Explicit absolute path to the trivy executable (never relative)
+          --feeds                 Verify configured private feeds with known package probes
           --network               Opt-in live HTTPS reachability probes for configured endpoints (off by default)
           --timeout <seconds>     Per-request timeout for --network probes (default: 15)
           --no-color              Disable ANSI colors (also honored via NO_COLOR env var or piped output)
@@ -86,6 +87,7 @@ internal static class DoctorCommand
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies deps, CancellationToken ct)
     {
+        bool checkFeeds = false;
         bool checkTrivy = false;
         bool network = false;
         bool json = false;
@@ -109,6 +111,10 @@ internal static class DoctorCommand
                 case "-h" or "--help":
                     await stdout.WriteAsync(Help).ConfigureAwait(false);
                     return ExitCodes.Ok;
+                case "--feeds":
+                    if (eq > 0) return await Usage(stderr, "--feeds takes no value");
+                    checkFeeds = true;
+                    break;
                 case "--trivy":
                     if (eq > 0)
                     {
@@ -204,7 +210,7 @@ internal static class DoctorCommand
         var useColor = stdoutIsTerminal && !noColor && string.IsNullOrEmpty(deps.GetEnvironmentVariable("NO_COLOR"));
 
         // Preserve exact backwards-compatible output shape for `tromba doctor --trivy [--trivy-path ...] [--json]`.
-        var trivyOnlyMode = checkTrivy && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && timeoutSeconds is null;
+        var trivyOnlyMode = checkTrivy && !checkFeeds && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && timeoutSeconds is null;
         if (trivyOnlyMode)
         {
             return await RunTrivyOnlyAsync(trivyPath, json, useColor, stdout, stderr, deps, ct).ConfigureAwait(false);
@@ -218,6 +224,7 @@ internal static class DoctorCommand
             explicitTrivy: checkTrivy,
             trivyPath: trivyPath,
             network: network,
+            checkFeeds: checkFeeds,
             timeoutSeconds: timeoutSeconds,
             json: json,
             useColor: useColor,
@@ -261,6 +268,7 @@ internal static class DoctorCommand
         bool explicitTrivy,
         string? trivyPath,
         bool network,
+        bool checkFeeds,
         int? timeoutSeconds,
         bool json,
         bool useColor,
@@ -384,6 +392,29 @@ internal static class DoctorCommand
             }
         }
 
+        if (checkFeeds)
+        {
+            foreach (var probe in await Feeds.FeedCheck.ProbeAsync(deps, ct))
+            {
+                var unverified = probe.Reason.StartsWith("set-", StringComparison.Ordinal);
+                checks.Add(new DoctorCheck("feeds:" + probe.Project, "feeds", probe.Reason == "read-confirmed" ? "ok" : unverified ? "warn" : "error",
+                    probe.Reason, NextStep: probe.Reason switch
+                    {
+                        "read-confirmed" => null,
+                        "feed-not-configured" => "Set TROMBA_NUGET_FEED and/or TROMBA_NPM_FEED in a trusted profile or protected CI variable.",
+                        "token-not-configured" => "Map TROMBA_NUGET_TOKEN or TROMBA_NPM_TOKEN from a secret manager or CI secret.",
+                        "invalid-feed-url" or "unsupported-feed-count" => "Use up to two NuGet and one npm https://pkgs.dev.azure.com Azure Artifacts endpoint without credentials or query.",
+                        "untrusted-or-missing-resource" or "invalid-service-index" => "The service index points outside the configured organization or feed. Check the feed URL.",
+                        "authentication-failed" => "Token rejected. Renew a Packaging Read token for this organization.",
+                        "access-denied" => "Grant this identity Feed Reader access to the feed.",
+                        "unconfirmed-absence" => "Feed or probe package not found. Check the organization, project, feed and probe package names.",
+                        "timeout" or "feed-unreachable" or "rate-limited" => "Feed did not answer. Check network or proxy access and retry.",
+                        _ when unverified => $"Settings valid, read access unverified. Set {probe.Reason[4..]} to one known approved package per feed, comma-separated.",
+                        _ => "Feed response was not usable. Check the feed URL and retry.",
+                    }));
+            }
+        }
+
         var hasError = checks.Any(c => c.Status == "error");
         var hasWarn = checks.Any(c => c.Status == "warn");
         var overallStatus = hasError ? "error" : hasWarn ? "warn" : "ok";
@@ -391,11 +422,11 @@ internal static class DoctorCommand
         var displayTarget = targetValid ? fullTarget : targetArg;
         if (json)
         {
-            await stdout.WriteAsync(FormatFullJson(displayTarget, overallStatus, network, checks)).ConfigureAwait(false);
+            await stdout.WriteAsync(FormatFullJson(displayTarget, overallStatus, network || checkFeeds, checks)).ConfigureAwait(false);
         }
         else
         {
-            await stdout.WriteAsync(FormatFullText(displayTarget, overallStatus, network, checks, useColor)).ConfigureAwait(false);
+            await stdout.WriteAsync(FormatFullText(displayTarget, overallStatus, network || checkFeeds, checks, useColor)).ConfigureAwait(false);
         }
 
         return hasError ? ExitCodes.OperationalError : ExitCodes.Ok;

@@ -100,3 +100,17 @@ tromba scan . --split-by service --output-dir reports
 ## Security of rendered output
 
 Advisory text is untrusted. Markdown output escapes inline-significant characters, links are emitted only for absolute `http(s)` URLs, HTML escapes untrusted content, and table output strips control characters. Interactive HTML embeds a fixed script that reads escaped values locally and requires no network requests or external libraries.
+
+## Private feed results
+
+With `--check-feeds`, the scan JSON adds `feeds` with status counts, per-version evidence and locations, coverage issues, skips, and separate published and approved fix targets. A missing version fails policy even if there are no CVEs. Unverified evidence takes precedence and exits 2.
+
+~~~sh
+tromba scan . --check-feeds --format html --html-interactive --output report.html --emit feeds-csv=feeds.csv
+tromba feeds requests . --format markdown
+tromba feeds requests . --include-fixes --source local:advisories
+~~~
+
+HTML has expandable feed rows and the interactive report can filter by status, ecosystem and project. The TUI exposes a per-run toggle, details in Diagnostics and a separate `feeds-csv` export. Ordinary findings CSV is unchanged. The Markdown request list includes only confirmed missing versions. It writes to stdout and never submits a request. Proposed fixes require explicit advisory selection and do not change the inventory exit code. The optional OSV and GHSA sources send dependency coordinates externally.
+
+For a faster comparison, run `tromba feeds check . --since ../base-checkout` with a separate resolved base directory. Changes to package, version, project, inventory, framework or relationship trigger checks. Missing or incomplete base data triggers a full check. When nothing changed, no request is made and feed settings are not validated, so the check exits 0. Use a full check for CI since feed changes alone are invisible to this comparison.

@@ -65,3 +65,9 @@ Tromba does not create branches or commits; do that in your script or pipeline.
 | `0` | plan printed, or edits applied (and verified) |
 | `1` | `--verify` failed; all changes rolled back |
 | `2` | usage or operational error; nothing written |
+
+## Limit edits to private feed versions
+
+Run `tromba fix . --check-feeds` after [configuring Azure Artifacts](azure-devops.md#check-approved-versions-before-restore). The plan keeps published advisory fixes separate from eligible feed versions. It checks up to 12 ordered alternatives per package against the selected advisory sources. A candidate must satisfy all applicable advisory ranges and upgrade limits. Missing or uncertain alternatives require manual review.
+
+`--apply` rechecks planned versions immediately before writing. Refresh lockfiles and rerun `tromba feeds check .` afterwards. `--verify` also checks the actual refreshed graph and rolls back if any resulting package is absent or unverified. Restore tools use their own configured credentials. Keep the CI restore private-only.

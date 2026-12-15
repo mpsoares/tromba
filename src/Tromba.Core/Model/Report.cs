@@ -390,6 +390,9 @@ public sealed class Finding
     /// <summary>In-memory affected range/version metadata from advisory sources, used to validate remediation targets.</summary>
     [JsonIgnore] public List<Advisory.RawAffected>? Affected { get; init; }
 
+    [JsonIgnore] public string? SuggestedVersion => FeedFix?.Target ?? RecommendedFix;
+    [JsonIgnore] public string? SuggestedUpgrade => FeedFix?.Target is { } target ? Versioning.SemVer.ClassifyUpgrade(Package.ResolvedVersion, target) : UpgradeType;
+    [JsonIgnore] internal Feeds.FeedFix? FeedFix { get; set; }
     public Finding ShallowClone() => (Finding)MemberwiseClone();
 }
 
@@ -404,6 +407,7 @@ public sealed class AssessmentReport
     public BaselineSummary? BaselineSummary { get; set; }
     public LicenseSummary? Licenses { get; set; }
     public HealthSummary? Health { get; set; }
+    public Feeds.FeedReport? Feeds { get; set; }
     public ManagedScanSection? Managed { get; set; }
     [JsonIgnore] public IReadOnlyList<SuppressionDecision> SuppressionDecisions { get; set; } = [];
     public List<SuppressedFinding>? SuppressedFindings { get; set; }

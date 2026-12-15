@@ -125,6 +125,7 @@ public sealed class DotnetRestoreRunner(TimeSpan timeout, Action<string>? verbos
         }
 
         // Keep restore non-interactive and quiet; never inherit a terminal prompt for credentials.
+        Feeds.FeedClient.StripSecrets(psi);
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         psi.Environment["DOTNET_NOLOGO"] = "1";
         psi.Environment["NUGET_CREDENTIALPROVIDERS_NONINTERACTIVE"] = "true";

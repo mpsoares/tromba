@@ -57,6 +57,16 @@ public sealed partial class TuiApp
     {
         var report = outcome.Report;
         var rows = new List<Panel>();
+        if (report.Feeds is { } feeds)
+        {
+            rows.Add(new Panel("Private feeds", [feeds.Summary()]));
+            foreach (var i in feeds.Issues) rows.Add(new Panel("Incomplete", [i.Project, i.Reason]));
+            foreach (var p in feeds.Packages)
+                rows.Add(new Panel(p.Status, [$"{p.Ecosystem} {p.Name}@{p.Version}", p.Reason,
+                    .. p.Locations.Select(l => $"{l.Project}  {l.Context}  {l.Relationship}  {string.Join(" > ", l.Path ?? [])}")]));
+            foreach (var f in feeds.Fixes)
+                rows.Add(new Panel("Feed fix", [f.Name, f.Reason, $"Published {f.Published}  Feed {f.Target}"]));
+        }
         foreach (var e in report.OperationalErrors)
             rows.Add(new Panel(e.Code, [e.Scope ?? "", e.Message]));
         foreach (var warning in outcome.Warnings)

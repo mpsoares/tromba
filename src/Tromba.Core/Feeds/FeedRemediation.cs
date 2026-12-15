@@ -1,0 +1,136 @@
+using Tromba.Advisory;
+using Tromba.Fix;
+using Tromba.Model;
+using Tromba.Render;
+using Tromba.Scanning;
+using Tromba.Versioning;
+
+namespace Tromba.Feeds;
+
+public sealed record FeedFix(string Ecosystem, string Name, string Installed, string? Published, string? Target, string Reason);
+
+public static class FeedRemediation
+{
+    public static async Task IncludeFixesAsync(FeedReport report, List<PackageOccurrence> inventory, string source,
+        ScanDependencies deps, CancellationToken ct)
+    {
+        using var http = ScanPipeline.CreateHttpClient(deps);
+        var options = new ScanOptions { Sources = [source] };
+        var provider = ScanPipeline.BuildProvider(options, deps, http, _ => { });
+        var query = await provider.QueryAsync(inventory.Select(o => o.Coordinate).Distinct().ToList(), ct);
+        if (query.Failed || query.Partial || query.OperationalErrors.Count != 0)
+        {
+            report.Issues.Add(new(".", "advisory-assessment-incomplete"));
+            return;
+        }
+        await PlanAsync(report, Engine.FindingEngine.BuildFindings(inventory, query), provider, deps, true, ct);
+    }
+
+    // Use all advisory ranges, including those hidden later by display filters or exceptions.
+    // Probe only a bounded shortlist and never ask public registries for available releases.
+    internal static async Task PlanAsync(FeedReport report, List<Finding> findings, IAdvisoryProvider provider,
+        ScanDependencies deps, bool complete, CancellationToken ct)
+    {
+        const int limit = 12;
+        var pending = new List<(PackageGroup Group, List<PackageCoordinate> Choices, string Reason)>();
+        foreach (var g in Grouping.ByPackage(findings, "package"))
+        {
+            var key = FeedCheck.Key(g.Ecosystem, g.Name);
+            var choices = new List<PackageCoordinate>();
+            var reason = "verification-required";
+            if (g.TargetFix is null) reason = "no-common-published-fix";
+            else if (complete && report.ExitCode != 2 && report.Evidence.TryGetValue((g.Ecosystem, key), out var evidence))
+            {
+                var versions = evidence.SelectMany(e => e.Versions).Distinct(StringComparer.Ordinal)
+                    .Where(v => SemVer.Compare(v, g.TargetFix) >= 0 && SemVer.Compare(v, g.ResolvedVersion) > 0
+                        && (!SemVer.Parse(v).IsPrerelease || SemVer.Parse(g.ResolvedVersion).IsPrerelease)
+                        && Grouping.IsSafeForGroup(g.Findings, v))
+                    .Order(Comparer<string>.Create(SemVer.Compare)).ThenBy(v => v, StringComparer.Ordinal).Take(limit + 1).ToList();
+                var missing = evidence.All(e => e.Error is null && !e.Versions.Any(v => FeedClient.Equal(g.Ecosystem, v, g.TargetFix)));
+                if (missing && versions.Count == 0) reason = "approval-required";
+                if (versions.Count > limit) reason = "candidate-limit";
+                foreach (var version in versions.Take(limit))
+                    choices.Add(new(g.Ecosystem, g.Name, version));
+            }
+            pending.Add((g, choices, reason));
+        }
+
+        var coords = pending.SelectMany(p => p.Choices).Distinct().ToList();
+        var checkedVersions = coords.Count == 0 ? new QueryResult() : await provider.QueryAsync(coords, ct);
+        var verified = !checkedVersions.Failed && !checkedVersions.Partial && checkedVersions.OperationalErrors.Count == 0;
+        var clients = new Dictionary<string, FeedClient>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var (g, choices, reason) in pending)
+            {
+                string? target = null;
+                if (verified)
+                {
+                    foreach (var candidate in choices)
+                    {
+                        if (checkedVersions.Matches.TryGetValue(candidate, out var ids) && ids.Count != 0) continue;
+                        if (!await ListedAsync(report, candidate, clients, deps, ct)) continue;
+                        target = candidate.ResolvedVersion;
+                        break;
+                    }
+                }
+                var fix = new FeedFix(g.Ecosystem, g.Name, g.ResolvedVersion, g.TargetFix, target, target is null ? reason : "approved");
+                report.Fixes.Add(fix);
+                foreach (var f in g.Findings) f.FeedFix = fix;
+            }
+        }
+        finally { foreach (var client in clients.Values) client.Dispose(); }
+    }
+
+    private static async Task<bool> ListedAsync(FeedReport report, PackageCoordinate candidate,
+        Dictionary<string, FeedClient> clients, ScanDependencies deps, CancellationToken ct)
+    {
+        if (candidate.Ecosystem == Ecosystems.Npm) return true;
+        var id = FeedCheck.Key(candidate.Ecosystem, candidate.Name);
+        foreach (var e in report.Evidence[(candidate.Ecosystem, id)])
+        {
+            if (!e.Versions.Contains(candidate.ResolvedVersion, StringComparer.Ordinal)) continue;
+            try
+            {
+                if (!clients.TryGetValue(e.Endpoint, out var client))
+                {
+                    clients[e.Endpoint] = client = new FeedClient(candidate.Ecosystem, deps, e.Endpoint);
+                    await client.InitializeAsync(ct);
+                }
+                if (await client.IsListedAsync(id, candidate.ResolvedVersion, ct)) return true;
+            }
+            catch (FeedException) { /* Another eligible feed may confirm listing. */ }
+        }
+        return false;
+    }
+
+    public static async Task<bool> RecheckAsync(FixPlan plan, ScanDependencies deps, CancellationToken ct)
+    {
+        var targets = plan.Targets.Select(c => new PackageCoordinate(c.Ecosystem, c.Package, c.TargetVersion ?? "")).Distinct().ToArray();
+        if (targets.Length == 0) return false;
+        foreach (var t in targets)
+        {
+            var ok = false;
+            try
+            {
+                foreach (var url in FeedClient.Endpoints(t.Ecosystem, deps))
+                {
+                    try
+                    {
+                        using var client = new FeedClient(t.Ecosystem, deps, url);
+                        await client.InitializeAsync(ct);
+                        var versions = await client.VersionsAsync(t.Name, ct);
+                        if (!versions.Contains(t.ResolvedVersion, StringComparer.Ordinal)
+                            || !await client.IsListedAsync(t.Name, t.ResolvedVersion, ct)) continue;
+                        ok = true;
+                        break;
+                    }
+                    catch (FeedException) { /* Require at least one confirmed source. */ }
+                }
+            }
+            catch (FeedException) { return false; }
+            if (!ok) return false;
+        }
+        return true;
+    }
+}

@@ -103,6 +103,12 @@ public static class FixExecutor
                 return result;
             }
 
+            if (outcome.Report.Feeds is { ExitCode: not 0 } feeds)
+            {
+                result.Failure = "Post-restore private feed check failed. " + feeds.Summary();
+                return result;
+            }
+
             if (outcome.Report.AssessmentStatus != AssessmentStatuses.Complete)
             {
                 result.Failure = $"re-scan assessment was {outcome.Report.AssessmentStatus} (expected complete); cannot confirm fixes";

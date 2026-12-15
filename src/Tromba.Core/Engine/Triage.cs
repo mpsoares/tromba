@@ -247,7 +247,7 @@ public static class PolicyEvaluator
 
     public static PolicyDecision Decide(string assessmentStatus, IReadOnlyList<Finding> findings, CoverageSummary coverage,
         PolicyOptions opts, IReadOnlyList<string> filters, int licenseViolations = 0, int healthViolations = 0,
-        IReadOnlyList<ManagedFinding>? managedFindings = null)
+        IReadOnlyList<ManagedFinding>? managedFindings = null, int feedViolations = 0)
     {
         var scope = filters.Count > 0 ? "scan-filters" : "all-active";
         if (assessmentStatus == AssessmentStatuses.Failed)
@@ -269,6 +269,7 @@ public static class PolicyEvaluator
         if (opts.MinCoverage > 0 && coverage.Discovered > 0 && coverage.CoveragePercent < opts.MinCoverage)
             Record("coverage", "block", FormattableString.Invariant($"Coverage {coverage.CoveragePercent}% below {opts.MinCoverage}%"));
         if (licenseViolations > 0) Record("license", "block", "License violations", licenseViolations);
+        if (feedViolations > 0) Record("feeds", "block", "Package versions missing from private feeds", feedViolations);
         if (healthViolations > 0) Record("health", "block", "Package health violations", healthViolations);
 
         var threshold = opts.FailOn.Trim().ToLowerInvariant();

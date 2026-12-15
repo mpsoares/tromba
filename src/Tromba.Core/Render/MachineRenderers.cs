@@ -240,7 +240,7 @@ public static class SarifRenderer
             w.WriteNumber("ruleIndex", ruleIndex[f.Advisory.Id]);
             w.WriteString("level", Level(f.Severity.Normalized));
             var msg = $"{f.Package.Ecosystem} package {f.Package.Name}@{f.Package.ResolvedVersion} matches advisory {f.Advisory.Id} ({ReportText.Upper(f.Severity.Normalized)})";
-            if (f.RecommendedFix is { } fix) msg += $". Recommended upgrade: >= {fix}.";
+            if (f.SuggestedVersion is { } fix) msg += $". Recommended upgrade: >= {fix}.";
             if (TerminalText.Sanitize(f.Advisory.Summary) is { Length: > 0 } sum) msg += " " + sum;
             w.WriteStartObject("message");
             w.WriteString("text", msg);
@@ -281,7 +281,7 @@ public static class SarifRenderer
             w.WriteString("resolvedVersion", f.Package.ResolvedVersion);
             w.WriteString("relationship", f.DependencyContext.Relationship);
             w.WriteBoolean("isFixable", f.IsFixable);
-            if (f.RecommendedFix is { } rf) w.WriteString("recommendedFix", rf);
+            if (f.SuggestedVersion is { } rf) w.WriteString("recommendedFix", rf);
             if (f.DependencyContext.IsDev is { } dev) w.WriteBoolean("isDev", dev);
             if (f.ThreatIntel is { } ti)
             {
@@ -1031,9 +1031,9 @@ public static class CycloneDxRenderer
             w.WriteString("description", desc);
         }
 
-        if (!string.IsNullOrWhiteSpace(f.RecommendedFix))
+        if (!string.IsNullOrWhiteSpace(f.SuggestedVersion))
         {
-            w.WriteString("recommendation", $"Upgrade to >= {TerminalText.Sanitize(f.RecommendedFix)}");
+            w.WriteString("recommendation", $"Upgrade to >= {TerminalText.Sanitize(f.SuggestedVersion)}");
         }
 
         var safeRefs = f.Advisory.References

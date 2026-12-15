@@ -51,6 +51,8 @@ public static class TableRenderer
 
         var m = r.Metadata;
         Line($"{ToolInfo.Name} {m.ToolVersion} - dependency vulnerability assessment");
+        if (r.Feeds is { } feeds)
+            foreach (var line in feeds.Render().Split('\n')) Line(line);
         Line($"Target:   {TerminalText.Sanitize(m.TargetPath)}");
         Line($"Scanned:  {m.ScanTimestamp}");
         Line($"Sources:  {TerminalText.Sanitize(m.AdvisorySource)}");
@@ -142,7 +144,7 @@ public static class TableRenderer
                 f.Severity.RawScore?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-",
                 TerminalText.Sanitize($"{f.Package.Ecosystem}:{f.Package.Name}"),
                 TerminalText.Sanitize(f.Package.ResolvedVersion),
-                f.RecommendedFix is null ? "-" : TerminalText.Sanitize(f.RecommendedFix) + (f.UpgradeType is null ? "" : $" ({f.UpgradeType})"),
+                f.SuggestedVersion is null ? "-" : TerminalText.Sanitize(f.SuggestedVersion) + (f.SuggestedUpgrade is null ? "" : $" ({f.SuggestedUpgrade})"),
                 TerminalText.Sanitize(f.Advisory.Id),
                 f.DependencyContext.Relationship + (f.DependencyContext.IsDev == true ? ",dev" : "") + (f.TestOnly ? ",test" : ""),
                 f.Locations.Count.ToString(CultureInfo.InvariantCulture),

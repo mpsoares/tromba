@@ -575,6 +575,26 @@
           } }
       }
     },
+    "feeds": {
+      "type": "object",
+      "required": ["packages", "issues", "skipped", "available", "missing", "unknown", "exitCode"],
+      "properties": {
+        "fixes": { "type": "array", "items": { "type": "object", "required": ["ecosystem", "name", "installed", "reason"] } },
+        "packages": { "type": "array", "items": {
+          "type": "object", "required": ["ecosystem", "name", "version", "status", "reason", "locations"],
+          "properties": {
+            "ecosystem": { "enum": ["NuGet", "npm"] },
+            "name": { "type": "string" }, "version": { "type": "string" },
+            "status": { "enum": ["available", "missing", "unknown"] },
+            "reason": { "type": "string" },
+            "locations": { "type": "array", "items": { "type": "object", "required": ["project", "inventory", "context", "relationship"] } }
+          }
+        } },
+        "issues": { "type": "array" }, "skipped": { "type": "array" },
+        "available": { "type": "integer" }, "missing": { "type": "integer" },
+        "unknown": { "type": "integer" }, "exitCode": { "enum": [0, 1, 2] }
+      }
+    },
     "managed": {
       "type": "object",
       "required": ["runs", "findings", "metrics"],

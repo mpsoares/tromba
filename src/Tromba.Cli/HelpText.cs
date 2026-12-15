@@ -7,6 +7,8 @@ internal static class HelpText
 
         USAGE
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
+          tromba feeds check [target] [--json] [--since <base-directory>]
+          tromba feeds requests [target] [--format markdown] [--include-fixes --source <source>]
           tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|minor|major]
                                              plan manifest upgrades for fixable findings (dry run unless --apply /
                                              --verify; see 'tromba fix --help')
@@ -54,6 +56,7 @@ internal static class HelpText
                                          epss  FIRST EPSS exploit probability (sends CVE ids only)
                                        Auto-enabled by --kev-only, --fail-on-kev (kev) and --min-epss, --fail-on-epss, --sort epss (epss).
           --timeout <seconds>          Per HTTP request (default 30). 429/503/transient errors retry 3x with backoff.
+          --check-feeds                Require resolved versions in configured private Azure Artifacts feeds.
           --allow-restore              Run 'dotnet restore <project>' (no shell, --timeout bounded) for a .csproj that has
                                        neither obj/project.assets.json nor packages.lock.json. Off by default; failures
                                        are isolated per project (DOTNET_RESTORE_FAILED). Never runs npm or node.
@@ -71,7 +74,7 @@ internal static class HelpText
 
         OUTPUT
           --format <fmt>               table (default) | json | markdown (md) | action-md | pr-comment | html |
-                                       suppressions-html | sarif | csv | cyclonedx-json (cyclonedx).
+                                       suppressions-html | sarif | csv | feeds-csv | cyclonedx-json (cyclonedx).
                                        JSON follows schemas/report.v1.schema.json.
                                        suppressions-html covers all configured rules, independent of display filters.
                                        pr-comment: compact gate + baseline delta + top actions for a PR comment.

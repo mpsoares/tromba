@@ -90,20 +90,21 @@ public static class HtmlRenderer
             {
                 b.A($"<div style=\"background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:14px 16px;border-radius:6px;margin-bottom:16px;\"><strong>No actionable vulnerabilities found</strong> within scanned scope ({c.Assessed} assessed inventories) as of {Html(m.ScanTimestamp)}.</div>");
             }
-            if (interactive && hasManagedFindings)
+            if (interactive && (hasManagedFindings || r.Feeds is not null))
             {
-                b.A(HtmlUi.Controls("findings")).A("<p style=\"font-size:13px;color:#475569\">Interactive display filters narrow visible rows without altering the assessment policy verdict.</p>");
+                b.A(HtmlUi.Controls(r.Feeds is null ? "findings" : "items")).A("<p style=\"font-size:13px;color:#475569\">Interactive display filters narrow visible rows without altering the assessment policy verdict.</p>");
             }
         }
         else
         {
-            if (interactive) b.A(HtmlUi.Controls(hasManagedFindings ? "items" : "packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
+            if (interactive) b.A(HtmlUi.Controls(hasManagedFindings || r.Feeds is not null ? "items" : "packages")).A("<p style=\"font-size:13px;color:#475569\">Filters match individual findings and locations. Each matching package keeps its original priority and summary.</p>");
             b.A(HtmlUi.Section($"Remediation Queue (highest risk first) · {plan.Items.Count} packages", open: true));
             Queue(b, plan, interactive, m.PolicyDecision);
             b.A(HtmlUi.End);
             Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items, interactive);
         }
 
+        if (r.Feeds is { } feeds) b.A(FeedRenderer.Section(feeds));
         if (r.Managed is { } managed)
         {
             RenderManaged(b, managed, interactive, m.PolicyDecision);

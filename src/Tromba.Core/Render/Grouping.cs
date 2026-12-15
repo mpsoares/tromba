@@ -114,7 +114,7 @@ public static class Grouping
         {
             g.AdvisoryIds.Sort(StringComparer.Ordinal);
             g.Projects = g.Projects.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-            g.TargetFix = ChooseGroupTargetFix(g);
+            g.TargetFix = g.Findings[0].FeedFix is { } fix ? fix.Target : ChooseGroupTargetFix(g);
         }
 
         var mode = sortMode.Trim().ToLowerInvariant();
@@ -240,7 +240,7 @@ public static class Grouping
         return SemVer.ChooseRecommendedFix(g.ResolvedVersion, safe);
     }
 
-    private static bool IsSafeForGroup(List<Finding> findings, string candidate)
+    internal static bool IsSafeForGroup(List<Finding> findings, string candidate)
     {
         foreach (var f in findings)
         {

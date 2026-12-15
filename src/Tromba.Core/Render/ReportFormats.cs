@@ -29,14 +29,15 @@ public static class ReportFormats
     public const string SuppressionsHtml = "suppressions-html";
     public const string Html = "html";
     public const string Sarif = "sarif";
+    public const string FeedsCsv = "feeds-csv";
     public const string Csv = "csv";
     public const string CycloneDx = "cyclonedx-json";
     public const string PrComment = "pr-comment";
 
-    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, CycloneDx];
+    public static readonly string[] All = [Table, Json, Markdown, ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, FeedsCsv, CycloneDx];
 
     /// <summary>Accepted spellings, including aliases (<c>md</c>, <c>cyclonedx</c>).</summary>
-    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, CycloneDx, "cyclonedx"];
+    public static readonly string[] Accepted = [Table, Json, Markdown, "md", ActionMarkdown, PrComment, Html, SuppressionsHtml, Sarif, Csv, FeedsCsv, CycloneDx, "cyclonedx"];
 
     public static string? Normalize(string value) => value.ToLowerInvariant() switch
     {
@@ -51,7 +52,7 @@ public static class ReportFormats
         Json => ".json",
         Html or SuppressionsHtml => ".html",
         Sarif => ".sarif",
-        Csv => ".csv",
+        Csv or FeedsCsv => ".csv",
         Table => ".txt",
         CycloneDx => ".cdx.json",
         _ => ".md",
@@ -66,6 +67,7 @@ public static class ReportFormats
         Html => Utf8(HtmlRenderer.Render(report, s.Manifests, s.HtmlInteractive)),
         SuppressionsHtml => Utf8(SuppressionHtmlRenderer.Render(report, s.HtmlInteractive)),
         Sarif => Utf8(SarifRenderer.Render(report, s.Manifests)),
+        FeedsCsv => Utf8(FeedRenderer.Csv(report.Feeds)),
         Csv => Utf8(CsvRenderer.Render(report)),
         CycloneDx => Utf8(CycloneDxRenderer.Render(report, occurrences ?? [])),
         _ => Utf8(TableRenderer.Render(report, new TableOptions
