@@ -46,6 +46,7 @@ internal static class DoctorCommand
           --trivy-path <path>     Explicit absolute path to the trivy executable (never relative)
           --network               Opt-in live HTTPS reachability probes for configured endpoints (off by default)
           --timeout <seconds>     Per-request timeout for --network probes (default: 15)
+          --no-color              Disable ANSI colors (also honored via NO_COLOR env var or piped output)
           --json                  Output machine-readable JSON
           -h, --help              Show this help
 
@@ -81,11 +82,14 @@ internal static class DoctorCommand
         string? Detail = null,
         string? NextStep = null);
 
-    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, ScanDependencies deps, CancellationToken ct)
+    private const string AnsiReset = "\u001b[0m";
+
+    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies deps, CancellationToken ct)
     {
         bool checkTrivy = false;
         bool network = false;
         bool json = false;
+        bool noColor = false;
         string? target = null;
         string? trivyPath = null;
         string? configPath = null;
@@ -165,6 +169,14 @@ internal static class DoctorCommand
                     break;
                 }
 
+                case "--no-color":
+                    if (eq > 0)
+                    {
+                        return await Usage(stderr, "--no-color does not take a value").ConfigureAwait(false);
+                    }
+
+                    noColor = true;
+                    break;
                 case "--json":
                     if (eq > 0)
                     {
@@ -189,11 +201,13 @@ internal static class DoctorCommand
             }
         }
 
+        var useColor = stdoutIsTerminal && !noColor && string.IsNullOrEmpty(deps.GetEnvironmentVariable("NO_COLOR"));
+
         // Preserve exact backwards-compatible output shape for `tromba doctor --trivy [--trivy-path ...] [--json]`.
         var trivyOnlyMode = checkTrivy && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && timeoutSeconds is null;
         if (trivyOnlyMode)
         {
-            return await RunTrivyOnlyAsync(trivyPath, json, stdout, stderr, deps, ct).ConfigureAwait(false);
+            return await RunTrivyOnlyAsync(trivyPath, json, useColor, stdout, stderr, deps, ct).ConfigureAwait(false);
         }
 
         return await RunFullAsync(
@@ -206,13 +220,14 @@ internal static class DoctorCommand
             network: network,
             timeoutSeconds: timeoutSeconds,
             json: json,
+            useColor: useColor,
             stdout: stdout,
             stderr: stderr,
             deps: deps,
             ct: ct).ConfigureAwait(false);
     }
 
-    private static async Task<int> RunTrivyOnlyAsync(string? trivyPath, bool json, TextWriter stdout, TextWriter stderr, ScanDependencies deps, CancellationToken ct)
+    private static async Task<int> RunTrivyOnlyAsync(string? trivyPath, bool json, bool useColor, TextWriter stdout, TextWriter stderr, ScanDependencies deps, CancellationToken ct)
     {
         var scanner = CreateTrivyScanner(trivyPath, deps);
         TrivyProbeResult probe;
@@ -232,7 +247,7 @@ internal static class DoctorCommand
         }
         else
         {
-            await stdout.WriteAsync(FormatTrivyText(probe)).ConfigureAwait(false);
+            await stdout.WriteAsync(FormatTrivyText(probe, useColor)).ConfigureAwait(false);
         }
 
         return probe.Ok ? ExitCodes.Ok : ExitCodes.OperationalError;
@@ -248,6 +263,7 @@ internal static class DoctorCommand
         bool network,
         int? timeoutSeconds,
         bool json,
+        bool useColor,
         TextWriter stdout,
         TextWriter stderr,
         ScanDependencies deps,
@@ -379,7 +395,7 @@ internal static class DoctorCommand
         }
         else
         {
-            await stdout.WriteAsync(FormatFullText(displayTarget, overallStatus, network, checks)).ConfigureAwait(false);
+            await stdout.WriteAsync(FormatFullText(displayTarget, overallStatus, network, checks, useColor)).ConfigureAwait(false);
         }
 
         return hasError ? ExitCodes.OperationalError : ExitCodes.Ok;
@@ -1075,34 +1091,82 @@ internal static class DoctorCommand
         _ => $"{(bytes / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.InvariantCulture)} MiB",
     };
 
-    private static string FormatFullText(string target, string overallStatus, bool networkChecked, IReadOnlyList<DoctorCheck> checks)
+    private static string Paint(string text, string code, bool useColor) =>
+        useColor ? $"\u001b[{code}m{text}{AnsiReset}" : text;
+
+    private static string[] RenderLogoLines(bool useColor)
+    {
+        // Mirrors assets/brand/tromba-icon.svg: teal shield with elephant head, eyes, and curled trunk.
+        string S(string t) => Paint(t, "1;36", useColor); // bright teal/cyan shield & eyes
+        string E(string t) => Paint(t, "36", useColor);   // elephant silhouette
+        return
+        [
+            $"  {S("___---___")}  ",
+            $" {S("/")}  {E(".---.")}  {S("\\")} ",
+            $"{S("|")} {E("(|")} {S("o o")} {E("|)")} {S("|")}",
+            $" {S("\\")}  {E("\\   /")}  {S("/")} ",
+            $"  {S("'.")} {E("| |_|")}{S("'")}  ",
+            $"    {S("'._.'")}    ",
+        ];
+    }
+
+    private static string FormatFullText(string target, string overallStatus, bool networkChecked, IReadOnlyList<DoctorCheck> checks, bool useColor)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"{ToolInfo.Name} doctor ({ToolInfo.Version})");
-        sb.AppendLine($"  Target:   {TerminalText.Sanitize(target)}");
-        sb.AppendLine($"  Mode:     {(networkChecked ? "offline + network" : "offline (use --network to probe endpoints)")}");
-        sb.AppendLine($"  Status:   {overallStatus}");
+        var logo = RenderLogoLines(useColor);
+        var statusCode = overallStatus switch
+        {
+            "ok" => "1;32",
+            "warn" => "1;33",
+            _ => "1;31",
+        };
+        var modeText = networkChecked ? "offline + network" : "offline (use --network to probe endpoints)";
+        var headerLines = new[]
+        {
+            $"{Paint(ToolInfo.Name, "1;36", useColor)} {Paint("doctor", "1", useColor)} {Paint($"({ToolInfo.Version})", "2", useColor)}",
+            Paint("NuGet & npm dependency security preflight", "2", useColor),
+            $"{Paint("Target:", "2", useColor)} {TerminalText.Sanitize(target)}",
+            $"{Paint("Mode:", "2", useColor)}   {Paint(modeText, networkChecked ? "36" : "2", useColor)}",
+            $"{Paint("Status:", "2", useColor)} {Paint(overallStatus, statusCode, useColor)}",
+            "",
+        };
+
+        for (var i = 0; i < logo.Length; i++)
+        {
+            var right = headerLines[i];
+            if (right.Length > 0)
+            {
+                sb.Append("  ").Append(logo[i]).Append("   ").Append(right);
+            }
+            else
+            {
+                sb.Append("  ").Append(logo[i].TrimEnd());
+            }
+
+            sb.AppendLine();
+        }
+
         sb.AppendLine();
 
         foreach (var c in checks)
         {
-            var tag = c.Status switch
+            var (rawTag, tagCode) = c.Status switch
             {
-                "ok" => "[OK]  ",
-                "warn" => "[WARN]",
-                "error" => "[ERR] ",
-                "info" => "[INFO]",
-                _ => "[SKIP]",
+                "ok" => ("[OK]  ", "1;32"),
+                "warn" => ("[WARN]", "1;33"),
+                "error" => ("[ERR] ", "1;31"),
+                "info" => ("[INFO]", "36"),
+                _ => ("[SKIP]", "2"),
             };
-            sb.AppendLine($"  {tag} {c.Id,-14} {TerminalText.Sanitize(c.Summary)}");
+            sb.AppendLine($"  {Paint(rawTag, tagCode, useColor)} {Paint($"{c.Id,-14}", "1", useColor)} {TerminalText.Sanitize(c.Summary)}");
             if (!string.IsNullOrWhiteSpace(c.Detail))
             {
-                sb.AppendLine($"         {"",-14} {TerminalText.Sanitize(c.Detail)}");
+                sb.AppendLine($"         {"",-14} {Paint(TerminalText.Sanitize(c.Detail), "2", useColor)}");
             }
 
             if (!string.IsNullOrWhiteSpace(c.NextStep))
             {
-                sb.AppendLine($"         {"",-14} Next: {TerminalText.Sanitize(c.NextStep)}");
+                sb.AppendLine($"         {"",-14} {Paint("Next:", "36", useColor)} {TerminalText.Sanitize(c.NextStep)}");
             }
         }
 
@@ -1112,7 +1176,13 @@ internal static class DoctorCommand
         var info = checks.Count(c => c.Status == "info");
         var skip = checks.Count(c => c.Status == "skipped");
         sb.AppendLine();
-        sb.AppendLine($"Summary: {ok} ok, {warn} warn, {err} error, {info} info, {skip} skipped");
+        sb.AppendLine(
+            $"{Paint("Summary:", "1", useColor)} " +
+            $"{Paint($"{ok} ok", ok > 0 ? "1;32" : "2", useColor)}, " +
+            $"{Paint($"{warn} warn", warn > 0 ? "1;33" : "2", useColor)}, " +
+            $"{Paint($"{err} error", err > 0 ? "1;31" : "2", useColor)}, " +
+            $"{Paint($"{info} info", info > 0 ? "36" : "2", useColor)}, " +
+            $"{Paint($"{skip} skipped", "2", useColor)}");
         return sb.ToString();
     }
 
@@ -1156,11 +1226,11 @@ internal static class DoctorCommand
         return Encoding.UTF8.GetString(ms.ToArray()) + "\n";
     }
 
-    private static string FormatTrivyText(TrivyProbeResult p)
+    private static string FormatTrivyText(TrivyProbeResult p, bool useColor)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"{ToolInfo.Name} doctor --trivy");
-        sb.AppendLine($"  Status:              {(p.Ok ? "ok (compatible)" : "failed")}");
+        sb.AppendLine($"{Paint(ToolInfo.Name, "1;36", useColor)} {Paint("doctor --trivy", "1", useColor)}");
+        sb.AppendLine($"  Status:              {(p.Ok ? Paint("ok (compatible)", "1;32", useColor) : Paint("failed", "1;31", useColor))}");
         sb.AppendLine($"  Minimum supported:   {TrivyProbe.MinimumSupportedVersion}");
         if (!string.IsNullOrEmpty(p.ExecutablePath))
         {
@@ -1169,7 +1239,7 @@ internal static class DoctorCommand
 
         if (!string.IsNullOrEmpty(p.Version))
         {
-            sb.AppendLine($"  Detected version:    {TerminalText.Sanitize(p.Version)}");
+            sb.AppendLine($"  Detected version:    {Paint(TerminalText.Sanitize(p.Version), "1", useColor)}");
         }
 
         if (p.Metadata is { } md)
@@ -1188,11 +1258,11 @@ internal static class DoctorCommand
 
         if (!p.Ok)
         {
-            sb.AppendLine($"  Problem:             [{TerminalText.Sanitize(p.ProblemCode ?? "TRIVY_PROBE_FAILED")}] {TerminalText.Sanitize(p.ProblemMessage)}");
-            sb.AppendLine("  Next step:           Install Trivy >= 0.58.0 on PATH or pass --trivy-path <absolute-path>.");
+            sb.AppendLine($"  Problem:             {Paint($"[{TerminalText.Sanitize(p.ProblemCode ?? "TRIVY_PROBE_FAILED")}] {TerminalText.Sanitize(p.ProblemMessage)}", "1;31", useColor)}");
+            sb.AppendLine($"  Next step:           {Paint("Install Trivy >= 0.58.0 on PATH or pass --trivy-path <absolute-path>.", "36", useColor)}");
         }
 
-        sb.AppendLine($"  Not checked:         {UnknownsNote}");
+        sb.AppendLine($"  Not checked:         {Paint(UnknownsNote, "2", useColor)}");
         return sb.ToString();
     }
 

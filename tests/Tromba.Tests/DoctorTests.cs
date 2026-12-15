@@ -17,11 +17,14 @@ public sealed class DoctorTests
         }
         """;
 
-    private static async Task<TestSupport.CliResult> RunWith(ScanDependencies deps, params string[] args)
+    private static async Task<TestSupport.CliResult> RunWith(ScanDependencies deps, params string[] args) =>
+        await RunWithTerminal(deps, stdoutIsTerminal: false, args);
+
+    private static async Task<TestSupport.CliResult> RunWithTerminal(ScanDependencies deps, bool stdoutIsTerminal, params string[] args)
     {
         var stdout = new StringWriter(new StringBuilder()) { NewLine = "\n" };
         var stderr = new StringWriter(new StringBuilder()) { NewLine = "\n" };
-        var code = await CliApp.RunAsync(args, stdout, stderr, stdoutIsTerminal: false, deps, TestContext.Current.CancellationToken);
+        var code = await CliApp.RunAsync(args, stdout, stderr, stdoutIsTerminal: stdoutIsTerminal, deps, TestContext.Current.CancellationToken);
         return new TestSupport.CliResult(code, stdout.ToString(), stderr.ToString());
     }
 
@@ -394,6 +397,65 @@ public sealed class DoctorTests
         {
             Assert.Equal("info", GetCheck(doc, "network").GetProperty("status").GetString());
         }
+    }
+
+    [Fact]
+    public async Task Doctor_color_and_ascii_logo_respect_terminal_no_color_env_and_json()
+    {
+        var repo = CreateCleanNpmRepo();
+
+        // 1. Interactive terminal -> colored ASCII logo + colored status tags
+        var tty = await RunWithTerminal(OfflineDeps(), stdoutIsTerminal: true, "doctor", repo);
+        Assert.Equal(ExitCodes.Ok, tty.ExitCode);
+        Assert.Contains("\u001b[1;36m", tty.Stdout); // teal shield/title
+        Assert.Contains("\u001b[1;32m[OK]", tty.Stdout);
+        Assert.Contains("___---___", tty.Stdout);
+        Assert.Contains("o o", tty.Stdout);
+
+        // 2. --no-color on interactive terminal -> zero ANSI escapes, plain ASCII logo preserved
+        var noColor = await RunWithTerminal(OfflineDeps(), stdoutIsTerminal: true, "doctor", repo, "--no-color");
+        Assert.Equal(ExitCodes.Ok, noColor.ExitCode);
+        Assert.DoesNotContain("\u001b[", noColor.Stdout);
+        Assert.Contains("___---___", noColor.Stdout);
+        Assert.Contains("[OK]", noColor.Stdout);
+
+        // 3. NO_COLOR env var on interactive terminal -> zero ANSI escapes
+        var envNoColor = await RunWithTerminal(OfflineDeps(getEnv: k => k == "NO_COLOR" ? "1" : null), stdoutIsTerminal: true, "doctor", repo);
+        Assert.Equal(ExitCodes.Ok, envNoColor.ExitCode);
+        Assert.DoesNotContain("\u001b[", envNoColor.Stdout);
+
+        // 4. Piped output (stdoutIsTerminal: false) -> zero ANSI escapes
+        var piped = await RunWithTerminal(OfflineDeps(), stdoutIsTerminal: false, "doctor", repo);
+        Assert.Equal(ExitCodes.Ok, piped.ExitCode);
+        Assert.DoesNotContain("\u001b[", piped.Stdout);
+
+        // 5. --json on interactive terminal -> valid JSON, no ANSI escapes, no logo
+        var json = await RunWithTerminal(OfflineDeps(), stdoutIsTerminal: true, "doctor", repo, "--json");
+        Assert.Equal(ExitCodes.Ok, json.ExitCode);
+        Assert.DoesNotContain("\u001b[", json.Stdout);
+        Assert.DoesNotContain("___---___", json.Stdout);
+        using (var doc = JsonDocument.Parse(json.Stdout))
+        {
+            Assert.Equal("tromba-doctor/1", doc.RootElement.GetProperty("schema").GetString());
+        }
+
+        // 6. Focused `doctor --trivy` respects terminal color and --no-color
+        var trustedBin = Path.Combine(TestSupport.NewTempDir(), OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
+        var okScanner = new TrivyScanner(
+            new FakeManagedRunner((_, _) => new ManagedProcessResult(false, false, false, false, false, 0, Encoding.UTF8.GetBytes(TrivyVersionJson), "", TimeSpan.FromMilliseconds(1))),
+            fileExists: p => p == trustedBin,
+            controlledWorkingDir: TestSupport.NewTempDir());
+        var trivyColor = await RunWithTerminal(OfflineDeps(managed: (_, _) => okScanner), stdoutIsTerminal: true, "doctor", "--trivy", "--trivy-path", trustedBin);
+        Assert.Equal(ExitCodes.Ok, trivyColor.ExitCode);
+        Assert.Contains("\u001b[1;32mok (compatible)", trivyColor.Stdout);
+
+        var trivyNoColor = await RunWithTerminal(OfflineDeps(managed: (_, _) => okScanner), stdoutIsTerminal: true, "doctor", "--trivy", "--trivy-path", trustedBin, "--no-color");
+        Assert.Equal(ExitCodes.Ok, trivyNoColor.ExitCode);
+        Assert.DoesNotContain("\u001b[", trivyNoColor.Stdout);
+        Assert.Contains("ok (compatible)", trivyNoColor.Stdout);
+
+        // 7. --no-color=value rejected
+        Assert.Equal(ExitCodes.OperationalError, (await RunWith(OfflineDeps(), "doctor", "--no-color=1")).ExitCode);
     }
 
     [Fact]
