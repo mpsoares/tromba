@@ -390,6 +390,16 @@ public sealed class FeedTests
         Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
     }
 
+    [Fact]
+    public async Task Verification_required_names_the_missing_evidence()
+    {
+        var (dir, source) = VulnerableProject();
+        var http = new MockHttpHandler(_ => MockHttpHandler.Status(HttpStatusCode.Forbidden));
+        var result = await Run(Deps(http), "feeds", "requests", dir, "--include-fixes", "--source", "local:" + source);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("verification-required (feed status of this package is unknown)", result.Stderr, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(true, "missing", "package-absent")]
     [InlineData(false, "unknown", "unconfirmed-absence")]

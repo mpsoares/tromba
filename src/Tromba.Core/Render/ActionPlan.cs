@@ -282,7 +282,7 @@ public sealed class ActionPlan
                 var fix = TerminalText.Sanitize(g.PublishedFix!);
                 return ([], $"Published fix {fix} is not in the private feed and no approved alternative qualifies. Request approval for {TerminalText.Sanitize(g.Name)} {fix}.");
             }
-            if (g.Findings[0].FeedFix is { } feed) return ([], "Private feed review required: " + feed.Reason);
+            if (g.Findings[0].FeedFix is { } feed) return ([], "Private feed review required: " + feed.Reason + (feed.Detail is null ? "" : $" ({feed.Detail})"));
             return ([], "No published fixed version is listed by the advisory source. Evaluate whether the vulnerable code path is reachable, apply vendor mitigations, or replace the package.");
         }
 

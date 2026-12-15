@@ -21,7 +21,7 @@ internal static class FeedRenderer
             b.Append("</details>");
         }
         foreach (var f in report.Fixes)
-            b.Append($"<p>Fix for {Html(f.Name)}@{Html(f.Installed)} | Published {Html(f.Published ?? "-")} | Feed {Html(f.Target ?? "-")} | {Html(f.Reason)}</p>");
+            b.Append($"<p>Fix for {Html(f.Name)}@{Html(f.Installed)} | Published {Html(f.Published ?? "-")} | Feed {Html(f.Target ?? "-")} | {Html(f.Reason)}{(f.Detail is null ? "" : " (" + Html(f.Detail) + ")")}</p>");
         return b.Append(HtmlUi.End).ToString();
     }
 
