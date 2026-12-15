@@ -214,7 +214,7 @@ With `fix --check-feeds` or `feeds requests --include-fixes`, each vulnerable pa
 
 ### Verify read access
 
-Use `tromba doctor . --feeds --json` with `TROMBA_NUGET_PROBE` containing a known package ID per configured feed in the same comma-separated order, and `TROMBA_NPM_PROBE` containing a known npm package name. This reads package metadata and does not print feed URLs or tokens. Each feed reports `read-confirmed`, a warning when no probe package is set, or a reason code such as `feed-not-configured`, `token-not-configured`, `authentication-failed`, `access-denied`, `unconfirmed-absence` or `timeout` with its own next step. The default doctor command makes no private feed calls.
+Use `tromba doctor . --feeds --json` with `TROMBA_NUGET_PROBE` containing a known package ID per configured feed in the same comma-separated order, and `TROMBA_NPM_PROBE` containing a known npm package name. This reads package metadata and does not print feed URLs or tokens. Each feed reports `read-confirmed`, a warning when no probe package is set, or a reason code such as `feed-not-configured`, `token-not-configured`, `authentication-failed`, `access-denied`, `unconfirmed-absence` or `timeout` with its own next step. `--feeds` implies `--network`, so the same run also probes the configured advisory and registry endpoints. The default doctor command makes no network calls.
 
 ### Optional isolated restore experiment
 
