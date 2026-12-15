@@ -346,6 +346,16 @@ public sealed class RendererTests
     }
 
     [Fact]
+    public async Task Html_leads_with_the_verdict_links_the_queue_and_names_coverage_gaps()
+    {
+        var html = (await Offline(TestSupport.CopyToTemp(TestSupport.Mixed), "html")).Stdout;
+        Assert.Contains(">POLICY FAIL</span>", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"#item-1\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"item-1\"", html, StringComparison.Ordinal);
+        Assert.Contains("<code>broken/package.json</code> (failed)", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Action_md_is_one_risk_ordered_queue_with_global_ranks()
     {
         var r = await Run(Intel(), "scan", CleanRepo(), "--source", Src, "--enrich", "kev", "--format", "action-md");

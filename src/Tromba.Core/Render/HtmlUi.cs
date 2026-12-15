@@ -11,6 +11,44 @@ internal static class HtmlUi
 
     internal const string End = "</div></details>";
 
+    internal static string PolicyPill(string status) => status switch
+    {
+        PolicyStatuses.Pass => Pill("#15803d", "POLICY PASS"),
+        PolicyStatuses.Fail => Pill("#dc2626", "POLICY FAIL"),
+        _ => Pill("#475569", "POLICY " + Upper(status)),
+    };
+
+    private static string Pill(string bg, string text) =>
+        $"<span class='pill' style=\"background:{bg};color:#fff;padding:2px 8px;border-radius:4px;font-weight:700;font-size:12px;\">{Html(text)}</span>";
+
+    internal static (string Bg, string Fg) SeverityColors(string? severity) => severity switch
+    {
+        Severities.Critical => ("#dc2626", "#ffffff"),
+        Severities.High => ("#ea580c", "#ffffff"),
+        Severities.Medium => ("#f59e0b", "#1f2937"),
+        Severities.Low => ("#0284c7", "#ffffff"),
+        _ => ("#64748b", "#ffffff"),
+    };
+
+    internal const string Badge = "display:inline-block;font-weight:700;font-size:11px;padding:2px 8px;border-radius:4px;margin-right:6px;white-space:nowrap;";
+
+    /// <summary>"3 high, 2 medium" (zero tiers omitted).</summary>
+    internal static string SeverityWords(SeverityCounts c) => string.Join(", ",
+        new[] { (c.Critical, "critical"), (c.High, "high"), (c.Medium, "medium"), (c.Low, "low"), (c.Unknown, "unknown") }
+            .Where(x => x.Item1 > 0).Select(x => $"{x.Item1} {x.Item2}"));
+
+    /// <summary>Names every discovered inventory that was not assessed, so the reader can close the gap.</summary>
+    internal static string CoverageGapList(CoverageSummary c, int max = 20)
+    {
+        var gaps = c.Items.Where(i => i.Status is CoverageStatuses.Unassessed or CoverageStatuses.Unsupported or CoverageStatuses.Failed).ToList();
+        if (gaps.Count == 0) return "";
+        var b = new StringBuilder("<ul style=\"margin:6px 0 0 0;padding-left:18px;font-size:12px;\">");
+        foreach (var g in gaps.Take(max))
+            b.Append($"<li><code>{Html(g.ProjectPath)}</code> ({Html(g.Status)}){(g.Reason is null ? "" : ": " + Html(g.Reason))}{(g.Instructions is null ? "" : $"<br><span style=\"color:#78350f;\">{Html(g.Instructions)}</span>")}</li>");
+        if (gaps.Count > max) b.Append($"<li>...and {gaps.Count - max} more</li>");
+        return b.Append("</ul>").ToString();
+    }
+
     internal static string Card(string label) => label switch
     {
         "Critical" => "data-filter='severity' data-value='critical'",
@@ -26,7 +64,7 @@ internal static class HtmlUi
         "Strong Copyleft" => "data-filter='tier' data-value='strong-copyleft'",
         "Proprietary" => "data-filter='tier' data-value='proprietary'",
         "Curated" => "data-filter='curation' data-value='curated'",
-        "Conflicts" => "data-filter='curation' data-value='conflict'",
+        "Curation conflicts" => "data-filter='curation' data-value='conflict'",
         "Review overdue" => "data-filter='curation' data-value='overdue'",
         "Expired overrides" => "data-filter='curation' data-value='expired'",
         "Unresolved" => "data-filter='resolution' data-value='unresolved'",
@@ -121,6 +159,11 @@ internal static class HtmlUi
         .section-body table {min-width:600px}
         .section-body tbody tr:hover {background:#f1f7ff}
         [hidden] {display:none!important}
+        .queue th {white-space:nowrap}
+        .queue td {overflow-wrap:break-word}
+        .queue td.pkg {overflow-wrap:anywhere}
+        .queue a:hover {text-decoration:underline!important}
+        [id^=item-] {scroll-margin-top:96px}
         .audit {margin:0;background:#f1f5f9;color:#243750;font:14px/1.5 system-ui,sans-serif}
         .audit main {max-width:1180px;margin:20px auto;background:white}
         .audit header,.audit article {padding:24px}
@@ -146,6 +189,15 @@ internal static class HtmlUi
         [aria-sort=ascending] button:after {content:" ↑"}
         [aria-sort=descending] button:after {content:" ↓"}
         @media print {
+          body {background:#fff!important;padding:0!important}
+          .report {border:0!important;border-radius:0!important;max-width:none!important}
+          .report-head {background:#fff!important;padding:0 0 10px!important;border-bottom:2px solid #0f172a}
+          .report-head *:not(.pill) {color:#1f2937!important}
+          .report-head code {background:#f1f5f9!important}
+          .report-head + div {padding:12px 0!important}
+          details[data-mirror] {break-inside:avoid}
+          .details-start {break-before:page}
+          table[role=presentation] td {overflow-wrap:normal!important}
           .fields,.actions,th button:after {display:none!important}
           .audit main,.audit article {margin:0;padding:0}
           .audit th:first-child {width:42%}
@@ -159,6 +211,7 @@ internal static class HtmlUi
           table[role=presentation] td,.section-body td,.section-body th {padding:3px!important}
           .section-body td * {white-space:normal!important;overflow-wrap:anywhere;font-size:inherit!important}
           table[role=presentation] td * {font-size:9pt!important}
+          .section-body td .sev {white-space:nowrap!important;font-size:7pt!important}
           pre {white-space:pre-wrap}
           summary,tr {break-inside:avoid}
           summary {break-after:avoid}

@@ -305,16 +305,11 @@ public static class LicenseReportRenderer
         b.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta charset=\"utf-8\">\n")
             .Append($"<title>{Html(title)}</title>\n").Append(Brand.FaviconLink).Append(HtmlUi.Styles).Append("</head>\n")
             .Append("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
-            .Append("<div style=\"max-width:1160px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
+            .Append("<div style=\"max-width:1180px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\" class=\"report\">\n");
 
         // Header
-        var policyBadge = r.PolicyStatus switch
-        {
-            PolicyStatuses.Pass => "<span style=\"background:#15803d;color:#fff;padding:2px 8px;border-radius:4px;font-weight:700;font-size:12px;\">POLICY PASS</span>",
-            PolicyStatuses.Fail => "<span style=\"background:#dc2626;color:#fff;padding:2px 8px;border-radius:4px;font-weight:700;font-size:12px;\">POLICY FAIL</span>",
-            _ => $"<span style=\"background:#475569;color:#fff;padding:2px 8px;border-radius:4px;font-weight:700;font-size:12px;\">{Html(Upper(r.PolicyStatus))}</span>",
-        };
-        b.Append("<div style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
+        var policyBadge = HtmlUi.PolicyPill(r.PolicyStatus);
+        b.Append("<div class=\"report-head\" style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
             .Append($"<h1 style=\"margin:0 0 6px 0;font-size:20px;font-weight:700;display:flex;align-items:center;\">{Brand.HeaderIcon(32)}<span>{Html(title)}</span></h1>")
             .Append($"<div style=\"font-size:13px;color:#cbd5e1;\">Scope: <code style=\"background:#1e293b;padding:2px 6px;border-radius:4px;color:#f1f5f9;\">{Html(r.TargetPath)}</code> &nbsp;|&nbsp; Generated: {Html(r.ScanTimestamp)} &nbsp;|&nbsp; Filter: {Html(ScopeFilterSummary(r))} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + r.ToolVersion)}</div>")
             .Append($"<div style=\"font-size:12px;color:#94a3b8;margin-top:6px;\">{policyBadge} &nbsp;|&nbsp; Assessment: <strong>{Html(r.AssessmentStatus)}</strong> &nbsp;|&nbsp; Metadata: {Html(string.Join(", ", r.MetadataSources))}</div>")
@@ -324,7 +319,7 @@ public static class LicenseReportRenderer
         var eligible = Eligible(r.Coverage);
         if (eligible > 0 && r.Coverage.Assessed < eligible)
         {
-            b.Append($"<div style=\"background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;\"><strong>Partial Coverage Warning:</strong> {r.Coverage.Assessed} of {eligible} eligible projects assessed ({F1(r.Coverage.CoveragePercent)}%) &mdash; {Html(CoverageGaps(r.Coverage))}.</div>");
+            b.Append($"<div style=\"background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;\"><strong>Partial Coverage Warning:</strong> {r.Coverage.Assessed} of {eligible} eligible projects assessed ({F1(r.Coverage.CoveragePercent)}%) &mdash; {Html(CoverageGaps(r.Coverage))}.{HtmlUi.CoverageGapList(r.Coverage)}</div>");
         }
 
         // KPI strip
@@ -346,15 +341,9 @@ public static class LicenseReportRenderer
         {
             b.Append("<table role='presentation' width='100%' cellspacing='8'><tr>");
             Kpi(b, "Unresolved", s.Packages.Count(p => LicenseTiers.IsUnknownMarker(p.License)).ToString(CultureInfo.InvariantCulture), "#334155", "#f8fafc");
-            foreach (var (label, key) in new[] { ("Curated", "curated"), ("Conflicts", "conflict"), ("Review overdue", "overdue"), ("Expired overrides", "expired") })
+            foreach (var (label, key) in new[] { ("Curated", "curated"), ("Curation conflicts", "conflict"), ("Review overdue", "overdue"), ("Expired overrides", "expired") })
                 Kpi(b, label, s.Packages.Count(p => Decision(p) == key).ToString(CultureInfo.InvariantCulture), "#334155", "#f8fafc");
             b.Append("</tr></table>");
-        }
-        if (s.CurationDiagnostics is { Count: > 0 } diagnostics)
-        {
-            b.Append($"<details open><summary>License override diagnostics ({diagnostics.Count})</summary><ul>");
-            foreach (var warning in diagnostics) b.Append($"<li>{Html(warning)}</li>");
-            b.Append("</ul></details>");
         }
         if (interactive) b.Append(HtmlUi.Controls("packages"));
         var keys = s.Packages.Select((p, index) => (p, index))
@@ -404,6 +393,15 @@ public static class LicenseReportRenderer
             }
 
             b.Append("</tbody></table>").Append(HtmlUi.End);
+        }
+
+        // Diagnostics explain how declarations were evaluated: reference material, so collapsed and bounded.
+        if (s.CurationDiagnostics is { Count: > 0 } diagnostics)
+        {
+            b.Append(HtmlUi.Section($"License declaration diagnostics ({diagnostics.Count})")).Append("<ul style=\"margin:0;padding-left:18px;font-size:12px;\">");
+            foreach (var warning in diagnostics.Take(50)) b.Append($"<li>{Html(warning)}</li>");
+            if (diagnostics.Count > 50) b.Append($"<li>...and {diagnostics.Count - 50} more (see the JSON report)</li>");
+            b.Append("</ul>").Append(HtmlUi.End);
         }
 
         // License distribution
