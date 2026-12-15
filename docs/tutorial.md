@@ -77,7 +77,7 @@ Use `Tab` to move from Target to Profile, then `←` and `→` to cycle profiles
 | CI policy | Adds `--fail-on-unassessed` to the configured gates. |
 | Custom | Press `Enter` on the profile to edit the full form. |
 
-`F3` switches between compact and advanced configuration. Options marked `(profile)` apply to scans only. Editing a checkbox overrides that profile default for the rest of the session. `Ctrl+S` or `F2` asks before saving form settings to the repository. In text fields use the arrow keys, Home, End, Delete or `Ctrl+U` to clear the field.
+`F3` switches between compact and advanced configuration. From the results screen, `F3` opens the advanced form so you can change options and re-run; `c` returns to the last configuration screen and `r` re-runs with the current options. Options marked `(profile)` apply to scans only. Editing a checkbox overrides that profile default for the rest of the session. `Ctrl+S` or `F2` asks before saving form settings to the repository. In text fields use the arrow keys, Home, End, Delete or `Ctrl+U` to clear the field.
 
 When you change targets, Tromba reloads the new repository's settings, including restore and cache location. Explicit form edits and CLI flags persist. Environment cache settings take precedence over the repository default.
 

@@ -682,6 +682,10 @@ public sealed partial class TuiApp
             case ConsoleKey.F1:
                 ShowHelp = true;
                 return;
+            case ConsoleKey.F3:
+                _advanced = true;
+                Screen = TuiScreen.Config;
+                return;
         }
 
         if (IsSave(k))
