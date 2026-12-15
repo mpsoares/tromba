@@ -142,7 +142,7 @@ Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, r
 
 ## Managed Trivy integration
 
-Managed Trivy checks (`--trivy secrets,iac,containers`) are strictly opt-in from the command line or interactive UI. Install and pin Trivy (`>= 0.58.0`, tested with `0.77.0`) separately on `PATH` or pass an absolute path via `--trivy-path <abs-path>`. Tromba never auto-installs Trivy, never resolves a binary inside the scanned target, scrubs uncontrolled `TRIVY_*` variables (preserving `TRIVY_CACHE_DIR` and registry auth variables), and disables implicit `.trivyignore` / `trivy.yaml` files.
+Managed Trivy checks (`--trivy secrets,iac,containers`) are strictly opt-in from the command line or interactive UI. See [Tromba vs Trivy](trivy.md) for a capability comparison and adoption decision matrix. Install and pin Trivy (`>= 0.58.0`, tested with `0.77.0`) separately on `PATH` or pass an absolute path via `--trivy-path <abs-path>`. Tromba never auto-installs Trivy, never resolves a binary inside the scanned target, scrubs uncontrolled `TRIVY_*` variables (preserving `TRIVY_CACHE_DIR` and registry auth variables), and disables implicit `.trivyignore` / `trivy.yaml` files.
 
 Run `tromba doctor --trivy [--trivy-path <abs-path>] [--json]` to verify binary resolution and version compatibility without running a scan, pulling images, or testing registry credentials.
 

@@ -14,12 +14,12 @@ The workspace is a small shop: an ASP.NET API and a worker under Central Package
 
 Tromba never builds or runs your package manager: it reads what restore produced (`obj/project.assets.json`) and the committed lockfiles. That is why the restore comes first.
 
-The commands below use `--source local:../advisories`, a snapshot of real [OSV](https://osv.dev) records for these packages, so the results match this page and no network is needed. On your own repository, drop that flag: the default source is the live OSV API.
+The commands below use Tromba's default advisory source, the live [OSV](https://osv.dev) API (no `--source` flag needed). If you want to run completely offline or reproduce the exact snapshot used in the screenshots, add `--source local:../advisories` to any scan or fix command.
 
 ## 1. First scan
 
 ```
-tromba scan . --no-tui --source local:../advisories --view compact
+tromba scan . --no-tui --view compact
 ```
 
 ![CLI table output](../site/assets/screens/cli-table.png)
@@ -42,17 +42,17 @@ Try a few views:
 
 | Command | Shows |
 | --- | --- |
-| `tromba scan . --no-tui --source local:../advisories --group-by package` | one row per package with all its advisories |
-| `tromba scan . --no-tui --source local:../advisories --prod-only --exclude-test-projects` | what ships to production |
-| `tromba scan . --no-tui --source local:../advisories --fixable-only --min-severity high` | the quick wins |
-| `tromba scan . --no-tui --source local:../advisories --view detailed --limit 3` | full advisory text for the top three |
+| `tromba scan . --no-tui --group-by package` | one row per package with all its advisories |
+| `tromba scan . --no-tui --prod-only --exclude-test-projects` | what ships to production |
+| `tromba scan . --no-tui --fixable-only --min-severity high` | the quick wins |
+| `tromba scan . --no-tui --view detailed --limit 3` | full advisory text for the top three |
 
 ## 2. Triage in the terminal UI
 
 Run Tromba without `--no-tui` on a terminal:
 
 ```
-tromba scan . --source local:../advisories --licenses
+tromba scan . --licenses
 ```
 
 `tromba scan` opens the UI and runs immediately. Plain `tromba` starts with a compact setup screen. The quick inventory check samples up to 512 directory entries without parsing or restoring packages. The scan performs full discovery.
@@ -177,7 +177,7 @@ Add exploit intelligence to the gate when you are ready: `--enrich all --fail-on
 `tromba fix` turns fixable findings into manifest edits and shows them as a diff. Nothing is written without `--apply` or `--verify`.
 
 ```
-tromba fix . --source local:../advisories
+tromba fix .
 ```
 
 ![tromba fix dry run](../site/assets/screens/fix-dry-run.png)
@@ -197,7 +197,7 @@ tromba fix . --verify
 Generate offline, self-contained HTML reports for engineering teams and compliance reviewers from the same scan. All HTML reports are script-free by default; add `--html-interactive` for offline search, combined filters, sortable headings and clickable summary cards:
 
 ```
-tromba scan . --no-tui --source local:../advisories --licenses --html-interactive \
+tromba scan . --no-tui --licenses --html-interactive \
   --format html --output findings.html \
   --emit suppressions-html=suppressions.html \
   --emit cyclonedx-json=sbom.cdx.json
@@ -235,7 +235,7 @@ tromba scan . --no-tui --trivy secrets,iac --format html --html-interactive --ou
 tromba scan . --no-tui --trivy containers --image-tar app.tar --format json --output container-report.json
 ```
 
-Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration).
+Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration) and the [Tromba vs Trivy comparison](trivy.md).
 
 ## 8. Go further
 
