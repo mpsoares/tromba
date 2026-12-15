@@ -496,17 +496,20 @@ public sealed class FeedTests
 
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Nuget_view_allows_only_the_authenticated_view_resource(bool qualified)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Nuget_view_allows_only_the_authenticated_view_resource(bool qualified, bool orgScoped)
     {
+        // Shape observed on Azure Artifacts: view-qualified GUID paths and a feedview-prefixed qualified id.
+        var nuget = orgScoped ? Nuget.Replace("project/", "", StringComparison.Ordinal) : Nuget;
         const string feed = "00000000-0000-0000-0000-000000000001";
         const string view = "00000000-0000-0000-0000-000000000002";
-        var url = Nuget.Replace("private", "demo%40Local", StringComparison.Ordinal) + "index.json";
-        var service = Nuget.Replace("private", qualified ? feed + "%40" + view : feed, StringComparison.Ordinal);
+        var url = nuget.Replace("private", "demo%40Local", StringComparison.Ordinal) + "index.json";
+        var service = nuget.Replace("private", qualified ? feed + "%40" + view : feed, StringComparison.Ordinal);
         var index = Index.Replace("URL", service, StringComparison.Ordinal)
             .Replace("]}", ",{\"@type\":\"VssFeedId\",\"@id\":\"urn:uuid:" + feed +
-                "\"},{\"@type\":\"VssQualifiedFeedViewId\",\"@id\":\"urn:uuid:" + feed + "@" + view + "\"}]}", StringComparison.Ordinal);
+                "\"},{\"@type\":\"VssQualifiedFeedViewId\",\"@id\":\"com.visualstudio.feeds.feedview:" + feed + "@" + view + "\"}]}", StringComparison.Ordinal);
         var http = new MockHttpHandler(r => MockHttpHandler.Json(r.Path.Contains("flat2", StringComparison.Ordinal)
             ? """{"versions":["1.2.3"]}""" : index));
         using var c = new FeedClient(Ecosystems.NuGet, Deps(http, nuget: url));
