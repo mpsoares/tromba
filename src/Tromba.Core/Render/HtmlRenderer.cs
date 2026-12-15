@@ -25,9 +25,9 @@ public static class HtmlRenderer
             .A("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
             .A($"<title>{Html(title)}</title>\n").A(Brand.FaviconLink).A(HtmlUi.Styles).A("</head>\n")
             .A("<body style=\"margin:0;padding:20px;background-color:#f4f6f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;font-size:14px;line-height:1.5;\">\n")
-            .A("<div style=\"max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\">\n");
+            .A("<div style=\"max-width:1180px;margin:0 auto;background:#ffffff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;\" class=\"report\">\n");
 
-        b.A("<div style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
+        b.A("<div class=\"report-head\" style=\"background:#0f172a;color:#f8fafc;padding:20px 24px;\">")
             .A($"<h1 style=\"margin:0 0 6px 0;font-size:20px;font-weight:700;display:flex;align-items:center;\">{Brand.HeaderIcon(32)}<span>{Html(title)}</span></h1>")
             .A($"<div style=\"font-size:13px;color:#cbd5e1;\">Scope: <code style=\"background:#1e293b;padding:2px 6px;border-radius:4px;color:#f1f5f9;\">{Html(m.TargetPath)}</code> &nbsp;|&nbsp; Scanned: {Html(m.ScanTimestamp)} &nbsp;|&nbsp; Source: {Html(m.AdvisorySource)} &nbsp;|&nbsp; {Html(ToolInfo.Name + " " + m.ToolVersion)}</div>");
         if (m.EnrichmentSources is { Count: > 0 } es)
@@ -35,11 +35,15 @@ public static class HtmlRenderer
             b.A($"<div style=\"font-size:12px;color:#94a3b8;margin-top:4px;\">Threat Intel Enrichment: {Html(string.Join(", ", es))}</div>");
         }
 
-        b.A($"<div style=\"font-size:12px;color:#94a3b8;margin-top:4px;\">Assessment: <strong>{Html(r.AssessmentStatus)}</strong> &nbsp;|&nbsp; Policy: <strong>{Html(r.PolicyStatus)}</strong> (fail-on {Html(m.EffectiveOptions.FailOn)})</div>");
+        var blocking = m.PolicyDecision is { } gate ? $" {Plural(gate.BlockingFindings, "blocking finding", "blocking findings")} &nbsp;|&nbsp;" : "";
+        b.A($"<div style=\"font-size:13px;color:#cbd5e1;margin-top:8px;\">{HtmlUi.PolicyPill(r.PolicyStatus)}{blocking} fail-on {Html(m.EffectiveOptions.FailOn)} &nbsp;|&nbsp; Assessment: <strong>{Html(r.AssessmentStatus)}</strong></div>");
         b.A("</div><div style=\"padding:20px 24px;\">");
-        b.A("<div style=\"border-left:3px solid #64748b;padding:4px 12px;color:#334155;line-height:1.55;overflow-wrap:anywhere;margin-bottom:16px;\">");
-        foreach (var line in AssessmentLines(m)) b.A($"<div>{Html(line)}</div>");
-        b.A("</div>");
+        if (m.ReportView is { Kind: not "full" })
+        {
+            b.A("<div style=\"border-left:3px solid #64748b;padding:4px 12px;color:#334155;margin-bottom:16px;\">");
+            foreach (var line in AssessmentLines(m).Take(2)) b.A($"<div>{Html(line)}</div>");
+            b.A("</div>");
+        }
 
         var c = r.Coverage;
         var eligible = Eligible(c);
@@ -48,7 +52,7 @@ public static class HtmlRenderer
             var hint = c.Unassessed > 0 && !m.EffectiveOptions.AllowRestore
                 ? " Run <code>dotnet restore</code> (or <code>--allow-restore</code>) / <code>npm install --package-lock-only</code> to improve coverage."
                 : c.Failed > 0 ? " Check Operational Errors below for failed restore/parse details." : "";
-            b.A($"<div style=\"background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;\"><strong>Partial Coverage Warning:</strong> {c.Assessed} of {eligible} eligible projects assessed ({F1(c.CoveragePercent)}%) &mdash; {Html(CoverageGaps(c))}.{hint}</div>");
+            b.A($"<div style=\"background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;\"><strong>Partial Coverage Warning:</strong> {c.Assessed} of {eligible} eligible projects assessed ({F1(c.CoveragePercent)}%) &mdash; {Html(CoverageGaps(c))}.{hint}{HtmlUi.CoverageGapList(c)}</div>");
         }
 
         if (r.BaselineSummary is { } bs)
@@ -56,18 +60,21 @@ public static class HtmlRenderer
             b.A($"<div style=\"background:#eff6ff;border-left:4px solid #2563eb;padding:10px 14px;margin-bottom:16px;border-radius:4px;color:#1e40af;font-size:13px;\"><strong>Baseline Diff ({Html(bs.BaselinePath)}):</strong> <strong>{bs.NewCount}</strong> New &nbsp;|&nbsp; <strong>{bs.ExistingCount}</strong> Existing &nbsp;|&nbsp; <strong>{bs.ResolvedCount}</strong> Resolved{(bs.SuppressedCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.SuppressedCount}</strong> Suppressed" : "")}{(bs.UnconfirmedCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.UnconfirmedCount}</strong> Unconfirmed" : "")}{(bs.NewlyKevCount > 0 ? $" &nbsp;|&nbsp; <strong>{bs.NewlyKevCount}</strong> Newly KEV" : "")}</div>");
         }
 
-        var s = r.Metrics.BySeverity;
-        b.A("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"8\" style=\"border-collapse:separate;margin:0 -8px 18px -8px;\"><tr>");
-        Kpi(b, "Critical", s.Critical.ToString(CultureInfo.InvariantCulture), "#dc2626", "#fef2f2");
-        Kpi(b, "High", s.High.ToString(CultureInfo.InvariantCulture), "#ea580c", "#fff7ed");
-        Kpi(b, "CISA KEV", r.Metrics.KnownExploitedFindings.ToString(CultureInfo.InvariantCulture), "#991b1b", "#fef2f2");
-        Kpi(b, "Quick Wins", $"{plan.QuickWins} pkgs", "#15803d", "#f0fdf4");
-        Kpi(b, "Major Upgrades", $"{plan.MajorUpgrades} pkgs", "#1d4ed8", "#eff6ff");
-        Kpi(b, "No Fix", $"{plan.NoFix} pkgs", "#6b21a8", "#faf5ff");
-        Kpi(b, "Coverage", F1(c.CoveragePercent) + "%", "#334155", "#f8fafc");
-        b.A("</tr></table>");
-
         var hasManagedFindings = (r.Managed?.Findings.Count ?? 0) > 0;
+        if (plan.Items.Count > 0)
+        {
+            // One unit (packages) across the strip, matching the queue and the rows a card click shows.
+            b.A("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"8\" style=\"border-collapse:separate;margin:0 -8px 18px -8px;\"><tr>");
+            Kpi(b, "Critical", Pkgs(plan.Items.Count(i => i.Group.MaxSeverity == Severities.Critical)), "#dc2626", "#fef2f2");
+            Kpi(b, "High", Pkgs(plan.Items.Count(i => i.Group.MaxSeverity == Severities.High)), "#ea580c", "#fff7ed");
+            Kpi(b, "CISA KEV", Pkgs(plan.Items.Count(i => i.Group.HasKev)), "#991b1b", "#fef2f2");
+            Kpi(b, "Quick Wins", Pkgs(plan.QuickWins), "#15803d", "#f0fdf4");
+            Kpi(b, "Major Upgrades", Pkgs(plan.MajorUpgrades), "#1d4ed8", "#eff6ff");
+            Kpi(b, "No Fix", Pkgs(plan.NoFix), "#6b21a8", "#faf5ff");
+            var full = c.CoveragePercent >= 100;
+            Kpi(b, "Coverage", F1(c.CoveragePercent) + "%", full ? "#334155" : "#b45309", full ? "#f8fafc" : "#fffbeb");
+            b.A("</tr></table>");
+        }
         if (r.Findings.Count == 0)
         {
             if (r.AssessmentStatus == AssessmentStatuses.Failed)
@@ -101,7 +108,7 @@ public static class HtmlRenderer
             b.A(HtmlUi.Section($"Remediation Queue (highest risk first) · {plan.Items.Count} packages", open: true));
             Queue(b, plan, interactive, m.PolicyDecision);
             b.A(HtmlUi.End);
-            Bucket(b, "Remediation Details", "Highest risk first: KEV, then severity, CVSS score, EPSS, advisory count. Fix type is a tag, not a section.", "#0f172a", plan.Items, interactive);
+            Bucket(b, "Remediation Details", "Same order as the queue. Select a package in the queue to jump to its card.", "#0f172a", plan.Items, interactive);
         }
 
         if (r.Feeds is { } feeds) b.A(FeedRenderer.Section(feeds));
@@ -110,7 +117,8 @@ public static class HtmlRenderer
             RenderManaged(b, managed, interactive, m.PolicyDecision);
         }
 
-        b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
+        if (plan.Items.Count > 0 || hasManagedFindings)
+            b.A("<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;margin-top:16px;\">")
             .A("<h3 style=\"margin:0 0 8px 0;font-size:15px;color:#0f172a;\">Definition of Done</h3><ul style=\"margin:0 0 10px 0;padding-left:20px;\">")
             .A("<li>Update affected package references and regenerate lockfiles/assets (<code>dotnet restore</code> / <code>npm install</code>).</li>")
             .A("<li>Verify build and automated tests pass.</li>")
@@ -208,6 +216,9 @@ public static class HtmlRenderer
             b.A("</ul>").A(HtmlUi.End);
         }
 
+        b.A(HtmlUi.Section("Scan details")).A("<div style=\"font-size:12px;color:#334155;\">");
+        foreach (var line in AssessmentLines(m)) b.A($"<div>{Html(line)}</div>");
+        b.A("</div>").A(HtmlUi.End);
         b.A($"<div style=\"margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;\">{Html(m.ScopeDisclaimer)}<br>{Html(m.AssessmentBoundary)}</div>")
             .A("</div></div>");
         if (interactive && (plan.Items.Count > 0 || hasManagedFindings)) b.A(HtmlUi.Script);
@@ -299,6 +310,8 @@ public static class HtmlRenderer
         b.A("</div>");
     }
 
+    private static string Pkgs(int n) => Plural(n, "pkg", "pkgs");
+
     private static void Kpi(StringBuilder b, string label, string value, string fg, string bg) =>
         b.A($"<td {HtmlUi.Card(label)} style=\"background:{bg};border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;text-align:center;\">")
             .A($"<div style=\"font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;font-weight:600;\">{Html(label)}</div>")
@@ -309,13 +322,18 @@ public static class HtmlRenderer
         const string Th = "text-align:left;padding:6px 8px;font-size:11px;color:#475569;text-transform:uppercase;border-bottom:2px solid #cbd5e1;";
         const string Td = "padding:6px 8px;font-size:13px;border-bottom:1px solid #e2e8f0;vertical-align:top;";
         b.A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:10px;\">{Html(Strip(MarkdownRenderer.ActionSummary(plan)))}</div>")
-            .A("<table data-grid width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;margin-bottom:12px;\">")
+            .A("<table data-grid class=\"queue\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;margin-bottom:12px;\">")
+            .A("<colgroup><col style=\"width:5%\"><col style=\"width:17%\"><col><col style=\"width:11%\"><col style=\"width:14%\"><col style=\"width:14%\"></colgroup>")
             .A($"<thead><tr><th style=\"{Th}\">#</th><th style=\"{Th}\">Priority</th><th style=\"{Th}\">Package</th><th style=\"{Th}\">Version</th><th style=\"{Th}\">Fix</th><th style=\"{Th}\">Change</th></tr></thead><tbody>");
         foreach (var i in plan.Items)
         {
             var g = i.Group;
-            var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + ReachTag(g.Reachability);
-            var fix = g.DisplayFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.DisplayFix)}</code>"
+            var (sevBg, sevFg) = HtmlUi.SeverityColors(g.MaxSeverity);
+            var sev = $"<span class=\"sev\" style=\"{HtmlUi.Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : ""))}</span>"
+                + (g.HasKev ? $"<span class=\"sev\" style=\"{HtmlUi.Badge}background:#7f1d1d;color:#ffffff;\">KEV</span>" : "")
+                + (ReachTag(g.Reachability) is { Length: > 0 } rt ? $"<span style=\"color:#475569;font-size:11px;\">{Html(rt[3..])}</span>" : "");
+            var isNew = g.BaselineStatus == "new" ? " <span style=\"background:#fee2e2;color:#991b1b;padding:1px 5px;border-radius:3px;font-size:10px;font-weight:700;\">NEW</span>" : "";
+            var fix = g.DisplayFix is null ? "<span style=\"color:#991b1b;font-weight:600;\">no published fix</span>" : $"<code>&gt;= {Html(g.DisplayFix)}</code>"
                 + (g.NeedsFeedApproval ? " <span style=\"color:#92400e;\">not in private feed</span>" : "");
             b.A($"<tr data-item data-key='{i.Rank}'><td style=\"{Td}\">{i.Rank}");
             if (interactive)
@@ -329,7 +347,7 @@ public static class HtmlRenderer
                 }
             }
 
-            b.A($"</td><td data-sort='{i.Priority}-{6 - Severities.Rank(g.MaxSeverity)}' style=\"{Td}\"><strong>{Html(i.Priority)}</strong> {Html(sev)}</td><td style=\"{Td}\"><strong>{Html(g.Name)}</strong> <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
+            b.A($"</td><td data-sort='{i.Priority}-{6 - Severities.Rank(g.MaxSeverity)}' style=\"{Td}\">{sev}</td><td class=\"pkg\" style=\"{Td}\"><a href=\"#item-{i.Rank}\" style=\"color:#0f172a;font-weight:700;text-decoration:none;\">{Html(g.Name)}</a>{isNew} <span style=\"color:#64748b;font-size:11px;\">{Html(g.Ecosystem)}{(i.IsDev ? " · dev" : "")}</span></td><td style=\"{Td}\"><code>{Html(g.ResolvedVersion)}</code></td><td style=\"{Td}\">{fix}</td><td style=\"{Td}\">{Html(i.FixLabel)}</td></tr>");
         }
 
         b.A("</tbody></table>");
@@ -340,22 +358,17 @@ public static class HtmlRenderer
     private static void Bucket(StringBuilder b, string title, string subtitle, string accent, List<ActionItem> items, bool interactive)
     {
         if (items.Count == 0) return;
-        b.A($"<h2 style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;border-bottom:2px solid {accent};padding-bottom:6px;\">{Html(title)} ({items.Count})</h2>")
+        b.A($"<h2 class=\"details-start\" style=\"margin:22px 0 4px 0;font-size:16px;color:#0f172a;border-bottom:2px solid {accent};padding-bottom:6px;\">{Html(title)} ({items.Count})</h2>")
             .A($"<div style=\"font-size:12px;color:#64748b;margin-bottom:12px;\">{Html(subtitle)}</div>");
         foreach (var i in items)
         {
             var g = i.Group;
-            var (sevBg, sevFg) = g.MaxSeverity switch
-            {
-                Severities.Critical => ("#dc2626", "#ffffff"),
-                Severities.High => ("#ea580c", "#ffffff"),
-                Severities.Medium => ("#f59e0b", "#1f2937"),
-                Severities.Low => ("#0284c7", "#ffffff"),
-                _ => ("#64748b", "#ffffff"),
-            };
+            var (sevBg, sevFg) = HtmlUi.SeverityColors(g.MaxSeverity);
             var sevText = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "");
-            const string Badge = "display:inline-block;font-weight:700;font-size:11px;padding:2px 8px;border-radius:4px;margin-right:6px;";
-            b.A($"<details data-mirror='{i.Rank}' style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;\">")
+            const string Badge = HtmlUi.Badge;
+            // Fixed reports have no expand-all, so the most urgent cards start open.
+            var open = !interactive && i.Rank <= 10 && i.Priority == "P0" ? " open" : "";
+            b.A($"<details data-mirror='{i.Rank}'{open} style=\"border:1px solid #e2e8f0;border-radius:6px;margin-bottom:12px;\">")
                 .A("<summary style=\"background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;\">")
                 .A($"<span style=\"{Badge}background:#0f172a;color:#ffffff;\">#{i.Rank}</span>")
                 .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
@@ -388,8 +401,8 @@ public static class HtmlRenderer
 
             b.A($" <span style=\"color:#64748b;font-size:12px;\">({Html(g.Ecosystem)} · {Html(g.Relationship)}{(i.IsDev ? " · dev" : "")})</span> &nbsp; <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:4px;\">{Html(g.ResolvedVersion)}</code> &rarr; {target}</div></summary>");
 
-            b.A("<div style=\"padding:12px 14px;\">")
-                .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {Html(Plural(g.AdvisoryCount, "advisory", "advisories"))} ({Html(Chips(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
+            b.A($"<div id=\"item-{i.Rank}\" style=\"padding:12px 14px;\">")
+                .A($"<div style=\"margin-bottom:8px;font-size:13px;\"><strong>Impact:</strong> {Html(Plural(g.AdvisoryCount, "advisory", "advisories"))} ({Html(HtmlUi.SeverityWords(g.Counts))}) &nbsp;|&nbsp; <strong>Affected:</strong> {i.ProdProjects.Count} prod, {i.TestProjects.Count} test project(s)</div>");
             if (g.DependencyPath is { Count: > 0 } dp)
             {
                 b.A($"<div style=\"margin-bottom:8px;font-size:12px;color:#475569;\"><strong>Introduced By:</strong> <code style=\"background:#f1f5f9;padding:2px 6px;border-radius:3px;\">{Html(string.Join(" -> ", dp))}</code></div>");
