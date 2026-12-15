@@ -341,6 +341,40 @@ public sealed class FeedTests
         Assert.Contains("Recommended upgrade: >= " + (version == "2.0.0" ? version : "1.1.0"), scan.Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("html")]
+    [InlineData("markdown")]
+    [InlineData("table")]
+    public async Task Published_fix_stays_visible_when_feed_lacks_it(string format)
+    {
+        var (dir, source) = VulnerableProject();
+        var http = new MockHttpHandler(_ => Versions("1.0.0"));
+        var result = await Run(Deps(http), "scan", dir, "--check-feeds", "--source", "local:" + source, "--format", format, "--fail-on", "none");
+        Assert.Contains("1.1.0", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("not in", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("no published fix", result.Stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("none listed", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Feed_commands_honor_exclude_paths()
+    {
+        var dir = Project();
+        var stale = Directory.CreateDirectory(Path.Combine(dir, "old")).FullName;
+        File.WriteAllText(Path.Combine(stale, "package.json"), """{"name":"old","dependencies":{"zed":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(stale, "package-lock.json"), """
+            {"name":"old","lockfileVersion":3,"packages":{"":{"name":"old","dependencies":{"zed":"1.0.0"}},"node_modules/zed":{"version":"1.0.0"}}}
+            """);
+        var http = new MockHttpHandler(r => r.Path.EndsWith("/child", StringComparison.Ordinal) ? Child(true)
+            : r.Path.EndsWith("/zed", StringComparison.Ordinal) ? MockHttpHandler.Status(HttpStatusCode.Forbidden) : MockHttpHandler.Json(Metadata));
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir, "--exclude-path", "old")).ExitCode);
+        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), "exclude_paths:\n  - old\n");
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "requests", dir)).ExitCode);
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir, "--no-config")).ExitCode);
+    }
+
     [Fact]
     public async Task Unknown_package_does_not_block_another_packages_fix()
     {

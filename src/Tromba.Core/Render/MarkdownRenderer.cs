@@ -83,7 +83,7 @@ public static class MarkdownRenderer
                 var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? $" ({F1(rs)})" : "")
                           + (g.HasKev ? " `KEV`" : "") + (g.MaxEpss is { } e ? $" (EPSS {Pct1(e)})" : "")
                           + (g.BaselineStatus is { } st ? $" `{Upper(st)}`" : "");
-                var fix = g.TargetFix is null ? "none listed" : $"`>= {MdCode(g.TargetFix)}`";
+                var fix = g.DisplayFix is null ? "none listed" : $"`>= {MdCode(g.DisplayFix)}`" + (g.NeedsFeedApproval ? " (not in private feed)" : "");
                 var ctx = $"`{ContextBadge(g.Relationship, g.IsDev, g.IsOptional)}`"
                           + (g.DependencyPath is { Count: > 0 } dp ? $"<br>Introduced by: `{MdCode(string.Join(" -> ", dp))}`" : "");
                 b.L($"| **{sev}** | {Md(g.Ecosystem)} | `{MdCode(g.Name)}` | `{MdCode(g.ResolvedVersion)}` | {ctx} | {g.AdvisoryCount} ({Chips(g.Counts)}) | {fix} | {g.Projects.Count} |");
@@ -100,7 +100,7 @@ public static class MarkdownRenderer
                 var sev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? $" ({F1(rs)})" : "")
                           + (f.ThreatIntel?.KnownExploited == true ? " `KEV`" : "") + (f.ThreatIntel?.EpssScore is { } e ? $" (EPSS {Pct1(e)})" : "")
                           + (f.BaselineStatus is { } st ? $" `{Upper(st)}`" : "");
-                var fix = f.SuggestedVersion is null ? "none listed" : $"`{MdCode(f.SuggestedVersion)}`";
+                var fix = f.SuggestedVersion is null ? "none listed" : $"`{MdCode(f.SuggestedVersion)}`" + (f.NeedsFeedApproval ? " (not in private feed)" : "");
                 var summary = Md(Truncate(TerminalText.Sanitize(f.Advisory.Summary), 100));
                 if (f.DependencyPath is { Count: > 0 } dp)
                 {
@@ -367,7 +367,7 @@ public static class MarkdownRenderer
                 foreach (var f in fresh.Take(MaxListed))
                 {
                     var fsev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? " " + F1(rs) : "") + (f.ThreatIntel?.KnownExploited == true ? " · KEV" : "") + ReachTag(f.Reachability?.Status);
-                    b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.SuggestedVersion is { } fx ? $"`>= {MdCode(fx)}`" : "—")} |");
+                    b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.SuggestedVersion is { } fx ? $"`>= {MdCode(fx)}`" + (f.NeedsFeedApproval ? " (not in private feed)" : "") : "—")} |");
                 }
 
                 if (fresh.Count > MaxListed) b.L($"| | _...and {fresh.Count - MaxListed} more_ | | |");
@@ -424,7 +424,7 @@ public static class MarkdownRenderer
         {
             var g = i.Group;
             var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + (g.BaselineStatus == "new" ? " · NEW" : "") + ReachTag(g.Reachability);
-            var fix = g.TargetFix is null ? "—" : $"`>= {MdCode(g.TargetFix)}`";
+            var fix = g.DisplayFix is null ? "—" : $"`>= {MdCode(g.DisplayFix)}`" + (g.NeedsFeedApproval ? " (not in private feed)" : "");
             var adv = string.Join(", ", i.TopAdvisories.Take(2).Select(a => $"`{MdCode(a.Cve ?? a.Id)}`")) + (g.AdvisoryCount > 2 ? $" +{g.AdvisoryCount - 2}" : "");
             b.L($"| {i.Rank} | **{i.Priority}** {sev} | `{MdCode(g.Name)}` ({Md(g.Ecosystem)}{(i.IsDev ? ", dev" : "")}) | `{MdCode(g.ResolvedVersion)}` | {fix} | {Md(i.FixLabel)} | {adv} |");
         }
@@ -440,7 +440,7 @@ public static class MarkdownRenderer
         var g = i.Group;
         var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · CISA KEV" : "")
                   + (g.MaxEpss is { } e ? $" · EPSS {Pct0(e)}" : "") + (g.BaselineStatus is { } st ? " · " + Upper(st) : "") + ReachTag(g.Reachability);
-        var target = g.TargetFix is null ? "no published fix" : $"`>= {MdCode(g.TargetFix)}` ({Upper(i.FixLabel)})";
+        var target = g.DisplayFix is null ? "no published fix" : $"`>= {MdCode(g.DisplayFix)}` ({Upper(i.FixLabel)})";
         var role = g.Relationship + (i.IsDev ? ", dev" : "");
         b.L($"### #{i.Rank} [{i.Priority} · {sev}] `{MdCode(g.Name)}` `{MdCode(g.ResolvedVersion)}` → {target}").L();
         b.L($"- **Ecosystem / Scope:** {Md(g.Ecosystem)} ({role}) — **{Plural(g.AdvisoryCount, "advisory", "advisories")}** ({Chips(g.Counts)})");

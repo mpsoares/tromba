@@ -144,7 +144,7 @@ public static class TableRenderer
                 f.Severity.RawScore?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-",
                 TerminalText.Sanitize($"{f.Package.Ecosystem}:{f.Package.Name}"),
                 TerminalText.Sanitize(f.Package.ResolvedVersion),
-                f.SuggestedVersion is null ? "-" : TerminalText.Sanitize(f.SuggestedVersion) + (f.SuggestedUpgrade is null ? "" : $" ({f.SuggestedUpgrade})"),
+                f.SuggestedVersion is null ? "-" : TerminalText.Sanitize(f.SuggestedVersion) + (f.NeedsFeedApproval ? " (not in feed)" : f.SuggestedUpgrade is null ? "" : $" ({f.SuggestedUpgrade})"),
                 TerminalText.Sanitize(f.Advisory.Id),
                 f.DependencyContext.Relationship + (f.DependencyContext.IsDev == true ? ",dev" : "") + (f.TestOnly ? ",test" : ""),
                 f.Locations.Count.ToString(CultureInfo.InvariantCulture),
@@ -444,7 +444,7 @@ public static class TableRenderer
             TerminalText.Sanitize(g.ResolvedVersion),
             g.Relationship + (g.IsDev == true ? ",dev" : "") + (g.IsOptional == true ? ",optional" : ""),
             $"{g.AdvisoryCount} ({Grouping.Chips(g.Counts)})",
-            g.TargetFix is null ? "none listed" : ">= " + TerminalText.Sanitize(g.TargetFix) + (g.FixableCount < g.AdvisoryCount ? $" ({g.FixableCount}/{g.AdvisoryCount})" : ""),
+            g.DisplayFix is null ? "none listed" : ">= " + TerminalText.Sanitize(g.DisplayFix) + (g.NeedsFeedApproval ? " (not in feed)" : g.FixableCount < g.AdvisoryCount ? $" ({g.FixableCount}/{g.AdvisoryCount})" : ""),
             g.Projects.Count == 1 ? TerminalText.Truncate(TerminalText.Sanitize(g.Projects[0]), 36) : g.Projects.Count.ToString(CultureInfo.InvariantCulture),
             (g.HasKev ? "KEV" : "") + (g.MaxEpss is { } e ? (g.HasKev ? " " : "") + "E:" + Math.Round(e * 100, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) + "%" : "") is { Length: > 0 } intel ? intel : "-",
         }.Take(enriched ? 9 : 8).ToArray()).ToList();

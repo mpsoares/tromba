@@ -393,6 +393,8 @@ public sealed class Finding
     [JsonIgnore] public string? SuggestedVersion => FeedFix?.Target ?? RecommendedFix;
     [JsonIgnore] public string? SuggestedUpgrade => FeedFix?.Target is { } target ? Versioning.SemVer.ClassifyUpgrade(Package.ResolvedVersion, target) : UpgradeType;
     [JsonIgnore] internal Feeds.FeedFix? FeedFix { get; set; }
+    /// <summary>The published fix is shown, but the private feed has neither it nor an approved alternative.</summary>
+    [JsonIgnore] public bool NeedsFeedApproval => FeedFix is { Target: null } && RecommendedFix is not null;
     public Finding ShallowClone() => (Finding)MemberwiseClone();
 }
 
