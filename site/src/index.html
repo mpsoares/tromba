@@ -31,6 +31,7 @@
       <div class="card"><div class="ico">⚖</div><h3>License audits &amp; curation</h3><p>Dedicated <code>tromba licenses</code> compliance reports (interactive HTML, CSV, <code>THIRD-PARTY-NOTICES</code>), proprietary tier, <code>--suggest-overrides</code> and reviewed <code>.tromba.yaml</code> catalogs with full audit evidence.</p></div>
       <div class="card"><div class="ico">✚</div><h3>Supply-chain signals</h3><p>Malicious packages, deprecated, unlisted and abandoned versions, and typosquat-like names that advisories miss.</p></div>
       <div class="card"><div class="ico">↯</div><h3>Static reachability</h3><p>IL call graph for .NET, import graph for npm: see whether vulnerable code is reachable from your code before you spend the afternoon on it.</p></div>
+      <div class="card"><div class="ico">⊡</div><h3>Private feed approval</h3><p>Opt-in <code>tromba feeds check</code> and <code>--check-feeds</code> confirm every resolved NuGet and npm version exists on your Azure Artifacts feed or view before you push. Missing versions fail the gate, fixes are limited to approved versions, and <code>feeds requests</code> drafts the approval list.</p></div>
       <div class="card"><div class="ico">◈</div><h3>Managed Trivy checks</h3><p>Opt-in <code>--trivy secrets,iac,containers</code> (plus <code>--image</code> / <code>--image-tar</code>) using your installed Trivy binary with <code>tromba doctor --trivy</code>, strict secret redaction, isolated suppressions and unified policy gating.</p></div>
     </div>
   </div>
@@ -180,7 +181,7 @@
     <h2>Only package coordinates leave the machine</h2>
     <div class="grid">
       <div class="card"><h3>Coordinates, not code</h3><p>OSV and GitHub receive deduplicated (ecosystem, package, exact version) tuples over HTTPS. No paths, project names or source.</p></div>
-      <div class="card"><h3>Fully offline</h3><p><code>--source local:&lt;dir&gt;</code> with no enrichment makes zero network calls. Mirror OSV data into air-gapped networks.</p></div>
+      <div class="card"><h3>Fully offline</h3><p><code>--source local:&lt;dir&gt;</code> with no enrichment or feed check makes zero network calls. Mirror OSV data into air-gapped networks.</p></div>
       <div class="card"><h3>Nothing executed</h3><p>Scans never run build tools or package managers, except <code>dotnet restore</code> when you opt in and <code>tromba fix --verify</code>.</p></div>
     </div>
   </div>
