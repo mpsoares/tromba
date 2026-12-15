@@ -332,6 +332,7 @@ public sealed class RendererTests
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html, StringComparison.Ordinal);
         var interactive = (await Run(null, "scan", repo, "--source", src, "--enrich", "none", "--format", "html", "--html-interactive")).Stdout;
         Assert.Contains("All advisories and locations", interactive, StringComparison.Ordinal);
+        Assert.Contains("<p class=\"note\">Filters match individual findings", interactive, StringComparison.Ordinal); // inside the JS-revealed #tools
         Assert.DoesNotContain("javascript:", interactive, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("<script>alert", interactive, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", interactive, StringComparison.Ordinal);

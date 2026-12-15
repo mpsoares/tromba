@@ -74,9 +74,12 @@ internal static class HtmlUi
         _ => "",
     };
 
-    internal static string Controls(string unit) => $"""
+    // Hidden until report.js runs, so script-free viewers never see dead controls or the note about them.
+    internal static string Controls(string unit, string? note = null) => $"""
         <div id="tools" hidden data-unit="{unit}">
+          {(note is null ? "" : $"<p class=\"note\">{Html(note)}</p>")}
           <div class="fields"><label>Search <input type="search" placeholder="Package, ID or text"></label></div>
+          <details class="more" hidden><summary>More filters</summary><div class="fields"></div></details>
           <div class="actions">
             <button type="button" id="reset">Clear filters</button>
             <button type="button" id="expand">Expand all</button>
@@ -183,6 +186,12 @@ internal static class HtmlUi
         .actions button {width:auto;margin-top:14px;cursor:pointer}
         .actions button:hover {background:#e2edfa}
         #tools p {margin:10px 0 0;font-weight:600}
+        #tools p.note {margin:0 0 10px;font-weight:400;color:#475569}
+        #tools .more {margin-top:10px}
+        #tools .more>summary {display:inline-block;padding:4px 0;background:none;font-size:13px;color:#1d4ed8}
+        [data-filter].active {outline:2px solid #1565c0;outline-offset:-2px}
+        details[data-mirror] details>summary {padding:4px 0;background:none;font-size:13px;font-weight:600;color:#1d4ed8}
+        details[data-mirror] details>summary:hover {background:none;text-decoration:underline}
         .link-button {background:transparent;color:inherit;font:inherit;border:0;text-align:inherit;width:100%;padding:0;cursor:pointer}
         .link-button:hover {text-decoration:underline}
         th button:after {content:" ↕"}
@@ -215,6 +224,7 @@ internal static class HtmlUi
           pre {white-space:pre-wrap}
           summary,tr {break-inside:avoid}
           summary {break-after:avoid}
+          #tools.idle,#tools .note,#tools .more>summary {display:none!important}
         }
         </style>
         """;
