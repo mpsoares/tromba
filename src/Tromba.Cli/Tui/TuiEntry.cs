@@ -121,7 +121,7 @@ public sealed partial class TuiApp
         body.Add(Row(1, $"Profile   ‹ {ProfileNames[(int)_profile]} ›" + (_profile == Profile.Custom ? "   Enter to configure" : "")));
         body.Add(Row(2, "[ Run scan ]"));
         body.Add("");
-        body.Add(_theme.Bold(" Effective scan"));
+        body.Add(_theme.Accent(" Effective scan"));
         if (_editing == ConfigForm.Target && _entryRow == 0 && Form.Modified.Contains(ConfigForm.Target))
         {
             body.Add("   Tab to check this target and see its network settings.");
@@ -139,7 +139,7 @@ public sealed partial class TuiApp
             if (o.AllowRestore) network.Add("dotnet restore");
             if (o.Trivy.Count > 0) network.Add(o.Trivy.Contains(ManagedCategories.Containers) ? "trivy DB/registry" : "trivy DB/checks");
             var filters = ReportViews.ScanFilters(o.ToEffectiveOptions()).Predicates();
-            body.Add($"   Network    {(network.Count == 0 ? "offline" : S(string.Join(", ", network)))}");
+            body.Add("   Network    " + (network.Count == 0 ? _theme.Dim("offline") : _theme.Bold(S(string.Join(", ", network)))));
             body.Add($"   Restore    {(o.AllowRestore ? "enabled" : "off")}    Cache {(o.CacheEnabled ? "on" : "off")}    Ecosystem {S(o.Ecosystem)}");
             body.Add($"   Policy     {S(o.FailOn)} · {(o.FilterAffectsPolicy ? "scan filters" : "all active")}" +
                 (o.FailOnUnassessed ? " · fail if unassessed" : "") + (o.FailOnNewOnly ? " · new only" : ""));

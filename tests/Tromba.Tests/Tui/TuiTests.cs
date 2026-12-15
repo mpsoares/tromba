@@ -320,6 +320,8 @@ public sealed partial class TuiTests
 
         app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
         Assert.Equal("reason is required", app.SuppressError);
+        Assert.Contains("reason is required", Frame(app, 20, 8), StringComparison.Ordinal);
+        Assert.Contains("Reason", Frame(app, 20, 8), StringComparison.Ordinal);
         Type(app, "not reachable");
         app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
 

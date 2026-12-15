@@ -11,7 +11,8 @@ public sealed partial class TuiApp
     private int _curateFocus;
     private LicenseInventoryItem? _curateItem;
     private string? _curateError;
-    private sealed record Preview(string Text, string Impact);
+    private int _curateScroll;
+    private sealed record Preview(string Text, string Mode, string Verdict, string Impact);
     private Preview? _preview;
 
     private void OpenCuration()
@@ -44,7 +45,18 @@ public sealed partial class TuiApp
             PreviewOrSave();
             return;
         }
-        if (_preview is not null) return;
+        if (_preview is not null)
+        {
+            switch (k.Key)
+            {
+                case ConsoleKey.UpArrow: _curateScroll = Math.Max(0, _curateScroll - 1); break;
+                case ConsoleKey.DownArrow: _curateScroll++; break;
+                case ConsoleKey.PageUp: _curateScroll = Math.Max(0, _curateScroll - _viewportRows); break;
+                case ConsoleKey.PageDown: _curateScroll += _viewportRows; break;
+                case ConsoleKey.Home: _curateScroll = 0; break;
+            }
+            return;
+        }
         _curateError = null;
         var count = CurateFields.Length;
         if (k.Key == ConsoleKey.UpArrow || (k.Key == ConsoleKey.Tab && k.Modifiers.HasFlag(ConsoleModifiers.Shift)))
@@ -90,13 +102,17 @@ public sealed partial class TuiApp
             var updated = result.Packages.Single();
             if (updated.Curation?.Status != "curated" || updated.License != rule.License)
                 throw new ConfigException($"Rule cannot apply ({updated.Curation?.Status}). Review existing rules and dates.");
-            var verdict = result.PolicyViolations?.FirstOrDefault()?.Reason
+            var violation = result.PolicyViolations?.FirstOrDefault();
+            var verdict = violation?.Reason
                 ?? (updated.Allowed ? "excepted" : updated.PolicyExcluded ? "excluded" :
                     opts.FailOnLicense.Count + opts.DenyLicenses.Count == 0 ? "informational" : "compliant");
-            var preview = new Preview(text, $"1 package in {item.Projects?.Count ?? 0} projects | {updated.Tier} | {(before ? "violation" : "no violation")} -> {verdict}");
+            var projects = item.Projects?.Count ?? 0;
+            var preview = new Preview(text, rule.When, violation is null ? verdict : "BLOCK",
+                $"1 package in {projects} {(projects == 1 ? "project" : "projects")} | {updated.Tier} | {(before ? "violation" : "no violation")} -> {verdict}");
             if (_preview is null)
             {
                 _curateError = null;
+                _curateScroll = 0;
                 _preview = preview;
                 return;
             }
@@ -112,25 +128,44 @@ public sealed partial class TuiApp
         }
     }
 
-    private void RenderCurate(List<string> body, int width)
+    private string RenderCurate(List<string> body, int width, int bodyHeight)
     {
         var item = _curateItem!;
-        body.Add(_theme.Bold($"  {S(item.Ecosystem)}:{S(item.Name)}@{S(item.ResolvedVersion)}  ({S(item.License)})"));
-        body.Add(_theme.Dim($"  Config: {S(SuppressionPath())}"));
-        body.Add(item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
+        var package = $"{S(item.Ecosystem)}:{S(item.Name)}@{S(item.ResolvedVersion)}  ({S(item.License)})";
+        if (_preview is { } preview)
+        {
+            // Keep the scope of the override and policy verdict visible while reviewing long values.
+            body.Add("Mode: " + (preview.Mode == "always" ? _theme.Warn(preview.Mode) : _theme.Bold(preview.Mode)));
+            body.Add("Policy " + (preview.Verdict == "BLOCK" ? _theme.Error(preview.Verdict) : _theme.Bold(preview.Verdict)));
+            var lines = new List<string>();
+            Wrap(_theme.Bold(package), width, lines);
+            Wrap("License: " + S(_curateValues[0]), width, lines);
+            Wrap(S(preview.Impact), width, lines);
+            Wrap("Config: " + S(SuppressionPath()), width, lines);
+            for (var i = 1; i < CurateFields.Length; ++i)
+                if (!string.IsNullOrWhiteSpace(_curateValues[i]))
+                    Wrap(CurateFields[i] + ": " + S(_curateValues[i]), width, lines);
+            _viewportRows = bodyHeight - body.Count;
+            _curateScroll = Math.Clamp(_curateScroll, 0, Math.Max(0, lines.Count - _viewportRows));
+            body.AddRange(lines.Skip(_curateScroll).Take(_viewportRows));
+            return lines.Count > _viewportRows
+                ? _theme.Accent($"Scroll {_curateScroll + 1}-{_curateScroll + _viewportRows}/{lines.Count}")
+                : _theme.Dim("Saving starts a new scan.");
+        }
+
+        body.Add(_theme.Bold("  " + package));
+        body.Add("  Config: " + PathTail(SuppressionPath(), width - 10));
+        if (bodyHeight >= 9) body.Add(item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
             ? "  Exact version only. License ID and reason required."
             : "  Verified override (always). Also provide author and reference.");
+        var firstField = body.Count;
         for (var i = 0; i < CurateFields.Length; ++i)
         {
-            var focused = _preview is null && i == _curateFocus;
-            var row = $"  {CurateFields[i].PadRight(22, '.')} {EditorText(CurateFields[i], _curateValues[i], focused, width - 26)}";
+            var focused = i == _curateFocus;
+            var row = ReviewField(CurateFields[i], _curateValues[i], focused, width);
             body.Add(focused ? _theme.Reverse(row) : row);
         }
-        if (_curateError is not null) body.Add(_theme.Error(S(_curateError)));
-        if (_preview is not null)
-        {
-            body.Add(_theme.Accent(S(_preview.Impact)));
-            body.Add(_theme.Bold("  Enter to save and rescan, Esc to edit"));
-        }
+        KeepFocusedField(body, firstField, _curateFocus, bodyHeight);
+        return _curateError is null ? "" : _theme.Error(S(_curateError));
     }
 }

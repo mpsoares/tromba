@@ -87,7 +87,9 @@ During a scan, watch the current phase, progress counts, cache hits, retries and
 
 The explorer defaults to package groups sorted by CVSS. To investigate a failed gate, press `b` and select a row marked **BLOCK**. Press `Space`, choose **Dependency paths**, then return with `Esc`. Open **Preview fix** from the same menu to see the proposed manifest diff, manual steps or a reason the planner skipped the package.
 
-The preview includes every active advisory and project for that package version, including findings hidden by display filters. It uses the fix planner's default minor-upgrade limit and runs no commands. Use [the fix workflow](#5-fix) to apply and verify a change.
+The preview includes every active advisory and project for that package version, including findings hidden by display filters. It uses the fix planner's default minor-upgrade limit and runs no commands. Each proposed file change shows how many lines would be added (`+`) and removed (`-`). Press `v` inside the preview to show or hide the planned verification commands. Use [the fix workflow](#5-fix) to apply and verify a change.
+
+In Findings, `*` after a fix version means the published version needs feed review. Check the finding details and Diagnostics (`5`) before upgrading. In the results list, `v` still cycles severity. For a plain display, pass `--no-color` or set `NO_COLOR=1`. The labels and diff markers remain visible.
 
 | Key | Action |
 | --- | --- |

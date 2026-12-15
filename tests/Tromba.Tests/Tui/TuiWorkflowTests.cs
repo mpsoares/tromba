@@ -123,6 +123,13 @@ public sealed partial class TuiTests
         Assert.Contains("package.json", preview, StringComparison.Ordinal);
         Assert.Contains("4.17.21", preview, StringComparison.Ordinal);
         Assert.Contains("@@", preview, StringComparison.Ordinal);
+        Assert.Contains("-    \"lodash\":", preview, StringComparison.Ordinal);
+        Assert.Contains("+    \"lodash\":", preview, StringComparison.Ordinal);
+        Assert.DoesNotContain("npm install", preview, StringComparison.Ordinal);
+        app.HandleKey(C('v'));
+        Assert.Contains("npm install", string.Join('\n', app.DetailLines(app.DetailItem, 80)), StringComparison.Ordinal);
+        app.HandleKey(C('v'));
+        Assert.Equal(preview, Frame(app));
         Assert.Equal(original, File.ReadAllText(manifest));
         Assert.Equal(1, app.ExitCode);
         app.HandleKey(K(ConsoleKey.Escape));
