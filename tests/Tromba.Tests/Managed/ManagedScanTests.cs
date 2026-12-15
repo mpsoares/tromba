@@ -1641,8 +1641,8 @@ public sealed class ManagedScanTests
         Assert.Equal(ExitCodes.OperationalError, oldRes.ExitCode);
         Assert.Contains("TRIVY_UNSUPPORTED_VERSION", oldRes.Stdout);
 
-        // Missing flag -> usage error exit 2.
-        Assert.Equal(ExitCodes.OperationalError, (await RunWith(ManagedDeps(okScanner), "doctor")).ExitCode);
+        // Unknown flag -> usage error exit 2.
+        Assert.Equal(ExitCodes.OperationalError, (await RunWith(ManagedDeps(okScanner), "doctor", "--unknown-flag")).ExitCode);
     }
 
     [Fact]

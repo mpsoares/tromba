@@ -112,6 +112,7 @@ tromba init
 | Preview upgrades as a diff | `tromba fix .` |
 | Apply, rebuild and re-scan, roll back on failure | `tromba fix . --verify --max-upgrade minor` |
 | Scan a folder of checkouts into one dashboard | `tromba org C:\src\repos --output-dir org-report --cache-dir .tromba-cache` |
+| Check repo, config, inventories, cache & toolchains (offline; add `--network` to probe APIs) | `tromba doctor .` (or `tromba doctor . --network --json`) |
 | Managed Trivy checks (secrets, IaC, containers) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` (or `--trivy containers --image <ref>` / `--image-tar <file>`) |
 | Cache advisories between runs | `tromba scan . --cache-dir %LOCALAPPDATA%\tromba\cache` (`tromba cache info`, `tromba cache clean`) |
 

@@ -186,7 +186,7 @@ function cliPage(page) {
     ['tromba why', 'why.txt', 'Trace every dependency path introducing a package (`tromba why --help`).'],
     ['tromba licenses', 'licenses.txt', 'License compliance reports, curation suggestions and THIRD-PARTY-NOTICES (`tromba licenses --help`).'],
     ['tromba org', 'org.txt', 'Scan many repositories into one dashboard (`tromba org --help`).'],
-    ['tromba doctor', 'doctor.txt', 'Verify managed Trivy readiness without running a scan (`tromba doctor --help`).'],
+    ['tromba doctor', 'doctor.txt', 'Check repository, configuration, inventory coverage, baseline, cache, toolchains, Trivy, and opt-in network reachability (`tromba doctor --help`).'],
     ['tromba ado pr-comment', 'ado.txt', 'Azure DevOps PR comment and status (`tromba ado pr-comment --help`).'],
   ];
   const headings = [];

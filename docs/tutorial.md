@@ -16,6 +16,15 @@ Tromba never builds or runs your package manager: it reads what restore produced
 
 The commands below use Tromba's default advisory source, the live [OSV](https://osv.dev) API (no `--source` flag needed). If you want to run completely offline or reproduce the exact snapshot used in the screenshots, add `--source local:../advisories` to any scan or fix command.
 
+Before your first scan (or whenever you hit missing coverage, config errors, or corporate proxy issues), run `tromba doctor` to check repository readiness without scanning or modifying files:
+
+```
+tromba doctor .
+tromba doctor . --network
+```
+
+By default `tromba doctor` is completely offline and checks target manifests, restore coverage, `.tromba.yaml` validity and expired suppressions, baseline comparability, cache safety, environment variables (names only, never secret values), toolchains, and optional Trivy availability. Add `--network` to run lightweight HTTPS reachability probes against only the configured endpoints. See [Preflight checks](configuration.md#preflight-checks-tromba-doctor) for full details.
+
 ## 1. First scan
 
 ```
@@ -248,6 +257,7 @@ Secret values and raw code snippets are stripped at the adapter boundary and nev
 | Fail on copyleft, proprietary or unknown licenses | `--fail-on-license strong-copyleft,unknown` | [configuration](configuration.md#licenses) |
 | Interactive remediation plan or suppression register | `--html-interactive --format html --emit suppressions-html=suppressions.html` | [output formats](output-formats.md#html-reports) |
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
+| Check repo, config, coverage, cache, toolchains & endpoints | `tromba doctor .` (add `--network` or `--json`) | [configuration](configuration.md#preflight-checks-tromba-doctor) |
 | Managed Trivy checks (secrets, IaC, built images) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` | [configuration](configuration.md#managed-trivy-integration) |
 | CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
 

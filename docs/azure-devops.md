@@ -122,6 +122,8 @@ The image runs as UID 1654: `/out` must be writable by it.
 
 ## Managed Trivy checks in CI
 
+To check overall agent and repository readiness before scanning (config, restore coverage, baseline comparability, cache safety, proxy/TLS reachability, and Trivy), run `tromba doctor . --network --json`.
+
 To add secret detection, IaC misconfiguration checks, or built-image vulnerability gating alongside native NuGet/npm scanning, provision a pinned Trivy binary (`>= 0.58.0`) on the agent and opt in explicitly:
 
 ```yaml

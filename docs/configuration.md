@@ -170,3 +170,26 @@ integrations:
 ## Missing restore output
 
 A `.csproj` without `obj/project.assets.json` or `packages.lock.json` is reported as unassessed. Either restore before scanning, commit `packages.lock.json` (`RestorePackagesWithLockFile`), or pass `--allow-restore` (config `allow_restore: true`) to let Tromba run `dotnet restore <project>` for those projects only (no shell, bounded by `--timeout`, failures isolated per project as `DOTNET_RESTORE_FAILED`). Tromba never runs npm, pnpm, yarn or node during a scan; npm-family projects need a committed lockfile.
+
+## Preflight checks (`tromba doctor`)
+
+Run `tromba doctor [target]` to validate a repository and environment without running a scan or mutating any files:
+
+```
+tromba doctor .
+tromba doctor . --network --json
+tromba doctor --trivy
+```
+
+By default, `tromba doctor` is completely offline and checks:
+
+- **target** — path exists and is a directory or supported manifest.
+- **config** — locates and validates `tromba.yaml` / `.tromba.yaml`, license override catalogs, local advisory paths, reachability symbol files, and warns on expired suppressions or license exceptions.
+- **inventories** — read-only discovery and coverage summary (never runs `dotnet restore`), highlighting unassessed, unsupported, or failed manifests.
+- **baseline** — validates baseline completeness, full scope, and managed comparability when `--baseline` or `baseline:` is configured.
+- **cache** — verifies the cache directory is outside the target repository and inspects existing entries read-only.
+- **environment** — reports which Tromba auth, proxy, and cache environment variables are set (never prints values) and warns when `ghsa` is configured without `GITHUB_TOKEN`.
+- **trivy** — probes Trivy version compatibility (`>= 0.58.0`) when `--trivy`, `--trivy-path`, or `integrations.trivy.required` is set; otherwise checks `PATH` without spawning a subprocess.
+- **toolchains** — checks `PATH` for `dotnet`, `npm`, `pnpm`, and `yarn` (no subprocesses).
+
+Pass `--network` (with optional `--timeout <seconds>`, default `15`) to run lightweight HTTPS reachability probes against only the configured advisory, enrichment, and registry endpoints. Pass `--trivy` by itself (`tromba doctor --trivy [--trivy-path <abs-path>] [--json]`) for the focused Trivy compatibility report. Exit code is `0` when no check has status `error` (warnings and info exit `0`) and `2` on usage errors or any `error` check.

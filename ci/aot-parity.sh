@@ -116,6 +116,7 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   run --help
   run scan --help
   run doctor --help
+  run doctor . --json
   run doctor --trivy --trivy-path "$root/nonexistent-trivy" --json
   mv "$out" "$2"
 }
