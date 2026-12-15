@@ -39,16 +39,23 @@ public sealed class FilterOptions
 
 public static class FindingFilter
 {
-    public static List<Finding> Apply(IReadOnlyList<Finding> findings, FilterOptions opts)
+    /// <param name="blocks">Findings it accepts fail the policy gate: they bypass the severity filters and are marked, so the report shows every cause of a failure.</param>
+    public static List<Finding> Apply(IReadOnlyList<Finding> findings, FilterOptions opts, Func<Finding, bool>? blocks = null)
     {
         var allow = new HashSet<string>(opts.Severities, StringComparer.Ordinal);
         var result = new List<Finding>();
         foreach (var original in findings)
         {
             var f = original;
-            if (allow.Count > 0 && !allow.Contains(f.Severity.Normalized)) continue;
-            if (!string.IsNullOrEmpty(opts.MinSeverity)
-                && (f.Severity.Normalized == Model.Severities.Unknown || Model.Severities.Rank(f.Severity.Normalized) < Model.Severities.Rank(opts.MinSeverity))) continue;
+            if ((allow.Count > 0 && !allow.Contains(f.Severity.Normalized))
+                || (!string.IsNullOrEmpty(opts.MinSeverity)
+                    && (f.Severity.Normalized == Model.Severities.Unknown || Model.Severities.Rank(f.Severity.Normalized) < Model.Severities.Rank(opts.MinSeverity))))
+            {
+                if (blocks?.Invoke(f) != true) continue;
+                f = f.ShallowClone();
+                f.BelowSeverityFilter = true;
+            }
+
             if (opts.FixableOnly && !f.IsFixable) continue;
             if (opts.UnfixableOnly && f.IsFixable) continue;
             if (opts.KevOnly && f.ThreatIntel?.KnownExploited != true) continue;

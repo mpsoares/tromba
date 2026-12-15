@@ -291,6 +291,7 @@ public static class SarifRenderer
             }
 
             if (f.BaselineStatus is { } bs) w.WriteString("baselineStatus", bs);
+            if (f.BelowSeverityFilter) w.WriteBoolean("belowSeverityFilter", true);
             if (f.Reachability is { } ra)
             {
                 w.WriteString("reachability", ra.Status);

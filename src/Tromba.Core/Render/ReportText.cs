@@ -49,6 +49,9 @@ public static class ReportText
         _ => "",
     };
 
+    /// <summary>Marks a finding shown below the severity display filter because it fails the policy gate.</summary>
+    public static string GateTag(bool belowFilter) => belowFilter ? " · BELOW FILTER, FAILS GATE" : "";
+
     private const string MarkdownSpecials = "\\`*_[]<>|~#";
 
     /// <summary>Markdown prose/table text: terminal-sanitized, then Markdown and inline-HTML syntax backslash-escaped.</summary>

@@ -424,6 +424,7 @@
           "testOnly": { "type": "boolean" },
           "baselineStatus": { "type": "string", "enum": ["new", "existing"] },
           "newlyKev": { "type": "boolean" },
+          "belowSeverityFilter": { "type": "boolean" },
           "limitations": { "type": "array", "items": { "type": "string" } },
           "reachability": {
               "type": "object",

@@ -41,9 +41,9 @@ All three reports work offline and are script-free by default. Expand a section 
 
 ## Report scope
 
-The default `--report-scope current` exports the findings selected by scan filters. Use `--report-scope full` to export every active finding and its original locations. Both choices respect inventory exclusions, advisory exclusions and suppressions. The scope applies to the primary output and extra files by default. Split files always represent a subset.
+The default `--report-scope current` exports the findings selected by scan filters. Use `--report-scope full` to export every active finding and its original locations. Both choices respect inventory exclusions, advisory exclusions and suppressions. A finding that fails the policy gate is never hidden by `--severity` or `--min-severity`: it stays in every report, counted in the totals and marked *below filter, fails gate* (`belowSeverityFilter` in JSON and SARIF). With `--filter-affects-policy` the filters narrow the gate instead. The scope applies to the primary output and extra files by default. Split files always represent a subset.
 
-Use `--emit full:json=base.json` to save a full report alongside filtered outputs. For example, `tromba scan . --severity critical --format html --output critical.html --emit full:json=base.json` keeps the HTML focused on critical findings. Only use the JSON as a baseline if `assessmentStatus` is `complete`.
+Use `--emit full:json=base.json` to save a full report alongside filtered outputs. For example, `tromba scan . --severity critical --format html --output critical.html --emit full:json=base.json` keeps the HTML focused on critical findings and gate failures. Only use the JSON as a baseline if `assessmentStatus` is `complete`.
 
 ```sh
 tromba scan . --severity critical --format html --output critical.html
