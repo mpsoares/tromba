@@ -311,7 +311,8 @@ internal static class DoctorCommand
         if (targetValid)
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(deps.DoctorInventoryBudget);
+            if (deps.DoctorInventoryBudget > TimeSpan.Zero) budget.CancelAfter(deps.DoctorInventoryBudget);
+            else budget.Cancel(); // CancelAfter(0) fires on a timer, which a small target can outrun
             try
             {
                 var disc = Discoverer.DiscoverAndParse(new DiscoveryOptions
