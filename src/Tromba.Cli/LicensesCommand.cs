@@ -30,7 +30,7 @@ internal static class LicensesCommand
           --format <fmt>              table (default) | html | markdown (md) | csv | json | notices
                                       notices generates a THIRD-PARTY-NOTICES attribution file with deduplicated
                                       license texts and upstream NOTICE excerpts.
-          --suggest-overrides         Emit commented YAML for unresolved packages, grouped by vendor
+          --suggest-overrides         Emit commented YAML for unresolved packages, grouped by vendor and major.minor
           --output <file>             Write atomically to <file> instead of stdout
           --emit <format>=<file>      Write extra license report(s) from the same run (repeatable), e.g.
                                       --format html --output licenses.html --emit csv=licenses.csv --emit notices=THIRD-PARTY-NOTICES.txt
@@ -613,28 +613,70 @@ internal static class LicensesCommand
         }
 
         var text = new System.Text.StringBuilder();
-        void Comment(string line) => text.Append("# ").Append(TerminalText.Sanitize(line).ReplaceLineEndings(" ")).Append('\n');
+        void Comment(string line) // keep YAML indentation; Sanitize trims it
+        {
+            var body = line.TrimStart(' ');
+            text.Append("# ").Append(' ', line.Length - body.Length).Append(TerminalText.Sanitize(body).ReplaceLineEndings(" ")).Append('\n');
+        }
         Comment("Review the original terms and replace placeholders before uncommenting. No policy exemptions.");
         Comment("licenses:");
         Comment("  overrides:");
         var unresolved = summary.Packages.Where(p => LicenseTiers.IsUnknownMarker(p.License))
             .OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.ResolvedVersion, StringComparer.Ordinal);
+        void Entry(string package, string version, string? detected)
+        {
+            Comment($"    - package: {YamlParser.FormatScalar(package)}");
+            Comment($"      version: {YamlParser.FormatScalar(version)}");
+            Comment("      license: <verified-id>");
+            Comment("      reason: <review-evidence>");
+            Comment("      author: <reviewer>");
+            Comment("      reference: <verification-reference>");
+            if (detected is not null) Comment($"      # Verify {detected} before adding when: always");
+        }
+
         foreach (var group in unresolved.GroupBy(Vendor).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             Comment($"    # {group.Key} ({group.Count()})");
-            foreach (var p in group)
+            // Plain UNKNOWN entries sharing a vendor prefix and major.minor collapse into one pattern rule.
+            // Other markers need when: always, which requires an exact package and version. Dotless NuGet names stay exact.
+            var families = group.GroupBy(p => p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
+                && (p.Ecosystem != Ecosystems.NuGet || p.Name.Contains('.')) ? MajorMinor(p.ResolvedVersion) : null);
+            foreach (var family in families.OrderBy(f => f.Key is null).ThenBy(f => f.Key, StringComparer.Ordinal))
             {
-                Comment($"    - package: {YamlParser.FormatScalar($"{p.Ecosystem}:{p.Name}")}");
-                Comment($"      version: {YamlParser.FormatScalar(p.ResolvedVersion)}");
-                Comment("      license: <verified-id>");
-                Comment("      reason: <review-evidence>");
-                Comment("      author: <reviewer>");
-                Comment("      reference: <verification-reference>");
-                if (!p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase))
-                    Comment($"      # Verify {p.License} before adding when: always");
+                var members = family.ToList();
+                if (family.Key is not null && members.Count > 1 && NamePattern(members) is { } pattern)
+                {
+                    Comment($"    # covers {members.Count}: " + string.Join(", ", members.Take(10).Select(p => $"{p.Name} {p.ResolvedVersion}"))
+                        + (members.Count > 10 ? $", +{members.Count - 10} more" : ""));
+                    Entry($"{members[0].Ecosystem}:{pattern}", family.Key + ".*", null);
+                    continue;
+                }
+                foreach (var p in members)
+                    Entry($"{p.Ecosystem}:{p.Name}", p.ResolvedVersion,
+                        p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) ? null : p.License);
             }
         }
         return text.ToString();
+    }
+
+    private static string? MajorMinor(string version)
+    {
+        var parts = version.Split('.', 3);
+        return parts.Length == 3 && parts[0].Length > 0 && parts[1].Length > 0
+            && parts[0].All(char.IsAsciiDigit) && parts[1].All(char.IsAsciiDigit) ? $"{parts[0]}.{parts[1]}" : null;
+    }
+
+    /// <summary>Narrowest pattern covering every member: the exact name, an npm scope, or the longest shared NuGet dotted prefix.</summary>
+    private static string? NamePattern(List<LicenseInventoryItem> members)
+    {
+        var names = members.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (names.Count == 1) return names[0];
+        if (members[0].Ecosystem != Ecosystems.NuGet) return names[0].Split('/')[0] + "/*";
+        var split = names.Select(n => n.Split('.')).ToList();
+        var shared = 0;
+        while (split.All(s => s.Length > shared + 1) && split.All(s => s[shared].Equals(split[0][shared], StringComparison.OrdinalIgnoreCase)))
+            shared++;
+        return shared == 0 ? null : string.Join('.', split[0].Take(shared)) + ".*";
     }
 
     private static async Task<int> Usage(TextWriter stderr, string message)

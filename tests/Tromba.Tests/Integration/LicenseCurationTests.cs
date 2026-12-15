@@ -373,4 +373,32 @@ public sealed class LicenseCurationTests
         var denied = await TestSupport.RunCli("licenses", dir, "--suggest-overrides", "--output", Path.Combine(dir, "shared.yaml"));
         Assert.Contains("cannot overwrite", denied.Stderr, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Suggestions_group_a_scope_by_major_minor_and_keep_singletons_exact()
+    {
+        var dir = TestSupport.NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """
+            {"name":"demo","version":"1.0.0","dependencies":{"@acme/a":"2.3.1","@acme/b":"2.3.4","@acme/c":"3.0.0","@acme/d":"2.3.0"}}
+            """);
+        File.WriteAllText(Path.Combine(dir, "package-lock.json"), """
+            {"name":"demo","lockfileVersion":3,"packages":{
+              "":{"name":"demo","dependencies":{"@acme/a":"2.3.1","@acme/b":"2.3.4","@acme/c":"3.0.0","@acme/d":"2.3.0"}},
+              "node_modules/@acme/a":{"version":"2.3.1"},
+              "node_modules/@acme/b":{"version":"2.3.4"},
+              "node_modules/@acme/c":{"version":"3.0.0"},
+              "node_modules/@acme/d":{"version":"2.3.0","license":"UNLICENSED"}}}
+            """);
+        var result = await TestSupport.RunCli("licenses", dir, "--suggest-overrides");
+        var yaml = result.Stdout;
+        Assert.Contains("# covers 2: @acme/a 2.3.1, @acme/b 2.3.4", yaml, StringComparison.Ordinal);
+        Assert.Contains("package: npm:@acme/*\n#       version: 2.3.*", yaml, StringComparison.Ordinal);
+        Assert.Contains("package: npm:@acme/c\n#       version: 3.0.0", yaml, StringComparison.Ordinal);
+        Assert.Contains("package: npm:@acme/d\n#       version: 2.3.0", yaml, StringComparison.Ordinal);
+        Assert.Contains("Verify UNLICENSED", yaml, StringComparison.Ordinal);
+        Assert.Equal(3, yaml.Split("- package:").Length - 1);
+        var active = string.Join('\n', yaml.Split('\n').Skip(1).Select(l => l.StartsWith("# ", StringComparison.Ordinal) ? l[2..] : l)
+            .Where(l => !l.TrimStart().StartsWith('#'))).Replace("<", "x").Replace(">", "x");
+        foreach (var rule in RepoConfig.Parse(active).Licenses.Overrides) rule.Validate(0);
+    }
 }

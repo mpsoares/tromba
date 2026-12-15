@@ -23,6 +23,8 @@ To list unresolved packages by vendor or npm scope, run
 tromba licenses . --suggest-overrides --output suggested-overrides.yaml
 ~~~
 
+Packages with no license metadata that share a vendor prefix or npm scope and the same major.minor version collapse into one pattern rule, for example `nuget:DevExpress.*` with version `26.1.*`. A comment above each pattern lists the packages it covers. The pattern uses the longest dotted prefix the packages share. Singletons, dotless NuGet names and non-numeric versions stay exact. Packages declaring `UNLICENSED` or `SEE LICENSE IN ...` stay exact because they need `when: always`.
+
 Every line is commented out. Review the terms and replace placeholders before copying individual entries. The command keeps the normal policy exit code. Use `--emit` for additional reports. Suggestions replace the main output format.
 
 For a single package, press `o` in the TUI Licenses tab. Use Tab to move between fields. Enter previews the exact package version, project count, tier and policy impact. Press Enter again to save to the repository config and rescan. Esc returns to editing, then cancels. Edit broad rules and tier mappings through a reviewed YAML change.
