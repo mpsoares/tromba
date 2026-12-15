@@ -120,6 +120,12 @@ public sealed class FixPlanner
         foreach (var item in action.Items)
         {
             var g = item.Group;
+            if (g.TargetFix is null && g.Findings[0].FeedFix is { } blocked)
+            {
+                _plan.Manual.Add(new FixManual(g.Ecosystem, g.Name, g.ResolvedVersion, blocked.Published, blocked.Reason, []));
+                continue;
+            }
+
             if (g.TargetFix is null)
             {
                 _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, null,

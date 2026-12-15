@@ -28,6 +28,7 @@ public sealed class DiscoveryResult
     public List<InventoryFile> AssessedFiles { get; } = [];
     public CoverageSummary Coverage { get; } = new();
     public List<OperationalError> OperationalErrors { get; } = [];
+    internal List<string> WorkspaceManifests { get; } = [];
     public List<ContextGraph> Graphs { get; } = [];
 }
 
@@ -385,6 +386,7 @@ public static class Discoverer
         {
             if (coveredWorkspaceDirs.Contains(Path.GetFullPath(dir)))
             {
+                res.WorkspaceManifests.Add(relProj);
                 return;
             }
 

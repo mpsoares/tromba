@@ -150,6 +150,12 @@ internal static class FixCommand
             await stderr.WriteLineAsync($"warning: [{e.Code}] {TerminalText.Sanitize(e.Scope)}: {TerminalText.Sanitize(e.Message)}").ConfigureAwait(false);
         }
 
+        if (outcome.Report.Feeds is not null && outcome.Report.AssessmentStatus != AssessmentStatuses.Complete)
+        {
+            await stderr.WriteLineAsync("Cannot plan fixes with incomplete feed or advisory evidence.");
+            return ExitCodes.OperationalError;
+        }
+
         FixPlan plan;
         try
         {
@@ -164,6 +170,14 @@ internal static class FixCommand
         FixRunResult? run = null;
         if (apply && plan.Files.Count > 0)
         {
+            if (outcome.Report.Feeds is not null && !await Feeds.FeedRemediation.RecheckAsync(plan, deps, ct))
+            {
+                await stderr.WriteLineAsync("Could not reconfirm every planned version in the private feeds. No files written.");
+                return ExitCodes.OperationalError;
+            }
+            if (outcome.Report.Feeds is not null && !verify)
+                plan.Notes.Add("Refresh lockfiles and rerun tromba feeds check before pushing.");
+
             IToolRunner runner = verify ? deps.ToolRunnerFactory?.Invoke() ?? new ProcessToolRunner() : new ProcessToolRunner(); // only --verify runs tools
             try
             {

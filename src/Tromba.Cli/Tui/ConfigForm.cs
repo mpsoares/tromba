@@ -104,6 +104,7 @@ public sealed class ConfigForm
         new() { Id = "image-tar", Label = "Image tar archives", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--image-tar", IsList = true, Read = o => L(o.ImageArchives), Hint = "local OCI tar paths, comma-separated (requires containers)" },
         new() { Id = "trivy-path", Label = "Trivy executable", Section = "Managed scanners (per run)", Kind = FieldKind.Text, Flag = "--trivy-path", Read = o => o.TrivyPath ?? "", Hint = "absolute path to trivy binary (never saved)" },
 
+        new() { Id = "check-feeds", Label = "Check private feeds", Section = "Private feeds (per run)", Kind = FieldKind.Bool, Flag = "--check-feeds", Read = o => B(o.CheckFeeds), Write = (o, v) => o.CheckFeeds = v, Hint = "Use trusted Azure Artifacts environment settings" },
         new() { Id = Run, Label = "[ Run scan ]", Section = "", Kind = FieldKind.Button },
     ];
 

@@ -308,6 +308,7 @@ public sealed partial class TuiApp
         if (r.Health is not null) tabs += Tab_(ResultsTab.Health, "4 Health");
         tabs += Tab_(ResultsTab.Diagnostics, "5 Diagnostics");
         if (HasManagedTab) tabs += Tab_(ResultsTab.Managed, $"6 Managed ({FilteredManaged.Count})");
+        if (r.Feeds is { } feeds) body.Add(feeds.Summary() + "  [5] Details");
         body.Add(tabs);
         if (Tab is ResultsTab.Findings or ResultsTab.Coverage or ResultsTab.Licenses or ResultsTab.Managed) body.Add(FilterChips());
 
@@ -405,7 +406,7 @@ public sealed partial class TuiApp
             "project" => ProjectGroups.Select(g =>
                 $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S(g.ProjectPath), Math.Max(8, width - 36))} {g.FindingCount,-8} {g.PackageCount}"),
             "finding" => Filtered.Select(f =>
-                $"{Lead(Blocks(f), f.Severity.Normalized)} {Pad(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), Math.Max(8, width - 53))} {Pad(S(f.Advisory.Id), 21)} {S(f.RecommendedFix ?? "-")}"),
+                $"{Lead(Blocks(f), f.Severity.Normalized)} {Pad(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), Math.Max(8, width - 53))} {Pad(S(f.Advisory.Id), 21)} {S(f.SuggestedVersion ?? "-")}"),
             _ => PackageGroups.Select(g =>
                 $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S($"{g.Name}@{g.ResolvedVersion}"), Math.Max(8, width - 39))} {Pad(S(g.TargetFix ?? "-"), 12)} {g.AdvisoryCount}"),
         };
@@ -457,7 +458,7 @@ public sealed partial class TuiApp
         return GroupBy switch
         {
             "finding" => Filtered.Select(f =>
-                $"   {Gate(Blocks(f))} {Sev(f.Severity.Normalized, f.Severity.RawScore)} {KevMark(f.ThreatIntel?.KnownExploited == true)} {Ansi.Fit(S(f.Advisory.Id), 22)} {Ansi.Fit(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), 40)} {Ansi.Fit(S(f.RecommendedFix ?? "-"), 12)} {S(f.Advisory.Summary)}"),
+                $"   {Gate(Blocks(f))} {Sev(f.Severity.Normalized, f.Severity.RawScore)} {KevMark(f.ThreatIntel?.KnownExploited == true)} {Ansi.Fit(S(f.Advisory.Id), 22)} {Ansi.Fit(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), 40)} {Ansi.Fit(S(f.SuggestedVersion ?? "-"), 12)} {S(f.Advisory.Summary)}"),
             "project" => ProjectGroups.Select(g =>
                 $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {Ansi.Fit(S(g.ProjectPath), 56)} {g.FindingCount,-9} {g.PackageCount,-5} {Grouping.Chips(g.Counts)}"),
             _ => PackageGroups.Select(g =>
@@ -536,7 +537,7 @@ public sealed partial class TuiApp
             {
                 var top = pkgFindings.OrderByDescending(f => Severities.Rank(f.Severity.Normalized)).ThenByDescending(f => f.Severity.RawScore ?? -1).First();
                 var kev = pkgFindings.Any(f => f.ThreatIntel?.KnownExploited == true);
-                var fix = pkgFindings.Select(f => f.RecommendedFix).Where(x => !string.IsNullOrEmpty(x)).OrderByDescending(x => x!, Comparer<string>.Create(Versioning.SemVer.Compare)).FirstOrDefault();
+                var fix = pkgFindings.Select(f => f.SuggestedVersion).Where(x => !string.IsNullOrEmpty(x)).OrderByDescending(x => x!, Comparer<string>.Create(Versioning.SemVer.Compare)).FirstOrDefault();
                 raw.Add($"  Advisories: {pkgFindings.Count} · max {_theme.Severity(top.Severity.Normalized, top.Severity.Normalized.ToUpperInvariant())}"
                         + (kev ? " · " + _theme.Kev("CISA KEV") : "")
                         + (fix is not null ? $" · fix >= {S(fix)}" : ""));
@@ -609,7 +610,7 @@ public sealed partial class TuiApp
                 raw.Add("");
                 foreach (var f in p.Findings)
                 {
-                    raw.Add($"{f.Severity.Normalized.ToUpperInvariant(),-9} {S(f.Advisory.Id),-22} {S(f.Package.Name)}@{S(f.Package.ResolvedVersion)} -> {S(f.RecommendedFix ?? "no fix listed")}  {S(f.Advisory.Summary)}");
+                    raw.Add($"{f.Severity.Normalized.ToUpperInvariant(),-9} {S(f.Advisory.Id),-22} {S(f.Package.Name)}@{S(f.Package.ResolvedVersion)} -> {S(f.SuggestedVersion ?? "no fix listed")}  {S(f.Advisory.Summary)}");
                 }
 
                 break;
@@ -680,7 +681,7 @@ public sealed partial class TuiApp
             }
         }
 
-        raw.Add($"Recommended fix: {(f.RecommendedFix is { } fix ? ">= " + S(fix) + (f.UpgradeType is { } ut ? $" ({S(ut)})" : "") : "none listed")}   Fixable: {(f.IsFixable ? "yes" : "no")}" + (f.BaselineStatus is { } bs ? $"   Baseline: {S(bs)}" + (f.NewlyKev ? " (newly KEV)" : "") : ""));
+        raw.Add($"Recommended fix: {(f.SuggestedVersion is { } fix ? ">= " + S(fix) + (f.SuggestedUpgrade is { } ut ? $" ({S(ut)})" : "") : "none listed")}   Fixable: {(f.IsFixable ? "yes" : "no")}" + (f.BaselineStatus is { } bs ? $"   Baseline: {S(bs)}" + (f.NewlyKev ? " (newly KEV)" : "") : ""));
         raw.Add($"Context: {ReportText.ContextBadge(f.DependencyContext.Relationship, f.DependencyContext.IsDev, f.DependencyContext.IsOptional)}" + (f.TestOnly ? "   (test projects only)" : ""));
         if (f.DependencyPath is { Count: > 0 } chain) raw.Add($"Introduced by: {string.Join(" -> ", chain.Select(S))}");
         if (Outcome is not null && (Outcome.Graphs.Count > 0 || Outcome.Occurrences.Count > 0))

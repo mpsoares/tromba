@@ -115,6 +115,10 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   run org org --output-dir "$out/org" --source "$src" --fail-on none
   run --help
   run scan --help
+  # Exercise feed JSON and incomplete coverage without any credentials or network.
+  unset TROMBA_NUGET_FEED TROMBA_NPM_FEED TROMBA_NUGET_TOKEN TROMBA_NPM_TOKEN
+  run feeds check web --json
+  run scan web --source "$src" --check-feeds --format json --emit feeds-csv="$out/feeds.csv"
   run doctor --help
   run doctor . --json
   run doctor --trivy --trivy-path "$root/nonexistent-trivy" --json

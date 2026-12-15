@@ -69,6 +69,45 @@ public sealed class DoctorTests
         NpmRegistryBaseUrl = "https://npm.test/",
     };
 
+    [Theory]
+    [InlineData("unset", "feed-not-configured", "error")]
+    [InlineData("other-org", "untrusted-or-missing-resource", "error")]
+    [InlineData("401", "authentication-failed", "error")]
+    [InlineData("403", "access-denied", "error")]
+    [InlineData("timeout", "timeout", "error")]
+    [InlineData("no-probe", "set-TROMBA_NUGET_PROBE", "warn")]
+    [InlineData("ok", "read-confirmed", "ok")]
+    public async Task Feeds_probe_gives_distinct_safe_guidance(string scenario, string reason, string status)
+    {
+        const string feed = "https://pkgs.dev.azure.com/example/_packaging/private/nuget/v3/";
+        var org = scenario == "other-org" ? feed.Replace("example", "other", StringComparison.Ordinal) : feed;
+        var http = new MockHttpHandler(r => scenario switch
+        {
+            "401" => Task.FromResult(MockHttpHandler.Status(HttpStatusCode.Unauthorized)),
+            "403" => Task.FromResult(MockHttpHandler.Status(HttpStatusCode.Forbidden)),
+            "timeout" => Task.FromException<HttpResponseMessage>(new TaskCanceledException()),
+            _ => Task.FromResult(MockHttpHandler.Json(r.Uri.AbsolutePath.EndsWith("index.json", StringComparison.Ordinal) && !r.Uri.AbsolutePath.Contains("flat2", StringComparison.Ordinal)
+                ? """{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"URLflat2/"}]}""".Replace("URL", org, StringComparison.Ordinal)
+                : """{"versions":["1.0.0"]}""")),
+        });
+        var deps = OfflineDeps(key => key switch
+        {
+            "TROMBA_NUGET_FEED" when scenario != "unset" => feed + "index.json",
+            "TROMBA_NUGET_TOKEN" => "synthetic-secret",
+            "TROMBA_NUGET_PROBE" when scenario != "no-probe" => "abc",
+            _ => null,
+        }, http);
+        var result = await RunWith(deps, "doctor", CreateCleanNpmRepo(), "--feeds", "--json");
+        using var doc = JsonDocument.Parse(result.Stdout);
+        var check = doc.RootElement.GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("id").GetString()!.StartsWith("feeds:", StringComparison.Ordinal));
+        Assert.Equal(status, check.GetProperty("status").GetString());
+        Assert.Contains(reason, result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-secret", result.Stdout + result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("pkgs.dev.azure.com", result.Stdout + result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(status == "error" ? 2 : 0, result.ExitCode);
+        Assert.All(http.Requests, r => Assert.Equal("pkgs.dev.azure.com", r.Uri.Host));
+    }
+
     private static JsonElement GetCheck(JsonDocument doc, string id) =>
         doc.RootElement.GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("id").GetString() == id);
 

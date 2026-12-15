@@ -41,6 +41,7 @@ public sealed class ProcessToolRunner : IToolRunner
             psi.ArgumentList.Add(a);
         }
 
+        Feeds.FeedClient.StripSecrets(psi);
         psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         psi.Environment["DOTNET_NOLOGO"] = "1";
         psi.Environment["NUGET_CREDENTIALPROVIDERS_NONINTERACTIVE"] = "true";

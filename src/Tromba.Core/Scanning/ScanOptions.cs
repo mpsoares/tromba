@@ -106,6 +106,7 @@ public sealed class ScanOptions
 
     public bool CacheEnabled => !NoCache && !string.IsNullOrWhiteSpace(CacheDir);
     /// <summary>--allow-restore / config allow_restore: run 'dotnet restore' for a .csproj lacking assets and lock file.</summary>
+    public bool CheckFeeds { get; set; }
     public bool AllowRestore { get; set; }
     public bool NoColor { get; set; }
     public bool Verbose { get; set; }

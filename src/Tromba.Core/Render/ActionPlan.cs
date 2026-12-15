@@ -275,6 +275,7 @@ public sealed class ActionPlan
         var name = TerminalText.Sanitize(g.Name);
         if (target is null)
         {
+            if (g.Findings[0].FeedFix is { } feed) return ([], "Private feed review required: " + feed.Reason);
             return ([], "No published fixed version is listed by the advisory source. Evaluate whether the vulnerable code path is reachable, apply vendor mitigations, or replace the package.");
         }
 

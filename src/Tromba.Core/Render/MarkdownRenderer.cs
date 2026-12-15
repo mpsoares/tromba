@@ -100,7 +100,7 @@ public static class MarkdownRenderer
                 var sev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? $" ({F1(rs)})" : "")
                           + (f.ThreatIntel?.KnownExploited == true ? " `KEV`" : "") + (f.ThreatIntel?.EpssScore is { } e ? $" (EPSS {Pct1(e)})" : "")
                           + (f.BaselineStatus is { } st ? $" `{Upper(st)}`" : "");
-                var fix = f.RecommendedFix is null ? "none listed" : $"`{MdCode(f.RecommendedFix)}`";
+                var fix = f.SuggestedVersion is null ? "none listed" : $"`{MdCode(f.SuggestedVersion)}`";
                 var summary = Md(Truncate(TerminalText.Sanitize(f.Advisory.Summary), 100));
                 if (f.DependencyPath is { Count: > 0 } dp)
                 {
@@ -367,7 +367,7 @@ public static class MarkdownRenderer
                 foreach (var f in fresh.Take(MaxListed))
                 {
                     var fsev = Upper(f.Severity.Normalized) + (f.Severity.RawScore is { } rs ? " " + F1(rs) : "") + (f.ThreatIntel?.KnownExploited == true ? " · KEV" : "") + ReachTag(f.Reachability?.Status);
-                    b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.RecommendedFix is { } fx ? $"`>= {MdCode(fx)}`" : "—")} |");
+                    b.L($"| {fsev} | `{MdCode(f.Package.Name)}@{MdCode(f.Package.ResolvedVersion)}` ({Md(f.Package.Ecosystem)}) | `{MdCode(f.Advisory.Id)}` | {(f.SuggestedVersion is { } fx ? $"`>= {MdCode(fx)}`" : "—")} |");
                 }
 
                 if (fresh.Count > MaxListed) b.L($"| | _...and {fresh.Count - MaxListed} more_ | | |");

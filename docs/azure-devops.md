@@ -133,3 +133,51 @@ To add secret detection, IaC misconfiguration checks, or built-image vulnerabili
 ```
 
 For pre-push container image gating without a registry push, save the built OCI image tarball (`docker save -o app.tar app:ci`) and pass `--trivy containers --image-tar app.tar` (or `--image <registry/repo@sha256:...>` after push). Missing Trivy, unsupported versions, timeouts, or inaccessible images exit `2` so the pipeline never treats an incomplete managed check as a pass.
+
+## Check approved versions before restore
+
+Use this opt-in check when only approved package versions are visible to the CI identity. Set one or two comma-separated trusted NuGet URLs and one npm URL. Use one read secret per ecosystem. Configure two NuGet feeds only when either can satisfy any package. An exact match on either passes. A version is missing only when both confirm absence. Package-specific routing is unsupported. A project segment after ORG is optional. Use the same feed view as CI. A registry with automatic upstream access cannot establish approval.
+
+~~~powershell
+$env:TROMBA_NUGET_FEED = 'https://pkgs.dev.azure.com/ORG/_packaging/FEED/nuget/v3/index.json'
+$env:TROMBA_NPM_FEED = 'https://pkgs.dev.azure.com/ORG/_packaging/FEED/npm/registry/'
+# Supply TROMBA_NUGET_TOKEN and TROMBA_NPM_TOKEN through a secret manager.
+tromba feeds check .
+tromba feeds check . --json
+tromba scan . --check-feeds
+~~~
+
+Use Packaging Read PATs restricted to the required feeds. Keep secrets out of the repo, command line and logs. Test the build identity separately. Use a protected step with trusted binaries, inputs and variables. Never give secrets to scripts from untrusted pull requests.
+
+~~~yaml
+- pwsh: tromba feeds check . --json
+  displayName: Check private package availability
+  env:
+    TROMBA_NUGET_FEED: $(privateNugetUrl)
+    TROMBA_NUGET_TOKEN: $(privateNugetReadToken)
+    TROMBA_NPM_FEED: $(privateNpmUrl)
+    TROMBA_NPM_TOKEN: $(privateNpmReadToken)
+~~~
+
+Run against a refreshed working tree before pushing. For example, a local pre-push hook can run `tromba feeds check . || exit $?`. It checks files on disk, which may differ from the pushed commit. CI should check the actual revision. Commit usable lockfiles or generate trustworthy resolved inventories first. The standalone command never restores, runs repository tools, reads developer registries or contacts advisory services. Combined scans still use their selected advisory providers. Feed checks require network access even with local advisories.
+
+A failure such as `missing  NuGet ABC@1.1.0  version-absent` means the authorized list lacks that version. Request approval or select an approved alternative. Complete and available exits 0. Confirmed absence exits 1. Incomplete evidence exits 2 and takes precedence. An ambiguous 404, denied access, unusable lockfile or manifest conflict needs investigation. The check covers resolved versions including dev and transitive dependencies. It cannot evaluate arbitrary MSBuild logic, detect every stale lockfile or guarantee a successful restore. Keep the private-only restore and build in CI.
+
+### Verify read access
+
+Use `tromba doctor . --feeds --json` with `TROMBA_NUGET_PROBE` containing a known package ID per configured feed in the same comma-separated order, and `TROMBA_NPM_PROBE` containing a known npm package name. This reads package metadata and does not print feed URLs or tokens. Each feed reports `read-confirmed`, a warning when no probe package is set, or a reason code such as `feed-not-configured`, `token-not-configured`, `authentication-failed`, `access-denied`, `unconfirmed-absence` or `timeout` with its own next step. The default doctor command makes no private feed calls.
+
+### Optional isolated restore experiment
+
+In a disposable trusted CI checkout with committed locks, configure an empty package cache and restrict outbound package traffic to the approved sources. Supply private-only NuGet and npm configuration through the job. Inspect npm lockfile tarball hosts and NuGet package source mapping before running. Never run this experiment against untrusted build logic with privileged credentials.
+
+~~~powershell
+$env:NUGET_PACKAGES = Join-Path $env:AGENT_TEMPDIRECTORY ([guid]::NewGuid().ToString())
+$env:npm_config_cache = Join-Path $env:AGENT_TEMPDIRECTORY ([guid]::NewGuid().ToString())
+dotnet restore --locked-mode --no-http-cache --configfile $env:PRIVATE_NUGET_CONFIG
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+npm ci --ignore-scripts --no-audit --fund=false --userconfig $env:PRIVATE_NPM_CONFIG
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+~~~
+
+Run each command in its corresponding project root. Compare a known approved lockfile with one referencing an unavailable version in separate clean jobs. Record the first failing package and confirm the original checkout and user configuration are unchanged. This optional experiment is independent of the read-only scanner.

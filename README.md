@@ -142,6 +142,10 @@ suppressions:
 
 Expired suppressions stop applying and are reported. Full reference (all keys, suppressions, baselines, licenses, cache, environment variables): [docs/configuration.md](https://github.com/mpsoares/tromba/blob/main/docs/configuration.md).
 
+## Private package feeds
+
+Check exact NuGet and npm versions before pushing with `tromba feeds check .`. Set the [Azure Artifacts environment variables](docs/azure-devops.md#check-approved-versions-before-restore) first. Use `tromba scan . --check-feeds` to enforce availability alongside vulnerability policy, or `tromba fix . --check-feeds` to preview eligible fixes. This feature is opt-in. The feed must expose only approved versions.
+
 ## CI
 
 Exit codes are the gate. Reports go to stdout (or `--output`), diagnostics to stderr.

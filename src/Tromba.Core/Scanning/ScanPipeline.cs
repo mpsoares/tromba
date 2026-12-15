@@ -328,6 +328,13 @@ public static class ScanPipeline
         report.Coverage = disc.Coverage;
         report.OperationalErrors.AddRange(disc.OperationalErrors);
 
+        if (opts.CheckFeeds)
+        {
+            report.Feeds = await Feeds.FeedCheck.RunAsync(disc, deps, ct);
+            if (report.Feeds.ExitCode == 2)
+                report.OperationalErrors.Add(new OperationalError { Code = "FEED_INCOMPLETE", Scope = opts.Target, Message = report.Feeds.Summary() });
+        }
+
         // Opt-in, zero-network license inventory (npm lockfile metadata + local NuGet .nuspec), before package exclusion.
         if (opts.Licenses)
         {
@@ -373,6 +380,9 @@ public static class ScanPipeline
             report.OperationalErrors.AddRange(query.OperationalErrors);
 
             var all = FindingEngine.BuildFindings(queryable, query);
+            if (report.Feeds is { } feeds)
+                await Feeds.FeedRemediation.PlanAsync(feeds, all, provider, deps,
+                    !query.Partial && !query.Failed && query.OperationalErrors.Count == 0, ct);
             var (kept, excludedAdvisories) = FindingEngine.ExcludeAdvisories(all, opts.ExcludeAdvisories);
             active = kept;
             var activeSet = active.ToHashSet();
@@ -593,7 +603,7 @@ public static class ScanPipeline
     }
 
     /// <summary>One HttpClient per scan; HttpClient.Timeout is disabled because --timeout is enforced per request.</summary>
-    private static HttpClient CreateHttpClient(ScanDependencies deps) =>
+    internal static HttpClient CreateHttpClient(ScanDependencies deps) =>
         deps.HttpHandler is { } h
             ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };

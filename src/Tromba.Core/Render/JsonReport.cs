@@ -10,6 +10,7 @@ namespace Tromba.Render;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
+[JsonSerializable(typeof(Feeds.FeedReport))]
 [JsonSerializable(typeof(AssessmentReport))]
 internal sealed partial class ReportJsonContext : JsonSerializerContext;
 
@@ -27,6 +28,8 @@ public static class JsonReport
     };
 
     private static readonly ReportJsonContext Context = new(Options);
+
+    public static string SerializeFeeds(Feeds.FeedReport report) => JsonSerializer.Serialize(report, Context.FeedReport);
 
     public static byte[] Serialize(AssessmentReport report)
     {

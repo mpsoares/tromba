@@ -37,7 +37,7 @@ public static class ArgParser
         "--fail-on-unknown", "--fail-on-fixable-only", "--ignore-dev-in-policy", "--fail-on-unassessed", "--filter-affects-policy",
         "--fixable-only", "--unfixable-only", "--prod-only", "--exclude-dev", "--exclude-optional", "--exclude-test-projects",
         "--quick-wins-only", "--direct-only", "--no-color", "--html-interactive", "--verbose", "--no-tui",
-        "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--allow-restore", "--tui",
+        "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--check-feeds", "--allow-restore", "--tui",
         "--reachability", "--hide-unreachable", "--ignore-unreachable-in-policy",
     };
 
@@ -527,6 +527,9 @@ public static class ArgParser
             throw new UsageException("--output and --output-dir cannot be used together");
         }
 
+        if (!o.CheckFeeds && (o.Format == ReportFormats.FeedsCsv || o.Emits.Any(e => e.Format == ReportFormats.FeedsCsv)))
+            throw new UsageException("feeds-csv requires --check-feeds");
+
         if (o.Emits.Count > 0)
         {
             if (o.SplitBy is not null)
@@ -646,6 +649,7 @@ public static class ArgParser
             case "--fail-on-new-only": o.FailOnNewOnly = true; break;
             case "--licenses": o.Licenses = true; break;
             case "--no-cache": o.NoCache = true; o.CacheDir = null; break;
+            case "--check-feeds": o.CheckFeeds = true; break;
             case "--allow-restore": o.AllowRestore = true; break;
             case "--reachability": o.Reachability = true; break;
             case "--hide-unreachable": o.HideUnreachable = true; break;
