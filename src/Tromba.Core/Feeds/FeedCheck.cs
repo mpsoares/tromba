@@ -37,7 +37,7 @@ public sealed class FeedReport
                 b.Append($"    {l.Project}  {l.Context}  {l.Relationship}  {string.Join(" > ", l.Path ?? [])}\n");
         }
         foreach (var f in Fixes)
-            b.Append($"  {f.Name}@{f.Installed}  published {f.Published ?? "-"}  feed fix {f.Target ?? "-"}  {f.Reason}\n");
+            b.Append($"  {f.Name}@{f.Installed}  published {f.Published ?? "-"}  feed fix {f.Target ?? "-"}  {f.Reason}{(f.Detail is null ? "" : $" ({f.Detail})")}\n");
         if (Missing > 0) b.Append("Request approval or choose an approved version.\n");
         if (Unknown > 0) b.Append("Check feed settings, read access and connectivity. Retry before pushing.\n");
         return string.Join('\n', b.ToString().Split('\n').Select(TerminalText.Sanitize));
@@ -146,7 +146,9 @@ public static class FeedCheck
                     var status = reason is not null ? "unknown" : present ? "available" : "missing";
                     var locations = v.OrderBy(o => o.ProjectPath, StringComparer.Ordinal).ThenBy(o => o.Context, StringComparer.Ordinal)
                         .Select(o => new FeedLocation(o.ProjectPath, o.InventoryPath, o.Context, o.DependencyContext, o.DependencyPath)).ToList();
-                    result.Packages.Add(new(eco.Key, v.First().Name, v.Key, status, reason ?? (present ? "version-present" : "version-absent"), locations));
+                    var absent = evidence[i].Count > 0 && evidence[i].All(e => e.Error is null && e.Versions.Length == 0);
+                    result.Packages.Add(new(eco.Key, v.First().Name, v.Key, status,
+                        reason ?? (present ? "version-present" : absent ? "package-absent" : "version-absent"), locations));
                 }
             }
         }

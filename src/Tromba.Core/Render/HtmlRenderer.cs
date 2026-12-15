@@ -315,11 +315,12 @@ public static class HtmlRenderer
         {
             var g = i.Group;
             var sev = Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : "") + (g.HasKev ? " · KEV" : "") + ReachTag(g.Reachability);
-            var fix = g.TargetFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.TargetFix)}</code>";
+            var fix = g.DisplayFix is null ? "<span style=\"color:#991b1b;\">no published fix</span>" : $"<code>&gt;= {Html(g.DisplayFix)}</code>"
+                + (g.NeedsFeedApproval ? " <span style=\"color:#92400e;\">not in private feed</span>" : "");
             b.A($"<tr data-item data-key='{i.Rank}'><td style=\"{Td}\">{i.Rank}");
             if (interactive)
             {
-                var change = i.IsQuickWin ? "Quick win" : i.FixKind == FixKinds.NoFix ? "No fix" : "Major upgrade";
+                var change = i.IsQuickWin ? "Quick win" : i.FixKind is FixKinds.NoFix or FixKinds.Approval ? "No fix" : "Major upgrade";
                 foreach (var f in g.Findings)
                 {
                     var kev = f.ThreatIntel?.KnownExploited == true ? "Listed" : "Not flagged";
@@ -373,9 +374,11 @@ public static class HtmlRenderer
                 b.A($"<span style=\"{Badge}background:{ub};color:{uf};\">{Html(Upper(i.FixLabel))}</span>");
             }
 
-            var target = g.TargetFix is null
+            var target = g.DisplayFix is null
                 ? "<span style=\"color:#991b1b;font-weight:600;\">No published fix</span>"
-                : $"<code style=\"background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:700;\">&gt;= {Html(g.TargetFix)}</code>";
+                : g.NeedsFeedApproval
+                    ? $"<code style=\"background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-weight:700;\">&gt;= {Html(g.DisplayFix)}</code> <span style=\"color:#92400e;font-weight:600;\">published, not in private feed: request approval</span>"
+                    : $"<code style=\"background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:700;\">&gt;= {Html(g.DisplayFix)}</code>";
             b.A($"<div style=\"margin-top:6px;font-size:15px;\"><strong>{Html(g.Name)}</strong>");
             if (g.BaselineStatus is { } st)
             {

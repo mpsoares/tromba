@@ -12,6 +12,9 @@ internal static class FeedCommand
         Usage
           tromba feeds check [target] [--json] [--since <base-directory>]
           tromba feeds requests [target] [--format markdown] [--include-fixes --source <local:path|osv|ghsa>]
+          Common: [--exclude-path <glob>] [--config <path> | --no-config]
+
+        exclude_paths from tromba.yaml / .tromba.yaml apply, as in scan.
 
         Set TROMBA_NUGET_FEED (one or two comma-separated URLs) and/or TROMBA_NPM_FEED.
         Provide corresponding TROMBA_NUGET_TOKEN and TROMBA_NPM_TOKEN through the environment.
@@ -26,8 +29,9 @@ internal static class FeedCommand
             return 0;
         }
         var requests = args.FirstOrDefault() == "requests";
-        bool json = false, fixes = false;
-        string? target = null, since = null, source = null;
+        bool json = false, fixes = false, noConfig = false;
+        string? target = null, since = null, source = null, configPath = null;
+        var excludePaths = new List<string>();
         async Task<int> Invalid()
         {
             await stderr.WriteLineAsync(Usage);
@@ -43,6 +47,9 @@ internal static class FeedCommand
                 case "--format" when requests && i + 1 < args.Count && args[i + 1] == "markdown": i++; break;
                 case "--include-fixes" when requests: fixes = true; break;
                 case "--source" when requests && i + 1 < args.Count: source = args[++i]; break;
+                case "--exclude-path" when i + 1 < args.Count: excludePaths.AddRange(args[++i].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)); break;
+                case "--config" when i + 1 < args.Count: configPath = args[++i]; break;
+                case "--no-config": noConfig = true; break;
                 default:
                     if (args[i].StartsWith('-') || target is not null) return await Invalid();
                     target = args[i];
@@ -53,7 +60,16 @@ internal static class FeedCommand
             && !(source.StartsWith("local:", StringComparison.Ordinal) && source.Length > 6))) return await Invalid();
         try
         {
-            DiscoveryResult Read(string path) => Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = path, CancellationToken = ct });
+            // Path exclusions are a target boundary, shared with scan: --exclude-path plus the repository config.
+            if (!noConfig)
+            {
+                var located = Config.RepoConfig.Locate(target ?? ".", configPath);
+                foreach (var w in located.Warnings) await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(w)}");
+                if (located.Path is not null && Config.RepoConfig.LoadFile(located.Path).ExcludePaths is { } configured)
+                    excludePaths.AddRange(configured);
+            }
+            var exclusions = excludePaths.Distinct(StringComparer.Ordinal).ToList();
+            DiscoveryResult Read(string path) => Discoverer.DiscoverAndParse(new DiscoveryOptions { Target = path, ExcludePaths = exclusions, CancellationToken = ct });
             var disc = Read(target ?? ".");
             DiscoveryResult? baseline = null;
             if (since is not null)
@@ -68,6 +84,11 @@ internal static class FeedCommand
             if (requests && report.ExitCode == 2) await stderr.WriteAsync(report.Render());
             await stdout.WriteAsync(requests ? Requests(report, deps) : json ? JsonReport.SerializeFeeds(report) + "\n" : report.Render());
             return report.ExitCode;
+        }
+        catch (Config.ConfigException ex)
+        {
+            await stderr.WriteLineAsync($"error: {TerminalText.Sanitize(ex.Message)}");
+            return 2;
         }
         catch (Exception ex) when (ex is TargetException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

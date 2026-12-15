@@ -27,6 +27,12 @@ public sealed class PackageGroup
     public string? Reachability { get; set; }
     /// <summary>Lowest single version satisfying every advisory in the group without re-entering any affected range, or null if none exists.</summary>
     public string? TargetFix { get; set; }
+    /// <summary>Advisory-derived fix, kept even when a private feed blocks it.</summary>
+    public string? PublishedFix { get; set; }
+    /// <summary>The private feed lacks the published fix and has no approved alternative.</summary>
+    public bool NeedsFeedApproval => TargetFix is null && PublishedFix is not null && Findings.Count > 0 && Findings[0].FeedFix is not null;
+    /// <summary>Fix to show: the actionable target, else the published fix awaiting feed approval.</summary>
+    public string? DisplayFix => TargetFix ?? (NeedsFeedApproval ? PublishedFix : null);
     public List<string>? DependencyPath { get; set; }
     public string? BaselineStatus { get; set; }
     public List<string> AdvisoryIds { get; } = [];
@@ -114,7 +120,8 @@ public static class Grouping
         {
             g.AdvisoryIds.Sort(StringComparer.Ordinal);
             g.Projects = g.Projects.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-            g.TargetFix = g.Findings[0].FeedFix is { } fix ? fix.Target : ChooseGroupTargetFix(g);
+            g.PublishedFix = ChooseGroupTargetFix(g);
+            g.TargetFix = g.Findings[0].FeedFix is { } fix ? fix.Target : g.PublishedFix;
         }
 
         var mode = sortMode.Trim().ToLowerInvariant();
