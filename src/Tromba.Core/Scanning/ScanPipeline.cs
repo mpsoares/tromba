@@ -56,6 +56,8 @@ public sealed class ScanOutcome
 public sealed class ScanDependencies
 {
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+    /// <summary>Upper bound for doctor's read-only inventory walk, so a huge non-repository target cannot stall it.</summary>
+    public TimeSpan DoctorInventoryBudget { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>Override provider construction (tests). Default: build from ScanOptions.Sources.</summary>
     public Func<ScanOptions, Func<DateTimeOffset>, Action<string>, IAdvisoryProvider>? ProviderFactory { get; init; }
     /// <summary>HTTP transport for network providers (tests inject a mock). Default: a per-scan SocketsHttpHandler.</summary>

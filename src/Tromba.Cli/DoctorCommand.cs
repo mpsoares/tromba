@@ -44,7 +44,7 @@ internal static class DoctorCommand
           --trivy                 Probe managed Trivy binary resolution and version compatibility
                                   (by itself without target/other flags, outputs the focused Trivy compatibility report)
           --trivy-path <path>     Explicit absolute path to the trivy executable (never relative)
-          --feeds                 Verify configured private feeds with known package probes
+          --feeds                 Verify configured private feeds with known package probes (implies --network)
           --network               Opt-in live HTTPS reachability probes for configured endpoints (off by default)
           --timeout <seconds>     Per-request timeout for --network probes (default: 15)
           --no-color              Disable ANSI colors (also honored via NO_COLOR env var or piped output)
@@ -71,8 +71,8 @@ internal static class DoctorCommand
     private const string UnknownsNote =
         "Doctor does not scan files, pull images, auto-install Trivy, download DBs, or test registry credentials. Registry reachability and DB freshness for your target are unknown until a scan runs.";
 
-    private static readonly string[] SecretEnvVars = ["GITHUB_TOKEN", "TROMBA_ADO_TOKEN", "SYSTEM_ACCESSTOKEN"];
-    private static readonly string[] RuntimeEnvVars = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "TROMBA_CACHE_DIR", "TROMBA_NO_CACHE", "TRIVY_CACHE_DIR", "NO_COLOR"];
+    private static readonly string[] SecretEnvVars = ["GITHUB_TOKEN", "TROMBA_ADO_TOKEN", "SYSTEM_ACCESSTOKEN", "TROMBA_NUGET_TOKEN", "TROMBA_NPM_TOKEN"];
+    private static readonly string[] RuntimeEnvVars = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "TROMBA_CACHE_DIR", "TROMBA_NO_CACHE", "TRIVY_CACHE_DIR", "NO_COLOR", "TROMBA_NUGET_FEED", "TROMBA_NPM_FEED", "TROMBA_NUGET_PROBE", "TROMBA_NPM_PROBE"];
     private static readonly string[] ToolchainNames = ["dotnet", "npm", "pnpm", "yarn"];
 
     private sealed record DoctorCheck(
@@ -223,7 +223,7 @@ internal static class DoctorCommand
             cacheDir: cacheDir,
             explicitTrivy: checkTrivy,
             trivyPath: trivyPath,
-            network: network,
+            network: network || checkFeeds, // feed probes are online, so test the other endpoints too
             checkFeeds: checkFeeds,
             timeoutSeconds: timeoutSeconds,
             json: json,
@@ -310,6 +310,9 @@ internal static class DoctorCommand
         bool hasUnassessedNuGet = false;
         if (targetValid)
         {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (deps.DoctorInventoryBudget > TimeSpan.Zero) budget.CancelAfter(deps.DoctorInventoryBudget);
+            else budget.Cancel(); // CancelAfter(0) fires on a timer, which a small target can outrun
             try
             {
                 var disc = Discoverer.DiscoverAndParse(new DiscoveryOptions
@@ -317,13 +320,20 @@ internal static class DoctorCommand
                     Target = fullTarget,
                     Ecosystem = opts.Ecosystem,
                     ExcludePaths = opts.ExcludePaths,
-                    CancellationToken = ct,
+                    CancellationToken = budget.Token,
                     Restore = null,
                 });
                 hasNuGet = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.NuGet);
                 hasNpm = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.Npm);
                 hasUnassessedNuGet = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.NuGet && i.Status == CoverageStatuses.Unassessed);
                 checks.Add(BuildInventoryCheck(disc, opts));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                hasNuGet = hasNpm = true;
+                checks.Add(new DoctorCheck("inventories", "repository", "warn",
+                    $"inventory discovery stopped after {deps.DoctorInventoryBudget.TotalSeconds:0}s; target is too large to inspect (not a repository root?)",
+                    NextStep: "Run doctor from a repository root, pass the repository path, or narrow it with --exclude-path / exclude_paths."));
             }
             catch (OperationCanceledException)
             {
@@ -615,7 +625,7 @@ internal static class DoctorCommand
         }
 
         var gaps = cov.Unassessed + cov.Unsupported + cov.Failed;
-        var summary = $"{cov.Assessed}/{cov.Discovered} assessed ({cov.CoveragePercent.ToString("0.#", CultureInfo.InvariantCulture)}% coverage, {disc.Occurrences.Count} package occurrences)";
+        var summary = $"{cov.Assessed}/{cov.Discovered} assessed ({cov.CoveragePercent.ToString("0.#", CultureInfo.InvariantCulture)}% scan coverage, {disc.Occurrences.Count} package occurrences)";
         if (gaps == 0)
         {
             return new DoctorCheck("inventories", "repository", "ok", summary);

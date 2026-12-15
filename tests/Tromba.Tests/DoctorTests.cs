@@ -105,7 +105,10 @@ public sealed class DoctorTests
         Assert.DoesNotContain("synthetic-secret", result.Stdout + result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("pkgs.dev.azure.com", result.Stdout + result.Stderr, StringComparison.Ordinal);
         Assert.Equal(status == "error" ? 2 : 0, result.ExitCode);
-        Assert.All(http.Requests, r => Assert.Equal("pkgs.dev.azure.com", r.Uri.Host));
+        // --feeds implies --network: advisory endpoints are probed too, but feed credentials go only to the feed host.
+        Assert.All(http.Requests.Where(r => r.Headers.ContainsKey("Authorization")), r => Assert.Equal("pkgs.dev.azure.com", r.Uri.Host));
+        if (scenario == "ok") Assert.Contains(http.Requests, r => r.Headers.ContainsKey("Authorization"));
+        Assert.DoesNotContain("offline mode", result.Stdout, StringComparison.Ordinal);
     }
 
     private static JsonElement GetCheck(JsonDocument doc, string id) =>
@@ -511,5 +514,15 @@ public sealed class DoctorTests
         using var doc = JsonDocument.Parse(missing.Stdout);
         Assert.Equal("error", GetCheck(doc, "target").GetProperty("status").GetString());
         Assert.Equal("skipped", GetCheck(doc, "inventories").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Inventory_walk_is_bounded_and_doctor_still_reports()
+    {
+        var deps = new ScanDependencies { Clock = () => TestSupport.FixedNow, GetEnvironmentVariable = _ => null, HttpHandler = TestSupport.Deps.HttpHandler, DoctorInventoryBudget = TimeSpan.Zero };
+        var result = await RunWith(deps, "doctor", CreateCleanNpmRepo(), "--json");
+        Assert.Contains("inventory discovery stopped after 0s", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\"toolchains\"", result.Stdout, StringComparison.Ordinal);
+        Assert.Equal(0, result.ExitCode);
     }
 }
