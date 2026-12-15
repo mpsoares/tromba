@@ -138,6 +138,10 @@ Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, r
 | `TROMBA_NO_CACHE` | `1` disables caching |
 | `TROMBA_ADO_TOKEN` | Azure DevOps PAT for `tromba ado pr-comment` (wins over `SYSTEM_ACCESSTOKEN`) |
 | `SYSTEM_ACCESSTOKEN` | Azure Pipelines job token for `tromba ado pr-comment` |
+| `TROMBA_NUGET_FEED` | one or two comma-separated Azure Artifacts NuGet v3 index URLs for [private feed checks](azure-devops.md#check-approved-versions-before-restore) |
+| `TROMBA_NPM_FEED` | one Azure Artifacts npm registry URL for private feed checks |
+| `TROMBA_NUGET_TOKEN` / `TROMBA_NPM_TOKEN` | Packaging Read PAT for each ecosystem's feeds; never printed |
+| `TROMBA_NUGET_PROBE` / `TROMBA_NPM_PROBE` | known package names for `tromba doctor --feeds`, one per NuGet feed in the same comma order |
 | `NO_COLOR` | disable colored terminal output (same as `--no-color`) |
 
 ## Managed Trivy integration
@@ -191,5 +195,6 @@ By default, `tromba doctor` is completely offline and checks:
 - **environment** — reports which Tromba auth, proxy, and cache environment variables are set (never prints values) and warns when `ghsa` is configured without `GITHUB_TOKEN`.
 - **trivy** — probes Trivy version compatibility (`>= 0.58.0`) when `--trivy`, `--trivy-path`, or `integrations.trivy.required` is set; otherwise checks `PATH` without spawning a subprocess.
 - **toolchains** — checks `PATH` for `dotnet`, `npm`, `pnpm`, and `yarn` (no subprocesses).
+- **feeds** — only with `--feeds`: reads probe package metadata from each configured private feed and reports `read-confirmed` or a reason code. See [Verify read access](azure-devops.md#verify-read-access).
 
 Pass `--network` (with optional `--timeout <seconds>`, default `15`) to run lightweight HTTPS reachability probes against only the configured advisory, enrichment, and registry endpoints. Pass `--trivy` by itself (`tromba doctor --trivy [--trivy-path <abs-path>] [--json]`) for the focused Trivy compatibility report. Exit code is `0` when no check has status `error` (warnings and info exit `0`) and `2` on usage errors or any `error` check.

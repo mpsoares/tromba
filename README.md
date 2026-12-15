@@ -239,7 +239,8 @@ In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tuto
 - `kev` downloads the public CISA catalog; `epss` sends only matched CVE ids to FIRST.
 - `--health deprecated|unlisted|abandoned` query nuget.org / registry.npmjs.org per package name.
 - `GITHUB_TOKEN` is sent only to the GitHub API origin and never logged.
-- `--source local:<path>` with no `--enrich` / `--health` makes zero network calls.
+- `--check-feeds`, `tromba feeds` and `doctor --feeds` send package names to the configured Azure Artifacts feeds only, authenticated with `TROMBA_NUGET_TOKEN` / `TROMBA_NPM_TOKEN` (never logged).
+- `--source local:<path>` with no `--enrich` / `--health` / `--check-feeds` makes zero network calls.
 - Scans never execute build tools or package managers, except `dotnet restore` with `--allow-restore` (for projects with no restore output) and `tromba fix --verify`.
 
 ## More documentation

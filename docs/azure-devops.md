@@ -138,6 +138,24 @@ For pre-push container image gating without a registry push, save the built OCI 
 
 Use this opt-in check when only approved package versions are visible to the CI identity. Set one or two comma-separated trusted NuGet URLs and one npm URL. Use one read secret per ecosystem. Configure two NuGet feeds only when either can satisfy any package. An exact match on either passes. A version is missing only when both confirm absence. Package-specific routing is unsupported. A project segment after ORG is optional. Use the same feed view as CI. A registry with automatic upstream access cannot establish approval.
 
+| Variable | Value |
+| --- | --- |
+| `TROMBA_NUGET_FEED` | one or two comma-separated NuGet v3 service index URLs |
+| `TROMBA_NPM_FEED` | one npm registry URL |
+| `TROMBA_NUGET_TOKEN`, `TROMBA_NPM_TOKEN` | Packaging Read PAT per ecosystem, sent as Basic auth only to `pkgs.dev.azure.com`; never printed or logged |
+| `TROMBA_NUGET_PROBE`, `TROMBA_NPM_PROBE` | known package names for [`doctor --feeds`](#verify-read-access) only |
+
+Accepted URL forms (only `https://pkgs.dev.azure.com`, no redirects followed):
+
+~~~text
+https://pkgs.dev.azure.com/ORG/_packaging/FEED/nuget/v3/index.json            organization-scoped feed
+https://pkgs.dev.azure.com/ORG/PROJECT/_packaging/FEED/nuget/v3/index.json    project-scoped feed
+https://pkgs.dev.azure.com/ORG/_packaging/FEED@Release/nuget/v3/index.json    feed view (checks only versions promoted to that view)
+https://pkgs.dev.azure.com/ORG/_packaging/FEED/npm/registry/                  npm registry
+~~~
+
+Two NuGet feeds: `TROMBA_NUGET_FEED='https://pkgs.dev.azure.com/ORG/_packaging/FEED-A/nuget/v3/index.json,https://pkgs.dev.azure.com/ORG/_packaging/FEED-B@Release/nuget/v3/index.json'`. More than two NuGet URLs or more than one npm URL is rejected with `unsupported-feed-count`. NuGet resource URLs from the service index are trusted only when they stay on the same organization and resolve to the configured feed (or view) identity.
+
 ~~~powershell
 $env:TROMBA_NUGET_FEED = 'https://pkgs.dev.azure.com/ORG/_packaging/FEED/nuget/v3/index.json'
 $env:TROMBA_NPM_FEED = 'https://pkgs.dev.azure.com/ORG/_packaging/FEED/npm/registry/'
@@ -162,6 +180,37 @@ Use Packaging Read PATs restricted to the required feeds. Keep secrets out of th
 Run against a refreshed working tree before pushing. For example, a local pre-push hook can run `tromba feeds check . || exit $?`. It checks files on disk, which may differ from the pushed commit. CI should check the actual revision. Commit usable lockfiles or generate trustworthy resolved inventories first. The standalone command never restores, runs repository tools, reads developer registries or contacts advisory services. Combined scans still use their selected advisory providers. Feed checks require network access even with local advisories.
 
 A failure such as `missing  NuGet ABC@1.1.0  version-absent` means the authorized list lacks that version. Request approval or select an approved alternative. Complete and available exits 0. Confirmed absence exits 1. Incomplete evidence exits 2 and takes precedence. An ambiguous 404, denied access, unusable lockfile or manifest conflict needs investigation. The check covers resolved versions including dev and transitive dependencies. It cannot evaluate arbitrary MSBuild logic, detect every stale lockfile or guarantee a successful restore. Keep the private-only restore and build in CI.
+
+### Statuses and exit codes
+
+Each resolved (ecosystem, package, version) gets one status. The exit code is the worst outcome across all of them, and `tromba feeds requests` returns the same code.
+
+| Result | Status / reason | Exit |
+| --- | --- | --- |
+| Exact version listed on at least one configured feed | `available` / `version-present` | `0` |
+| Package metadata read on every feed, version on none | `missing` / `version-absent` | `1` |
+| Any version not confirmed either way (auth, 404, timeout, invalid URL or metadata) | `unknown` / reason code below | `2` |
+| Inventory or declaration problem (unrestored or failed project, unresolved dependency, manifest conflict, no resolved packages) | `incomplete` line | `2` |
+| Excluded project, local project reference or workspace package, `--since` with no changes | `skipped` line | none |
+
+`2` wins over `1`. A missing version fails the gate even without any CVE. With `--since` and nothing changed, no request is made and feed settings are not validated, so the result is `0`.
+
+| Reason | Meaning | Next step |
+| --- | --- | --- |
+| `feed-not-configured` | packages of that ecosystem found, but its `*_FEED` variable is empty | set the feed URL or remove the ecosystem from scope |
+| `token-not-configured` | `*_TOKEN` is empty | inject the read secret into the step |
+| `invalid-feed-url` | URL is not an accepted Azure Artifacts form | use one of the forms above |
+| `unsupported-feed-count` | more than two NuGet or more than one npm URL | reduce the list |
+| `authentication-failed` | HTTP 401 | renew the PAT; check Packaging Read scope |
+| `access-denied` | HTTP 403 | grant the identity Reader on the feed (and view) |
+| `unconfirmed-absence` | HTTP 404 for the package; Azure does not distinguish an unknown package from a hidden one | confirm the package name and the identity's feed access |
+| `rate-limited`, `feed-unreachable`, `timeout` | 429, other HTTP or network error, or no answer in 20 s (one retry on 429/5xx) | retry; check proxy and connectivity |
+| `invalid-service-index`, `untrusted-or-missing-resource`, `missing-index` | NuGet service index missing, malformed or pointing outside the configured feed | check the URL is the feed's `index.json`, not a package or upstream URL |
+| `invalid-metadata`, `metadata-too-large`, `invalid-package-name` | response could not be trusted or parsed (limit 16 MiB) | report it; the version stays unverified |
+| `unresolved-version` | inventory holds a range or invalid version | refresh the lockfile / restore output |
+| `check-declaration <name> <version>` | `PackageReference`/`package.json` declaration disagrees with the resolved inventory | restore or update the lockfile, then rerun |
+
+With `fix --check-feeds` or `feeds requests --include-fixes`, each vulnerable package also gets a fix reason: `approved` (an eligible version is on the feed), `approval-required` (no eligible version listed), `no-common-published-fix`, `candidate-limit` (more than 12 alternatives) or `verification-required`. `advisory-assessment-incomplete` exits `2`.
 
 ### Verify read access
 

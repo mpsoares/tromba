@@ -246,7 +246,31 @@ tromba scan . --no-tui --trivy containers --image-tar app.tar --format json --ou
 
 Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration) and the [Tromba vs Trivy comparison](trivy.md).
 
-## 8. Go further
+## 8. Optional: check approved versions on a private feed
+
+If CI restores only from an Azure Artifacts feed that holds approved versions, check the resolved graph against that feed before pushing. The demo workspace cannot exercise this step because it needs a real feed; replace `ORG`, `PROJECT` and `FEED` with yours and supply the read tokens from a secret manager, never on the command line:
+
+```powershell
+$env:TROMBA_NUGET_FEED = 'https://pkgs.dev.azure.com/ORG/PROJECT/_packaging/FEED/nuget/v3/index.json'
+$env:TROMBA_NPM_FEED   = 'https://pkgs.dev.azure.com/ORG/PROJECT/_packaging/FEED/npm/registry/'
+# TROMBA_NUGET_TOKEN and TROMBA_NPM_TOKEN: Packaging Read PATs from your secret store
+$env:TROMBA_NUGET_PROBE = 'Newtonsoft.Json'; $env:TROMBA_NPM_PROBE = 'react'
+tromba doctor . --feeds
+tromba feeds check .
+```
+
+`doctor --feeds` confirms each feed is readable with the given probe packages. `feeds check` lists every resolved version as `available`, `missing` or `unknown` and exits `0`, `1` or `2`. Then fold it into the steps you already have:
+
+```
+tromba scan . --no-tui --check-feeds --format html --html-interactive --output report.html --emit feeds-csv=feeds.csv
+tromba fix . --check-feeds
+tromba feeds requests . --include-fixes --source osv > approval-requests.md
+tromba feeds check . --since ../base-checkout
+```
+
+The scan fails on a missing version even when it has no CVE. `fix --check-feeds` only proposes versions the feed already has. `feeds requests` drafts a Markdown approval list without submitting anything. `--since` checks only dependencies that changed against another checkout. Use a probe package that exists on each feed; the names above are examples. Statuses, reason codes and pipeline setup are in [Check approved versions before restore](azure-devops.md#check-approved-versions-before-restore).
+
+## 9. Go further
 
 | Want | Use | Guide |
 | --- | --- | --- |
@@ -259,6 +283,7 @@ Secret values and raw code snippets are stripped at the adapter boundary and nev
 | Every repository on one dashboard, with trends | `tromba org <folder-of-checkouts> --output-dir org-report` | [org](org.md) |
 | Check repo, config, coverage, cache, toolchains & endpoints | `tromba doctor .` (add `--network` or `--json`) | [configuration](configuration.md#preflight-checks-tromba-doctor) |
 | Managed Trivy checks (secrets, IaC, built images) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` | [configuration](configuration.md#managed-trivy-integration) |
+| Confirm resolved versions exist on a private Azure Artifacts feed | `tromba feeds check .` or `--check-feeds` | [Azure DevOps](azure-devops.md#check-approved-versions-before-restore) |
 | CycloneDX 1.5 SBOM + VEX with component hashes | `--format cyclonedx-json --output sbom.cdx.json` | [output formats](output-formats.md) |
 
 Real outputs of all of these for the demo workspace are on the [samples page](https://mpsoares.github.io/tromba/docs/samples.html).
