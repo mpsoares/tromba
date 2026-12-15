@@ -15,6 +15,7 @@ using Tromba.Model;
 using Tromba.Reachability;
 using Tromba.Render;
 using Tromba.Scanning;
+using Tromba.Versioning;
 
 namespace Tromba.Cli;
 
@@ -44,14 +45,14 @@ internal static class DoctorCommand
           --trivy                 Probe managed Trivy binary resolution and version compatibility
                                   (by itself without target/other flags, outputs the focused Trivy compatibility report)
           --trivy-path <path>     Explicit absolute path to the trivy executable (never relative)
-          --feeds                 Verify configured private feeds with known package probes (implies --network)
-          --network               Opt-in live HTTPS reachability probes for configured endpoints (off by default)
-          --timeout <seconds>     Per-request timeout for --network probes (default: 15)
+          --feeds                 Verify configured private feeds with known package probes
+          --network               Accepted for compatibility (network checks always run)
+          --timeout <seconds>     Per-request timeout for network probes and the update check (default: 15)
           --no-color              Disable ANSI colors (also honored via NO_COLOR env var or piped output)
           --json                  Output machine-readable JSON
           -h, --help              Show this help
 
-        CHECKS (OFFLINE BY DEFAULT)
+        CHECKS
           target                  Target path exists and is a directory or supported manifest
           config                  Load and validate tromba.yaml / .tromba.yaml, license overrides, and expiry dates
           inventories             Read-only manifest/lockfile discovery and coverage (never runs dotnet restore)
@@ -60,7 +61,8 @@ internal static class DoctorCommand
           environment             Report set auth/proxy/cache env var names only (never prints secret values)
           trivy                   Probe Trivy when --trivy, --trivy-path, or integrations.trivy.required is set
           toolchains              Check PATH availability of dotnet, npm, pnpm, yarn (no subprocesses)
-          network                 Skipped offline; with --network, probes only configured OSV/GHSA/KEV/EPSS/registries
+          network                 HTTPS reachability of configured OSV/GHSA/KEV/EPSS/registries (unreachable = warn)
+          update                  Compares this version with the latest GitHub release and prints the upgrade command
 
         EXIT CODES
           0  all required checks passed (warnings and informational notices exit 0)
@@ -223,7 +225,7 @@ internal static class DoctorCommand
             cacheDir: cacheDir,
             explicitTrivy: checkTrivy,
             trivyPath: trivyPath,
-            network: network || checkFeeds, // feed probes are online, so test the other endpoints too
+            network: true, // always online; --network is accepted for compatibility
             checkFeeds: checkFeeds,
             timeoutSeconds: timeoutSeconds,
             json: json,
@@ -377,29 +379,17 @@ internal static class DoctorCommand
         // 8. Toolchains check (pure PATH lookup; zero subprocesses)
         checks.Add(CheckToolchains(opts, hasNuGet, hasNpm, hasUnassessedNuGet, deps.GetEnvironmentVariable));
 
-        // 9. Network checks (strictly opt-in via --network)
-        if (!network)
+        // 9. Network checks and update check (always; unreachable endpoints warn, bounded by --timeout)
+        var probeTimeout = timeoutSeconds ?? (opts.ExplicitFlags.Contains("--timeout") ? opts.TimeoutSeconds : DefaultNetworkTimeoutSeconds);
+        try
         {
-            checks.Add(new DoctorCheck(
-                "network",
-                "network",
-                "skipped",
-                "offline mode (network reachability not tested)",
-                NextStep: $"Re-run with '{ToolInfo.Name} doctor {(targetArg == "." ? "" : targetArg + " ")}--network' to test configured endpoints."));
+            checks.AddRange(await CheckNetworkAsync(opts, hasNuGet, hasNpm, probeTimeout, deps, ct).ConfigureAwait(false));
+            checks.Add(await CheckUpdateAsync(TimeSpan.FromSeconds(probeTimeout), deps, ct).ConfigureAwait(false));
         }
-        else
+        catch (OperationCanceledException)
         {
-            var probeTimeout = timeoutSeconds ?? (opts.ExplicitFlags.Contains("--timeout") ? opts.TimeoutSeconds : DefaultNetworkTimeoutSeconds);
-            try
-            {
-                var netChecks = await CheckNetworkAsync(opts, hasNuGet, hasNpm, probeTimeout, deps, ct).ConfigureAwait(false);
-                checks.AddRange(netChecks);
-            }
-            catch (OperationCanceledException)
-            {
-                await stderr.WriteLineAsync("error: doctor cancelled").ConfigureAwait(false);
-                return ExitCodes.OperationalError;
-            }
+            await stderr.WriteLineAsync("error: doctor cancelled").ConfigureAwait(false);
+            return ExitCodes.OperationalError;
         }
 
         if (checkFeeds)
@@ -930,6 +920,24 @@ internal static class DoctorCommand
         return new DoctorCheck("toolchains", "environment", status, summary);
     }
 
+    private static async Task<DoctorCheck> CheckUpdateAsync(TimeSpan timeout, ScanDependencies deps, CancellationToken ct)
+    {
+        try
+        {
+            var latest = await UpdateCommand.FetchLatestAsync(deps, timeout, ct).ConfigureAwait(false);
+            if (SemVer.Compare(ToolInfo.Version, latest) >= 0)
+                return new DoctorCheck("update", "update", "ok", $"{ToolInfo.Version} is up to date (latest release {latest})");
+            var (channel, command) = UpdateCommand.UpgradeCommand(Environment.ProcessPath ?? "", AppContext.BaseDirectory, latest, deps.GetEnvironmentVariable);
+            return new DoctorCheck("update", "update", "warn", $"{latest} is available (installed {ToolInfo.Version}, {channel})", NextStep: command);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException
+            || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            return new DoctorCheck("update", "update", "warn", "latest release could not be checked",
+                Detail: ex is OperationCanceledException ? "timed out" : ex.Message, NextStep: "Check access to api.github.com, or see https://github.com/mpsoares/tromba/releases.");
+        }
+    }
+
     private static async Task<List<DoctorCheck>> CheckNetworkAsync(
         ScanOptions opts,
         bool hasNuGet,
@@ -1056,7 +1064,7 @@ internal static class DoctorCommand
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             sw.Stop();
-            return new DoctorCheck(id, "network", "error",
+            return new DoctorCheck(id, "network", "warn",
                 $"{label} timed out after {timeoutSeconds}s",
                 Detail: url,
                 NextStep: "Check firewall/proxy connectivity or increase --timeout.");
@@ -1064,7 +1072,7 @@ internal static class DoctorCommand
         catch (HttpRequestException ex)
         {
             sw.Stop();
-            return new DoctorCheck(id, "network", "error",
+            return new DoctorCheck(id, "network", "warn",
                 $"{label} unreachable: {ex.Message}",
                 Detail: url,
                 NextStep: "Check DNS, TLS certificates, firewall rules, or HTTP_PROXY/HTTPS_PROXY.");

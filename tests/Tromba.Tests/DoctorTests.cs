@@ -52,11 +52,14 @@ public sealed class DoctorTests
         return dir;
     }
 
+    /// <summary>A machine with no network: every request fails like an unreachable host.</summary>
+    private static readonly MockHttpHandler Unreachable = new((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new HttpRequestException("no route to host")));
+
     private static ScanDependencies OfflineDeps(Func<string, string?>? getEnv = null, HttpMessageHandler? http = null, Func<ScanOptions, Action<string>, IManagedScanner>? managed = null) => new()
     {
         Clock = () => TestSupport.FixedNow,
         GetEnvironmentVariable = getEnv ?? (_ => null),
-        HttpHandler = http ?? TestSupport.Deps.HttpHandler,
+        HttpHandler = http ?? Unreachable,
         Delay = (_, _) => Task.CompletedTask,
         RestoreRunnerFactory = TestSupport.Deps.RestoreRunnerFactory,
         ToolRunnerFactory = TestSupport.Deps.ToolRunnerFactory,
@@ -120,7 +123,7 @@ public sealed class DoctorTests
     }
 
     [Fact]
-    public async Task Doctor_offline_clean_repo_passes_with_zero_network_and_json_schema()
+    public async Task Doctor_offline_clean_repo_warns_on_unreachable_network_and_json_schema()
     {
         var repo = CreateCleanNpmRepo();
         var cacheDir = Path.Combine(TestSupport.NewTempDir(), "cache-not-created");
@@ -129,19 +132,20 @@ public sealed class DoctorTests
         Assert.Equal(ExitCodes.Ok, text.ExitCode);
         Assert.Contains("tromba doctor", text.Stdout);
         Assert.Contains("[OK]", text.Stdout);
-        Assert.Contains("[SKIP] network", text.Stdout);
+        Assert.Contains("unreachable", text.Stdout);
         Assert.False(Directory.Exists(cacheDir)); // read-only: never creates cache dir
 
         var json = await RunWith(OfflineDeps(), "doctor", repo, "--cache-dir", cacheDir, "--json");
         Assert.Equal(ExitCodes.Ok, json.ExitCode);
         using var doc = JsonDocument.Parse(json.Stdout);
         Assert.Equal("tromba-doctor/1", doc.RootElement.GetProperty("schema").GetString());
-        Assert.Equal("ok", doc.RootElement.GetProperty("status").GetString());
-        Assert.False(doc.RootElement.GetProperty("networkChecked").GetBoolean());
+        Assert.Equal("warn", doc.RootElement.GetProperty("status").GetString());
+        Assert.True(doc.RootElement.GetProperty("networkChecked").GetBoolean());
         Assert.Equal("ok", GetCheck(doc, "target").GetProperty("status").GetString());
         Assert.Equal("ok", GetCheck(doc, "inventories").GetProperty("status").GetString());
         Assert.Equal("ok", GetCheck(doc, "cache").GetProperty("status").GetString());
-        Assert.Equal("skipped", GetCheck(doc, "network").GetProperty("status").GetString());
+        Assert.Equal("warn", GetCheck(doc, "network:osv").GetProperty("status").GetString());
+        Assert.Equal("warn", GetCheck(doc, "update").GetProperty("status").GetString());
     }
 
     [Fact]
@@ -394,7 +398,8 @@ public sealed class DoctorTests
 
         var ok = await RunWith(OfflineDeps(http: okHttp), "doctor", repo, "--network", "--json");
         Assert.Equal(ExitCodes.Ok, ok.ExitCode);
-        Assert.Equal(5, okHttp.Requests.Count); // osv, ghsa, kev, epss, npm (no nuget because only npm manifest discovered)
+        Assert.Equal(6, okHttp.Requests.Count); // osv, ghsa, kev, epss, npm (no nuget: only an npm manifest), update check
+        Assert.Single(okHttp.Requests, r => r.Uri.AbsoluteUri == "https://api.github.com/repos/mpsoares/tromba/releases/latest");
         var osvReq = Assert.Single(okHttp.Requests, r => r.Uri.Host == "osv.test");
         Assert.Equal(HttpMethod.Post, osvReq.Method);
         Assert.Equal("""{"queries":[]}""", osvReq.Body);
@@ -406,6 +411,7 @@ public sealed class DoctorTests
             Assert.Equal("ok", GetCheck(doc, "network:kev").GetProperty("status").GetString());
             Assert.Equal("ok", GetCheck(doc, "network:epss").GetProperty("status").GetString());
             Assert.Equal("ok", GetCheck(doc, "network:npm").GetProperty("status").GetString());
+            Assert.Equal("warn", GetCheck(doc, "update").GetProperty("status").GetString()); // 404: could not be checked
         }
 
         // 2. Rate-limited (429) -> warn, exit 0
@@ -519,7 +525,7 @@ public sealed class DoctorTests
     [Fact]
     public async Task Inventory_walk_is_bounded_and_doctor_still_reports()
     {
-        var deps = new ScanDependencies { Clock = () => TestSupport.FixedNow, GetEnvironmentVariable = _ => null, HttpHandler = TestSupport.Deps.HttpHandler, DoctorInventoryBudget = TimeSpan.Zero };
+        var deps = new ScanDependencies { Clock = () => TestSupport.FixedNow, GetEnvironmentVariable = _ => null, HttpHandler = Unreachable, DoctorInventoryBudget = TimeSpan.Zero };
         var result = await RunWith(deps, "doctor", CreateCleanNpmRepo(), "--json");
         Assert.Contains("inventory discovery stopped after 0s", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("\"toolchains\"", result.Stdout, StringComparison.Ordinal);

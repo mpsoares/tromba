@@ -122,7 +122,7 @@ The image runs as UID 1654: `/out` must be writable by it.
 
 ## Managed Trivy checks in CI
 
-To check overall agent and repository readiness before scanning (config, restore coverage, baseline comparability, cache safety, proxy/TLS reachability, and Trivy), run `tromba doctor . --network --json`.
+To check overall agent and repository readiness before scanning (config, restore coverage, baseline comparability, cache safety, proxy/TLS reachability, and Trivy), run `tromba doctor . --json`.
 
 To add secret detection, IaC misconfiguration checks, or built-image vulnerability gating alongside native NuGet/npm scanning, provision a pinned Trivy binary (`>= 0.58.0`) on the agent and opt in explicitly:
 
@@ -214,7 +214,7 @@ With `fix --check-feeds` or `feeds requests --include-fixes`, each vulnerable pa
 
 ### Verify read access
 
-Use `tromba doctor . --feeds --json` with `TROMBA_NUGET_PROBE` containing a known package ID per configured feed in the same comma-separated order, and `TROMBA_NPM_PROBE` containing a known npm package name. This reads package metadata and does not print feed URLs or tokens. Each feed reports `read-confirmed`, a warning when no probe package is set, or a reason code such as `feed-not-configured`, `token-not-configured`, `authentication-failed`, `access-denied`, `unconfirmed-absence` or `timeout` with its own next step. `--feeds` implies `--network`, so the same run also probes the configured advisory and registry endpoints. The default doctor command makes no network calls.
+Use `tromba doctor . --feeds --json` with `TROMBA_NUGET_PROBE` containing a known package ID per configured feed in the same comma-separated order, and `TROMBA_NPM_PROBE` containing a known npm package name. This reads package metadata and does not print feed URLs or tokens. Each feed reports `read-confirmed`, a warning when no probe package is set, or a reason code such as `feed-not-configured`, `token-not-configured`, `authentication-failed`, `access-denied`, `unconfirmed-absence` or `timeout` with its own next step. Doctor always probes the configured advisory and registry endpoints and checks for a newer release; only `--feeds` contacts the feeds.
 
 ### Optional isolated restore experiment
 

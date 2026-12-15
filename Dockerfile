@@ -35,6 +35,8 @@ LABEL org.opencontainers.image.title="tromba" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="$VERSION"
 COPY --from=build /out/tromba /usr/local/bin/tromba
+# Lets `tromba update` print the image upgrade command.
+ENV TROMBA_CONTAINER=1
 USER $APP_UID
 WORKDIR /src
 # Never the interactive UI in a container; a TTY (-t) would otherwise open it for `scan`.
