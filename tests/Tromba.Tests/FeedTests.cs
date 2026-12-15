@@ -341,6 +341,80 @@ public sealed class FeedTests
         Assert.Contains("Recommended upgrade: >= " + (version == "2.0.0" ? version : "1.1.0"), scan.Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("html")]
+    [InlineData("markdown")]
+    [InlineData("table")]
+    public async Task Published_fix_stays_visible_when_feed_lacks_it(string format)
+    {
+        var (dir, source) = VulnerableProject();
+        var http = new MockHttpHandler(_ => Versions("1.0.0"));
+        var result = await Run(Deps(http), "scan", dir, "--check-feeds", "--source", "local:" + source, "--format", format, "--fail-on", "none");
+        Assert.Contains("1.1.0", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("not in", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("no published fix", result.Stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("none listed", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Feed_commands_honor_exclude_paths()
+    {
+        var dir = Project();
+        var stale = Directory.CreateDirectory(Path.Combine(dir, "old")).FullName;
+        File.WriteAllText(Path.Combine(stale, "package.json"), """{"name":"old","dependencies":{"zed":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(stale, "package-lock.json"), """
+            {"name":"old","lockfileVersion":3,"packages":{"":{"name":"old","dependencies":{"zed":"1.0.0"}},"node_modules/zed":{"version":"1.0.0"}}}
+            """);
+        var http = new MockHttpHandler(r => r.Path.EndsWith("/child", StringComparison.Ordinal) ? Child(true)
+            : r.Path.EndsWith("/zed", StringComparison.Ordinal) ? MockHttpHandler.Status(HttpStatusCode.Forbidden) : MockHttpHandler.Json(Metadata));
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir, "--exclude-path", "old")).ExitCode);
+        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), "exclude_paths:\n  - old\n");
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+        Assert.Equal(0, (await Run(Deps(http), "feeds", "requests", dir)).ExitCode);
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir, "--no-config")).ExitCode);
+    }
+
+    [Fact]
+    public async Task Unknown_package_does_not_block_another_packages_fix()
+    {
+        var (dir, source) = VulnerableProject();
+        File.WriteAllText(Path.Combine(dir, "package.json"), """{"name":"web","dependencies":{"abc":"^1.0.0","zed":"1.0.0"}}""");
+        File.WriteAllText(Path.Combine(dir, "package-lock.json"), """
+            {"name":"web","lockfileVersion":3,"packages":{"":{"name":"web","dependencies":{"abc":"^1.0.0","zed":"1.0.0"}},"node_modules/abc":{"version":"1.0.0"},"node_modules/zed":{"version":"1.0.0"}}}
+            """);
+        var http = new MockHttpHandler(r => r.Path.EndsWith("/zed", StringComparison.Ordinal) ? MockHttpHandler.Status(HttpStatusCode.Forbidden) : Versions("1.0.0", "1.1.1"));
+        var result = await Run(Deps(http), "fix", dir, "--check-feeds", "--source", "local:" + source, "--apply");
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        Assert.Contains("^1.1.1", File.ReadAllText(Path.Combine(dir, "package.json")), StringComparison.Ordinal);
+        Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
+    }
+
+    [Fact]
+    public async Task Verification_required_names_the_missing_evidence()
+    {
+        var (dir, source) = VulnerableProject();
+        var http = new MockHttpHandler(_ => MockHttpHandler.Status(HttpStatusCode.Forbidden));
+        var result = await Run(Deps(http), "feeds", "requests", dir, "--include-fixes", "--source", "local:" + source);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("verification-required (feed status of this package is unknown)", result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "missing", "package-absent")]
+    [InlineData(false, "unknown", "unconfirmed-absence")]
+    public async Task Nuget_404_is_absence_only_after_authenticated_index(bool indexOk, string status, string reason)
+    {
+        var http = new MockHttpHandler(r => r.Path.EndsWith("v3/index.json", StringComparison.Ordinal)
+            ? (indexOk ? MockHttpHandler.Json(Index.Replace("URL", Nuget, StringComparison.Ordinal)) : MockHttpHandler.Status(HttpStatusCode.NotFound))
+            : MockHttpHandler.Status(HttpStatusCode.NotFound));
+        var occurrence = new PackageOccurrence { Ecosystem = Ecosystems.NuGet, Name = "Abc", ResolvedVersion = "1.0.0", ProjectPath = "a.csproj", InventoryPath = "obj/project.assets.json", Context = "net10.0", DependencyContext = "direct" };
+        var report = new FeedReport();
+        await FeedCheck.EvaluateAsync([occurrence], report, Deps(http), Ct);
+        var item = Assert.Single(report.Packages);
+        Assert.Equal((status, reason), (item.Status, item.Reason));
+    }
+
     [Fact]
     public async Task Additional_advisory_and_disappearing_candidate_prevent_edits()
     {

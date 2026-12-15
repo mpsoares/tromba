@@ -17,6 +17,8 @@ public static class FixKinds
     public const string Pin = "pin";
     /// <summary>No published fixed version.</summary>
     public const string NoFix = "no-fix";
+    /// <summary>Published fix exists, but the private feed has neither it nor an approved alternative.</summary>
+    public const string Approval = "approval";
 }
 
 /// <summary>One developer-assignable package remediation task.</summary>
@@ -32,7 +34,7 @@ public sealed class ActionItem
     /// <summary>patch | minor | major | upgrade | none.</summary>
     public required string UpgradeType { get; init; }
     /// <summary>Published fix reachable with a patch/minor change (same rule as <c>--quick-wins-only</c>).</summary>
-    public bool IsQuickWin => Remediation.IsQuickWin(FixKind != FixKinds.NoFix, UpgradeType);
+    public bool IsQuickWin => Remediation.IsQuickWin(FixKind is FixKinds.Upgrade or FixKinds.Pin, UpgradeType);
     public bool IsDev => Group.IsDev == true;
     public required IReadOnlyList<ActionAdvisory> TopAdvisories { get; init; }
     public required IReadOnlyList<ActionProject> ProdProjects { get; init; }
@@ -41,7 +43,7 @@ public sealed class ActionItem
     public required string Guidance { get; init; }
 
     /// <summary>Short human tag, e.g. "patch upgrade", "minor pin", "major upgrade", "no fix".</summary>
-    public string FixLabel => FixKind == FixKinds.NoFix ? "no fix" : $"{UpgradeType} {FixKind}";
+    public string FixLabel => FixKind switch { FixKinds.NoFix => "no fix", FixKinds.Approval => "feed approval needed", _ => $"{UpgradeType} {FixKind}" };
 }
 
 /// <summary>
@@ -53,7 +55,7 @@ public sealed class ActionPlan
     public List<ActionItem> Items { get; } = [];
     public int TotalPackages => Items.Count;
     public int QuickWins => Items.Count(i => i.IsQuickWin);
-    public int MajorUpgrades => Items.Count(i => i.FixKind != FixKinds.NoFix && !i.IsQuickWin);
+    public int MajorUpgrades => Items.Count(i => i.FixKind is FixKinds.Upgrade or FixKinds.Pin && !i.IsQuickWin);
     public int NoFix => Items.Count(i => i.FixKind == FixKinds.NoFix);
     public int Pins => Items.Count(i => i.FixKind == FixKinds.Pin);
     public int ProdProjectCount { get; set; }
@@ -105,9 +107,9 @@ public sealed class ActionPlan
 
     private static ActionItem BuildItem(PackageGroup g, int rank, IManifestLocator? manifests)
     {
-        var upType = g.TargetFix is null ? "none" : SemVer.ClassifyUpgrade(g.ResolvedVersion, g.TargetFix) ?? "upgrade";
+        var upType = g.DisplayFix is not { } shown ? "none" : SemVer.ClassifyUpgrade(g.ResolvedVersion, shown) ?? "upgrade";
         var direct = g.Relationship == DependencyRelationships.Direct;
-        var kind = g.TargetFix is null ? FixKinds.NoFix : direct ? FixKinds.Upgrade : FixKinds.Pin;
+        var kind = g.NeedsFeedApproval ? FixKinds.Approval : g.TargetFix is null ? FixKinds.NoFix : direct ? FixKinds.Upgrade : FixKinds.Pin;
 
         var ctxs = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var isTest = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -275,7 +277,12 @@ public sealed class ActionPlan
         var name = TerminalText.Sanitize(g.Name);
         if (target is null)
         {
-            if (g.Findings[0].FeedFix is { } feed) return ([], "Private feed review required: " + feed.Reason);
+            if (g.NeedsFeedApproval)
+            {
+                var fix = TerminalText.Sanitize(g.PublishedFix!);
+                return ([], $"Published fix {fix} is not in the private feed and no approved alternative qualifies. Request approval for {TerminalText.Sanitize(g.Name)} {fix}.");
+            }
+            if (g.Findings[0].FeedFix is { } feed) return ([], "Private feed review required: " + feed.Reason + (feed.Detail is null ? "" : $" ({feed.Detail})"));
             return ([], "No published fixed version is listed by the advisory source. Evaluate whether the vulnerable code path is reachable, apply vendor mitigations, or replace the package.");
         }
 

@@ -90,7 +90,12 @@ internal sealed partial class FeedClient
             throw new FeedException("invalid-package-name");
         var url = nuget ? (_flat ?? throw new FeedException("missing-index")) + name.ToLowerInvariant() + "/index.json"
             : _root + name.Replace("/", "%2F", StringComparison.Ordinal);
-        using var doc = await ReadAsync(url, ct);
+        JsonDocument doc;
+        try { doc = await ReadAsync(url, ct); }
+        // The service index already authenticated this identity, and Azure Artifacts has no per-package
+        // permissions, so a flat container 404 means the feed has no version of this package.
+        catch (FeedException ex) when (nuget && ex.Message == "unconfirmed-absence") { return []; }
+        using var _ = doc;
         var root = doc.RootElement;
         var versions = Field(root, "versions");
         var result = new List<string>();

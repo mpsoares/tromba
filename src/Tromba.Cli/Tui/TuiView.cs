@@ -408,7 +408,7 @@ public sealed partial class TuiApp
             "finding" => Filtered.Select(f =>
                 $"{Lead(Blocks(f), f.Severity.Normalized)} {Pad(S($"{f.Package.Name}@{f.Package.ResolvedVersion}"), Math.Max(8, width - 53))} {Pad(S(f.Advisory.Id), 21)} {S(f.SuggestedVersion ?? "-")}"),
             _ => PackageGroups.Select(g =>
-                $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S($"{g.Name}@{g.ResolvedVersion}"), Math.Max(8, width - 39))} {Pad(S(g.TargetFix ?? "-"), 12)} {g.AdvisoryCount}"),
+                $"{Lead(g.Findings.Any(Blocks), g.MaxSeverity)} {Pad(S($"{g.Name}@{g.ResolvedVersion}"), Math.Max(8, width - 39))} {Pad(S(g.DisplayFix is { } df ? df + (g.NeedsFeedApproval ? "*" : "") : "-"), 12)} {g.AdvisoryCount}"),
         };
     }
 
@@ -462,7 +462,7 @@ public sealed partial class TuiApp
             "project" => ProjectGroups.Select(g =>
                 $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {Ansi.Fit(S(g.ProjectPath), 56)} {g.FindingCount,-9} {g.PackageCount,-5} {Grouping.Chips(g.Counts)}"),
             _ => PackageGroups.Select(g =>
-                $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {KevMark(g.HasKev)} {Ansi.Fit(S($"{g.Name}@{g.ResolvedVersion}"), 44)} {Ansi.Fit(g.TargetFix is null ? "-" : ">= " + S(g.TargetFix), 14)} {g.AdvisoryCount,-4} {Grouping.Chips(g.Counts),-11} {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)}"),
+                $"   {Gate(g.Findings.Any(Blocks))} {Sev(g.MaxSeverity, g.MaxRawScore)} {KevMark(g.HasKev)} {Ansi.Fit(S($"{g.Name}@{g.ResolvedVersion}"), 44)} {Ansi.Fit(g.DisplayFix is null ? "-" : ">= " + S(g.DisplayFix) + (g.NeedsFeedApproval ? " *" : ""), 14)} {g.AdvisoryCount,-4} {Grouping.Chips(g.Counts),-11} {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)}"),
         };
     }
 
@@ -593,7 +593,7 @@ public sealed partial class TuiApp
             case PackageGroup g:
                 raw.Add(_theme.Bold($"{S(g.Name)} {S(g.ResolvedVersion)}") + $"  ({S(g.Ecosystem)}, {ReportText.ContextBadge(g.Relationship, g.IsDev, g.IsOptional)})");
                 raw.Add($"Advisories: {g.AdvisoryCount}   Severities: {Grouping.Chips(g.Counts)}   Fixable: {g.FixableCount}/{g.AdvisoryCount}" + (g.HasKev ? "   " + _theme.Kev("CISA KEV") : ""));
-                raw.Add($"Upgrade target: {(g.TargetFix is null ? "no single fixed version covers every advisory" : ">= " + S(g.TargetFix))}");
+                raw.Add($"Upgrade target: {(g.DisplayFix is null ? "no single fixed version covers every advisory" : ">= " + S(g.DisplayFix) + (g.NeedsFeedApproval ? " (published, not in private feed: request approval)" : ""))}");
                 if (g.License is not null) raw.Add($"License: {S(g.License)} ({S(g.LicenseTier)})");
                 raw.Add($"Projects: {string.Join(", ", g.Projects.Select(S))}");
                 foreach (var f in g.Findings)
