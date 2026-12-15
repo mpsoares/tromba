@@ -18,10 +18,13 @@ public sealed class CacheCliTests
         return dir;
     }
 
-    private static async Task<TestSupport.CliResult> Run(MockHttpHandler h, Dictionary<string, string?>? env, params string[] args)
+    private static Task<TestSupport.CliResult> Run(MockHttpHandler h, Dictionary<string, string?>? env, params string[] args) => RunWithDefault(h, env, null, args);
+
+    private static async Task<TestSupport.CliResult> RunWithDefault(MockHttpHandler h, Dictionary<string, string?>? env, string? defaultCache, params string[] args)
     {
         var deps = new ScanDependencies
         {
+            DefaultCacheDir = defaultCache is null ? null : () => defaultCache,
             Clock = () => TestSupport.FixedNow,
             HttpHandler = h,
             Delay = (_, _) => Task.CompletedTask,
@@ -97,6 +100,36 @@ public sealed class CacheCliTests
         var h3 = NetworkSourceCliTests.FakeOsv();
         await Run(h3, env, "scan", repo, "--source", "osv", "--fail-on", "none", "--cache-dir", cacheDir);
         Assert.Empty(h3.Requests);
+    }
+
+    [Fact]
+    public async Task Default_cache_is_shared_across_repositories()
+    {
+        var cacheDir = Path.Combine(TestSupport.NewTempDir(), "user-cache");
+        var r1 = await RunWithDefault(NetworkSourceCliTests.FakeOsv(), null, cacheDir, "scan", CleanRepo(), "--source", "osv", "--format", "json", "--fail-on", "none");
+        Assert.Equal(0, r1.ExitCode);
+        Assert.True(EntryCount(cacheDir) > 0);
+
+        var offline = new MockHttpHandler((Func<MockHttpHandler.Request, HttpResponseMessage>)(_ => throw new InvalidOperationException("network access with warm cache")));
+        var r2 = await RunWithDefault(offline, null, cacheDir, "scan", CleanRepo(), "--source", "osv", "--format", "json", "--fail-on", "none");
+        Assert.Equal(0, r2.ExitCode);
+        Assert.Empty(offline.Requests);
+        Assert.Equal(Strip(r1.Stdout), Strip(r2.Stdout));
+
+        var h = NetworkSourceCliTests.FakeOsv();
+        await RunWithDefault(h, new() { ["TROMBA_NO_CACHE"] = "1" }, cacheDir, "scan", CleanRepo(), "--source", "osv", "--fail-on", "none");
+        Assert.NotEmpty(h.Requests);
+    }
+
+    [Fact]
+    public async Task Default_cache_inside_target_is_skipped()
+    {
+        var repo = CleanRepo();
+        var cacheDir = Path.Combine(repo, "user-cache");
+        var r = await RunWithDefault(NetworkSourceCliTests.FakeOsv(), null, cacheDir, "scan", repo, "--source", "osv", "--fail-on", "none", "--verbose");
+        Assert.Equal(0, r.ExitCode);
+        Assert.False(Directory.Exists(cacheDir));
+        Assert.Contains("caching disabled", r.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]

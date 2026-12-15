@@ -111,11 +111,11 @@ tromba init
 | Is the vulnerable code reachable? (build first) | `dotnet build && tromba scan . --reachability --sort reachability` |
 | Preview upgrades as a diff | `tromba fix .` |
 | Apply, rebuild and re-scan, roll back on failure | `tromba fix . --verify --max-upgrade minor` |
-| Scan a folder of checkouts into one dashboard | `tromba org C:\src\repos --output-dir org-report --cache-dir .tromba-cache` |
+| Scan a folder of checkouts into one dashboard | `tromba org C:\src\repos --output-dir org-report` |
 | Check repo, config, inventories, cache, toolchains, endpoint reachability & available updates | `tromba doctor .` (or `tromba doctor . --json`) |
 | Check for a newer release and print the upgrade command for this install | `tromba update` |
 | Managed Trivy checks (secrets, IaC, containers) | `tromba doctor --trivy` then `tromba scan . --no-tui --trivy secrets,iac` (or `--trivy containers --image <ref>` / `--image-tar <file>`) |
-| Cache advisories between runs | `tromba scan . --cache-dir %LOCALAPPDATA%\tromba\cache` (`tromba cache info`, `tromba cache clean`) |
+| Inspect or clear the shared advisory cache (on by default, per user) | `tromba cache info`, `tromba cache clean` (`--no-cache` to bypass) |
 
 Full option list: `tromba --help`, `tromba fix --help`, `tromba why --help`, `tromba licenses --help`, `tromba org --help`, `tromba doctor --help`, `tromba ado pr-comment --help`.
 
@@ -230,7 +230,7 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](http
 
 ## Interactive UI
 
-Run `tromba` for the compact setup screen or `tromba scan` to start immediately. Check the target, detected manifests and network settings before scanning. Press `F3` for the full configuration form. The UI enables the per-user disk cache unless you set `--no-cache` or `TROMBA_NO_CACHE=1`.
+Run `tromba` for the compact setup screen or `tromba scan` to start immediately. Check the target, detected manifests and network settings before scanning. Press `F3` for the full configuration form. Like the CLI, the UI uses the per-user disk cache unless you set `--no-cache` or `TROMBA_NO_CACHE=1`.
 
 In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tutorial.md#2-triage-in-the-terminal-ui), press `b` to find blocking findings. Select one and press `Space` for dependency paths and a read-only fix preview. In the preview, press `v` to show or hide verification commands. Press `i` for policy reasons, `5` for diagnostics or `e` to export. `Tab` switches export scope. `?` opens help and `Ctrl+C` quits.
 

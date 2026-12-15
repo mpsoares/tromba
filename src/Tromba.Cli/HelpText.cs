@@ -69,8 +69,8 @@ internal static class HelpText
           --image-tar <path>           Explicit local OCI image tarball for --trivy containers (repeatable; pre-push CI gating).
           --trivy-path <abs-path>      Explicit absolute path to the Trivy binary (must be outside the scanned target).
 
-        CACHE (CLI: opt-in; never caches local: sources, credentials, or partial/failed responses)
-          --cache-dir <path>           Enable the disk cache (or TROMBA_CACHE_DIR, or cache_dir in config).
+        CACHE (per-user, shared by all repositories; never caches local: sources, credentials, or partial/failed responses)
+          --cache-dir <path>           Use another cache directory (or TROMBA_CACHE_DIR, or cache_dir in config).
           --no-cache                   Disable caching unconditionally (or TROMBA_NO_CACHE=1).
           --cache-ttl <duration>       Entry lifetime, e.g. 6h (default), 30m, 1h30m.
 

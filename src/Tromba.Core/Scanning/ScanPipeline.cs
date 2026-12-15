@@ -66,6 +66,8 @@ public sealed class ScanDependencies
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
     /// <summary>Environment lookup (GITHUB_TOKEN).</summary>
     public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
+    /// <summary>Cache directory used when no flag, environment variable or config sets one (CLI: the per-user cache; tests: none).</summary>
+    public Func<string?>? DefaultCacheDir { get; init; }
     /// <summary>Override enricher construction (tests). Default: built from ScanOptions.Enrichments.</summary>
     public Func<ScanOptions, Action<string>, IReadOnlyList<IEnricher>>? EnricherFactory { get; init; }
     public string? KevFeedUrl { get; init; }
@@ -151,6 +153,12 @@ public static class ScanPipeline
         catch (ConfigException ex)
         {
             return Fatal("CONFIG_ERROR", opts.ConfigPath, ex.Message);
+        }
+
+        if (!opts.NoCache && !opts.CacheEnabled && deps.DefaultCacheDir?.Invoke() is { Length: > 0 } defaultCache)
+        {
+            if (DiskCache.InsideTarget(defaultCache, opts.Target)) verbose($"per-user cache \"{defaultCache}\" lies inside the scanned target; caching disabled");
+            else opts.CacheDir = defaultCache;
         }
 
         if (opts.EnforceRequiredManaged && opts.RequiredTrivy.Count > 0)

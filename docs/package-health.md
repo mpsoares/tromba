@@ -24,6 +24,6 @@ tromba scan . --health all --fail-on-health malicious,deprecated
 | `abandoned` | nuget.org registration / npm registry | no release for `--abandoned-after` days; **direct dependencies only** |
 | `typosquat` | offline | name equal to a well-known popular package after folding case and `-_.`, or one edit away (names ≥ 5 chars) |
 
-- `deprecated`, `unlisted` and `abandoned` query nuget.org and registry.npmjs.org per package name (cached with `--cache-dir`). Packages unknown to the public registry (private feeds) are skipped silently; other registry failures make the assessment partial (`REGISTRY_METADATA_ERROR`, exit 2).
+- `deprecated`, `unlisted` and `abandoned` query nuget.org and registry.npmjs.org per package name (kept in the per-user disk cache). Packages unknown to the public registry (private feeds) are skipped silently; other registry failures make the assessment partial (`REGISTRY_METADATA_ERROR`, exit 2).
 - Signals appear once per package version with the projects using it, in `table`, `markdown`, `action-md`, `pr-comment`, `html`, as SARIF rules `tromba/health/<kind>` and as the CycloneDX property `tromba:health`.
 - Not covered: archived source repositories, maintainer changes, install scripts.
