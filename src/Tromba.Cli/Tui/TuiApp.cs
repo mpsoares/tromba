@@ -143,6 +143,7 @@ public sealed partial class TuiApp
     public string? SuppressError { get; private set; }
     public int ExportFormatIndex { get; private set; }
     public bool ExportFull { get; private set; }
+    private const string OverwritePrompt = "File exists. Press Enter again to overwrite or edit the path.";
     private string? _overwritePath;
     public string ExportPath { get; private set; } = DefaultExportName(ExportFormats[0]);
     public string? ExportError { get; private set; }
@@ -792,7 +793,13 @@ public sealed partial class TuiApp
     {
         switch (k.Key)
         {
-            case ConsoleKey.Spacebar when DetailItem is not Panel:
+            case ConsoleKey.V when k.Modifiers == 0 && DetailItem is FixPreview { Steps.Count: > 0 } preview:
+                preview.Expanded = !preview.Expanded;
+                preview.RevealSteps = preview.Expanded;
+                if (preview.Expanded) preview.PreviousScroll = DetailScroll;
+                else DetailScroll = preview.PreviousScroll;
+                return;
+            case ConsoleKey.Spacebar when DetailItem is not (Panel or FixPreview):
                 OpenActions(DetailItem);
                 return;
             case ConsoleKey.Escape or ConsoleKey.Backspace or ConsoleKey.LeftArrow:
@@ -1161,7 +1168,7 @@ public sealed partial class TuiApp
             if (File.Exists(full) && _overwritePath != full)
             {
                 _overwritePath = full;
-                ExportError = "File exists. Press Enter again to overwrite or edit the path.";
+                ExportError = OverwritePrompt;
                 return;
             }
 

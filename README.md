@@ -231,7 +231,7 @@ Details, split reports and the JSON report schema: [docs/output-formats.md](http
 
 Run `tromba` for the compact setup screen or `tromba scan` to start immediately. Check the target, detected manifests and network settings before scanning. Press `F3` for the full configuration form. The UI enables the per-user disk cache unless you set `--no-cache` or `TROMBA_NO_CACHE=1`.
 
-In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tutorial.md#2-triage-in-the-terminal-ui), press `b` to find blocking findings. Select one and press `Space` for dependency paths and a read-only fix preview. Press `i` for policy reasons, `5` for diagnostics or `e` to export. `Tab` switches export scope. `?` opens help and `Ctrl+C` quits.
+In the [results explorer](https://github.com/mpsoares/tromba/blob/main/docs/tutorial.md#2-triage-in-the-terminal-ui), press `b` to find blocking findings. Select one and press `Space` for dependency paths and a read-only fix preview. In the preview, press `v` to show or hide verification commands. Press `i` for policy reasons, `5` for diagnostics or `e` to export. `Tab` switches export scope. `?` opens help and `Ctrl+C` quits.
 
 ## Privacy and network
 

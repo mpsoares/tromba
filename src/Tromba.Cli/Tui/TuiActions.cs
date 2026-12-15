@@ -8,7 +8,7 @@ namespace Tromba.Cli.Tui;
 
 public sealed partial class TuiApp
 {
-    private sealed record Panel(string Heading, List<string> Lines);
+    private sealed record Panel(string Heading, List<string> Lines, string? Status = null);
     private sealed record MenuEntry(string Label, Action Run);
 
     private List<Panel> _diagnostics = [];
@@ -59,20 +59,42 @@ public sealed partial class TuiApp
         var rows = new List<Panel>();
         if (report.Feeds is { } feeds)
         {
-            rows.Add(new Panel("Private feeds", [feeds.Summary()]));
-            foreach (var i in feeds.Issues) rows.Add(new Panel("Incomplete", [i.Project, i.Reason]));
+            rows.Add(new Panel("Private feeds", [feeds.Summary()], feeds.ExitCode switch { 0 => "available", 1 => "missing", _ => "unknown" }));
+            foreach (var i in feeds.Issues) rows.Add(new Panel("Incomplete", [i.Project, i.Reason], "unknown"));
             foreach (var p in feeds.Packages)
                 rows.Add(new Panel(p.Status, [$"{p.Ecosystem} {p.Name}@{p.Version}", p.Reason,
-                    .. p.Locations.Select(l => $"{l.Project}  {l.Context}  {l.Relationship}  {string.Join(" > ", l.Path ?? [])}")]));
+                    .. p.Locations.Select(l => $"{l.Project}  {l.Context}  {l.Relationship}  {string.Join(" > ", l.Path ?? [])}")], p.Status));
+            foreach (var skip in feeds.Skipped) rows.Add(new Panel("Skipped", [skip.Project, skip.Reason], "skipped"));
             foreach (var f in feeds.Fixes)
-                rows.Add(new Panel("Feed fix", [f.Name, f.Reason + (f.Detail is null ? "" : $" ({f.Detail})"), $"Published {f.Published}  Feed {f.Target}"]));
+            {
+                var lines = new List<string>
+                {
+                    $"{f.Name}@{f.Installed}  {f.Reason}",
+                    $"Published {f.Published ?? "-"}  Feed {f.Target ?? "-"}",
+                };
+                if (!string.IsNullOrEmpty(f.Detail)) lines.Add(f.Detail);
+                var status = f.Target is not null ? "available" : f.Reason switch
+                {
+                    "approval-required" => "missing",
+                    "verification-required" => "unknown",
+                    _ => "warning",
+                };
+                if (f.Reason == "no-common-published-fix")
+                    lines.Add("No common fix is listed. Review individual advisories.");
+                if (f.Reason == "candidate-limit")
+                    lines.Add("Candidate limit reached. Review additional feed versions manually.");
+                rows.Add(new Panel("Feed fix", lines, status));
+            }
         }
         foreach (var e in report.OperationalErrors)
-            rows.Add(new Panel(e.Code, [e.Scope ?? "", e.Message]));
+            rows.Add(new Panel(e.Code, [e.Scope ?? "", e.Message], "failed"));
         foreach (var warning in outcome.Warnings)
-            rows.Add(new Panel("Warning", [warning]));
+        {
+            var expired = report.Licenses?.ExpiredExceptions?.Any(e => e.Message == warning) == true;
+            rows.Add(new Panel(expired ? "Expired exception" : "Warning", [warning], "warning"));
+        }
         foreach (var gap in report.Coverage.Items.Where(i => i.Status is not (CoverageStatuses.Assessed or CoverageStatuses.Excluded)))
-            rows.Add(new Panel(gap.Status, [gap.ProjectPath, gap.Reason ?? "", gap.Instructions ?? ""]));
+            rows.Add(new Panel(gap.Status, [gap.ProjectPath, gap.Reason ?? "", gap.Instructions ?? ""], gap.Status));
         foreach (var s in report.SuppressedFindings ?? [])
             rows.Add(new Panel("Suppressed", [$"{s.RuleId} · {s.Package ?? "all packages"}", s.Reason, $"Owner {s.Author ?? "unspecified"} · expires {s.Expires}"]));
         if (report.Managed is { } managed)
@@ -82,7 +104,7 @@ public sealed partial class TuiApp
                 var detail = run.Status == ManagedRunStatuses.Failed
                     ? $"{run.ProblemCode}: {run.ProblemMessage}"
                     : run.CoverageNote ?? $"{run.FindingCount} finding(s)";
-                rows.Add(new Panel($"Managed {run.Category}", [$"{run.Engine} {run.EngineVersion ?? ""} · {run.Status}", detail]));
+                rows.Add(new Panel($"Managed {run.Category}", [$"{run.Engine} {run.EngineVersion ?? ""} · {run.Status}", detail], run.Status));
             }
 
             foreach (var ms in managed.SuppressedFindings ?? [])
@@ -182,38 +204,16 @@ public sealed partial class TuiApp
         // A shared declaration must account for hidden advisories and locations of this version too.
         var findings = _active.Where(f => WhyTargetOf(f) == key).ToList();
         var report = ReportViews.Project(Outcome!.Report, findings, _active.Count, ["selected package version"]);
-        var lines = new List<string>
-        {
-            $"{key.Name}@{key.Version} · {findings.Count} active advisories across all projects",
-            "Read only · maximum upgrade minor · no commands run",
-        };
-        if (report.AssessmentStatus != AssessmentStatuses.Complete)
-            lines.Add("Incomplete assessment · additional advisories may affect the proposed version.");
+        var options = new FixOptions();
         try
         {
-            var plan = FixPlanner.Build(report, Outcome.Occurrences, new FixOptions(), _active);
-            foreach (var change in plan.Changes)
-                lines.Add($"{change.File} · {change.From} -> {change.To} ({change.How})");
-            foreach (var skip in plan.Skipped) lines.Add($"Skipped · {skip.Target ?? "no target"} · {skip.Reason}");
-            foreach (var manual in plan.Manual)
-            {
-                lines.Add($"Manual · {manual.Reason}");
-                lines.AddRange(manual.Commands);
-            }
-            lines.AddRange(plan.Notes);
-            foreach (var file in plan.Files.Where(f => f.Changed))
-            {
-                lines.Add("");
-                lines.AddRange(UnifiedDiff.Create(file.RelativePath, file.OriginalText, file.Text).Split('\n'));
-            }
-            if (plan.Steps.Count > 0) lines.Add("Verification steps (not run)");
-            foreach (var step in plan.Steps) lines.Add($"  {step.WorkingDirectory} · {step.Display}");
-            if (plan.Changes.Count == 0) lines.Add("No automatic edit planned.");
+            var plan = FixPlanner.Build(report, Outcome.Occurrences, options, _active);
+            Inspect(BuildPreview(key.Name, key.Version, findings.Count, options, plan,
+                report.AssessmentStatus == AssessmentStatuses.Complete));
         }
         catch (Exception ex) when (ex is FixFileException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            lines.Add("Preview unavailable · " + ex.Message);
+            Inspect(new Panel("Fix preview unavailable", [$"{key.Name}@{key.Version}", ex.Message, "Read only - no commands run"], "failed"));
         }
-        Inspect(new Panel("Fix preview", lines));
     }
 }

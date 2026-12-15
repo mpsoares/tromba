@@ -10,7 +10,12 @@ public static partial class TerminalText
     [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(\x07|\x1B\\)?|\x1B[@-Z\\-_]|[\u009B\u009D][^\u0007]*", RegexOptions.CultureInvariant)]
     private static partial Regex EscapeSequences();
 
-    public static string Sanitize(string? s)
+    public static string Sanitize(string? s) => Clean(s, code: false);
+
+    /// <summary>One read-only code line. Retain the diff prefix and indentation, never terminal control codes.</summary>
+    public static string SanitizeCodeLine(string? s) => Clean(s, code: true);
+
+    private static string Clean(string? s, bool code)
     {
         if (string.IsNullOrEmpty(s))
         {
@@ -21,7 +26,8 @@ public static partial class TerminalText
         var sb = new StringBuilder(stripped.Length);
         foreach (var c in stripped)
         {
-            if (c is '\n' or '\r' or '\t')
+            if (code && c == '\t') sb.Append("    ");
+            else if (c is '\n' or '\r' or '\t')
             {
                 sb.Append(' ');
             }
@@ -31,7 +37,7 @@ public static partial class TerminalText
             }
         }
 
-        return sb.ToString().Trim();
+        return code ? sb.ToString() : sb.ToString().Trim();
     }
 
     [GeneratedRegex(@"\x1B\[[0-9;]*m", RegexOptions.CultureInvariant)]

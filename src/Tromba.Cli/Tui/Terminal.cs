@@ -99,14 +99,16 @@ public sealed partial class ConsoleTerminal : ITerminal
         sb.Append("\u001b[H");
         for (var i = 0; i < lines.Count; i++)
         {
-            sb.Append(lines[i]).Append(Reset).Append("\u001b[K");
+            // Each row is already padded. Erasing from the cursor after a full
+            // row would erase its final character on terminals with delayed wrap.
+            sb.Append(lines[i]).Append(Reset);
             if (i < lines.Count - 1)
             {
                 sb.Append("\r\n");
             }
         }
 
-        sb.Append("\u001b[J");
+        sb.Append('\r');
         Console.Out.Write(sb.ToString());
         Console.Out.Flush();
     }
@@ -293,6 +295,62 @@ public static class Ansi
         }
 
         return sb.ToString();
+    }
+
+    // Input is already sanitized and styled by the TUI. Keep a single active theme
+    // style across physical lines. Never split a grapheme or count SGR as columns.
+    internal static void Wrap(string line, int width, List<string> output, int? continuation = null)
+    {
+        if (VisibleLength(line) <= width)
+        {
+            output.Add(line);
+            return;
+        }
+
+        width = Math.Max(width, 4);
+        var plain = Strip(line);
+        var indent = new string(' ', Math.Min(width / 2, continuation ?? plain.Length - plain.TrimStart(' ').Length + 2));
+        var active = "";
+        var start = 0;
+        while (start < line.Length)
+        {
+            var prefix = start == 0 ? "" : indent;
+            var available = width - prefix.Length;
+            var end = start;
+            var space = -1;
+            var previousSpace = -1;
+            var columns = 0;
+            while (end < line.Length)
+            {
+                if (line[end] == '\u001b')
+                {
+                    end = SkipEscape(line, end) + 1;
+                    continue;
+                }
+
+                var length = StringInfo.GetNextTextElementLength(line, end);
+                var size = Columns(line.AsSpan(end, length));
+                if (columns + size > available) break;
+                if (line[end] == ' ' && columns > available / 3) (previousSpace, space) = (space, end);
+                columns += size;
+                end += length;
+            }
+
+            // Keep tiny closing tokens (for example "/>") with the preceding word.
+            if (end < line.Length && space >= start)
+                end = (end - space < 4 && previousSpace >= start ? previousSpace : space) + 1;
+            var row = prefix + active + line[start..end];
+            for (var i = start; i < end; i++)
+            {
+                if (line[i] != '\u001b') continue;
+                var next = SkipEscape(line, i) + 1;
+                var style = line[i..next];
+                active = style is "\u001b[0m" or "\u001b[m" ? "" : style;
+                i = next - 1;
+            }
+            output.Add(active.Length == 0 ? row : row + "\u001b[0m");
+            start = end;
+        }
     }
 
     private static int SkipEscape(string s, int i)
