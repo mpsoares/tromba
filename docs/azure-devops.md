@@ -104,6 +104,7 @@ SARIF paths are relative to the scan target, so keep `target` at the repository 
 | Block high+ findings | `failOn: high` (default) |
 | Block only what the PR introduces | `baseline: <main build's tromba.json>`, `failOnNewOnly: true` |
 | Block exploited vulnerabilities regardless of severity | `extraArgs: [--fail-on-kev]` |
+| Also block findings with [EPSS probability](configuration.md#fail-on-epss) of at least 10% | `extraArgs: [--fail-on-epss, '0.10']` |
 | Block strong copyleft | `extraArgs: [--licenses, --fail-on-license, strong-copyleft]` |
 | Report only on a legacy repo | `gate: warn` or `gate: none` |
 | Fail on incomplete coverage | `extraArgs: [--fail-on-unassessed, --min-coverage, '90']` |
