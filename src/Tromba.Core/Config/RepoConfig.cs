@@ -183,6 +183,8 @@ public sealed class RepoConfig
         if (File.Exists(dir)) dir = Path.GetDirectoryName(dir)!;
         for (var cur = dir; cur is not null; cur = Path.GetDirectoryName(cur))
         {
+            foreach (var legacy in new[] { "tromba.yaml", ".tromba.yaml" }.Select(n => Path.Combine(cur, n)).Where(File.Exists))
+                throw new ConfigException($"{legacy} is no longer read. Move it to {Path.Combine(cur, FileName)} (suppressions go in {SuppressionName}) or delete it.");
             var folder = Path.Combine(cur, ".tromba");
             if (Directory.Exists(folder))
             {

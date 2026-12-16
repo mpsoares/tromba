@@ -90,9 +90,16 @@ public sealed class RepoConfigTests
 
         // Above the repository root: never picked up.
         File.WriteAllText(TestSupport.ProjectFile(root), "timeout: 5\n");
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "timeout: 6\n");
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "timeout: 7\n");
         Assert.Null(RepoConfig.Locate(deep, null).Path);
+        // A pre-.tromba/ config is refused rather than silently ignored.
+        foreach (var legacy in new[] { "tromba.yaml", ".tromba.yaml" })
+        {
+            var file = Path.Combine(repo, legacy);
+            File.WriteAllText(file, "timeout: 6\n");
+            Assert.Contains("no longer read", Assert.Throws<ConfigException>(() => RepoConfig.Locate(deep, null)).Message, StringComparison.Ordinal);
+            Assert.Null(RepoConfig.Locate(deep, null, disabled: true).Path);
+            File.Delete(file);
+        }
         File.WriteAllText(TestSupport.ProjectFile(repo), "timeout: 8\n");
         Assert.Equal(8, RepoConfig.Locate(deep, null).Load().Timeout);
         File.WriteAllText(TestSupport.ProjectFile(deep, "suppressions.yaml"), "suppressions: []\n");
