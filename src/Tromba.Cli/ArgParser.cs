@@ -37,7 +37,7 @@ public static class ArgParser
         "--fail-on-unknown", "--fail-on-fixable-only", "--ignore-dev-in-policy", "--fail-on-unassessed", "--filter-affects-policy",
         "--fixable-only", "--unfixable-only", "--prod-only", "--exclude-dev", "--exclude-optional", "--exclude-test-projects",
         "--quick-wins-only", "--direct-only", "--no-color", "--html-interactive", "--verbose", "--no-tui",
-        "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-cache", "--check-feeds", "--allow-restore", "--tui",
+        "--kev-only", "--fail-on-kev", "--fail-on-new-only", "--licenses", "--no-config", "--no-baseline", "--no-license-overrides", "--no-cache", "--check-feeds", "--allow-restore", "--tui",
         "--reachability", "--hide-unreachable", "--ignore-unreachable-in-policy",
     };
 
@@ -592,6 +592,11 @@ public static class ArgParser
             }
         }
 
+        if (o.ExplicitFlags.Contains("--no-config") && o.ConfigPath is not null)
+            throw new UsageException("--config and --no-config cannot be combined");
+        if (o.ExplicitFlags.Contains("--no-baseline") && o.Baseline is not null)
+            throw new UsageException("--baseline and --no-baseline cannot be combined");
+
         if (o.Sources.Count == 0)
         {
             o.Sources.Add("osv");
@@ -648,6 +653,7 @@ public static class ArgParser
             case "--fail-on-kev": o.FailOnKev = true; break;
             case "--fail-on-new-only": o.FailOnNewOnly = true; break;
             case "--licenses": o.Licenses = true; break;
+            case "--no-config" or "--no-baseline" or "--no-license-overrides": break; // Read through ExplicitFlags.
             case "--no-cache": o.NoCache = true; o.CacheDir = null; break;
             case "--check-feeds": o.CheckFeeds = true; break;
             case "--allow-restore": o.AllowRestore = true; break;

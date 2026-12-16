@@ -819,7 +819,7 @@ public sealed class RendererTests
     public async Task CycloneDx_emits_vex_vulnerabilities_for_active_suppressed_and_reachability_states()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: GHSA-5crp-9r3c-p9vr
                 package: nuget:Newtonsoft.Json
@@ -860,7 +860,7 @@ public sealed class RendererTests
 
         // Explicit suppression kinds map to their distinct CycloneDX VEX states and justifications.
         var kindRepo = CleanRepo();
-        File.WriteAllText(Path.Combine(kindRepo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(kindRepo, "suppressions.yaml"), """
             suppressions:
               - id: GHSA-5crp-9r3c-p9vr
                 kind: mitigated
@@ -996,7 +996,7 @@ public sealed class RendererTests
         File.WriteAllText(basePath, baseJson);
 
         // Add a suppression on an unchanged fixture: must report suppressed=1, resolved=0, unconfirmed=0.
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: GHSA-5crp-9r3c-p9vr
                 reason: "Accepted risk pending upgrade"
@@ -1015,7 +1015,7 @@ public sealed class RendererTests
         }
 
         // Excluding an advisory from scope must mark it unconfirmed, never resolved.
-        File.Delete(Path.Combine(repo, ".tromba.yaml"));
+        File.Delete(TestSupport.ProjectFile(repo, "suppressions.yaml"));
         var exRun = await Run(null, "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--baseline", basePath, "--exclude-advisory", "GHSA-35jh-r3h4-6jhm", "--fail-on", "none");
         Assert.Equal(0, exRun.ExitCode);
         using var exDoc = JsonDocument.Parse(exRun.Stdout);

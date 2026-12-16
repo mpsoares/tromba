@@ -121,7 +121,7 @@ Full option list: `tromba --help`, `tromba fix --help`, `tromba why --help`, `tr
 
 ## Configuration
 
-`tromba.yaml` or `.tromba.yaml` is searched from the target upward to the repository root (`--config <file>` overrides). CLI flags override config values; exclusion lists are combined.
+Run `tromba init .` to create `.tromba/config.yaml`. The nearest `.tromba/` directory can also contain reviewed `licenses.yaml`, time-bounded `suppressions.yaml` and an optional full `baseline.json`. Each works independently. Use `tromba doctor .` to inspect the selected files. CLI flags override config values and exclusion lists are combined.
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/mpsoares/tromba/main/schemas/config.v1.schema.json
@@ -133,6 +133,11 @@ policy:
   fail_on_kev: true
 licenses:
   fail_on: [strong-copyleft, unknown]
+```
+
+Save exceptions separately in `.tromba/suppressions.yaml`.
+
+```yaml
 suppressions:
   - id: CVE-2026-0000
     package: Example.Package

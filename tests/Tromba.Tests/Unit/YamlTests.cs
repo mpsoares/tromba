@@ -70,6 +70,10 @@ public sealed class YamlTests
           min_severity: low
         policy:
           fail_on: high # gate
+        """;
+
+    private const string Rules = """
+        # tromba config
         suppressions:
           - id: GHSA-old
             reason: legacy
@@ -97,18 +101,17 @@ public sealed class YamlTests
         Assert.Equal("low", cfg.Filters.MinSeverity);
         Assert.Equal(["strong-copyleft", "unknown"], cfg.Licenses.FailOn);
         Assert.Equal(45, cfg.Timeout);
-        Assert.Single(cfg.Suppressions);
     }
 
     [Fact]
     public void Editor_appends_suppression_after_existing_rules()
     {
-        var text = YamlEditor.FromText(Commented)
+        var text = YamlEditor.FromText(Rules)
             .AppendSuppression(new SuppressionRule { Id = "GHSA-new", Package = "npm:lodash", Reason = "no fix: tracked", Author = "sec", Expires = "2031-02-03" })
             .ToString();
 
         Assert.Contains("# tromba config", text, StringComparison.Ordinal);
-        var cfg = RepoConfig.Parse(text);
+        var cfg = RepoConfig.ParseSuppressions(text);
         Assert.Equal(["GHSA-old", "GHSA-new"], cfg.Suppressions.Select(s => s.Id));
         var added = cfg.Suppressions[1];
         Assert.Equal("npm:lodash", added.Package);
@@ -120,16 +123,16 @@ public sealed class YamlTests
     public void Editor_creates_suppressions_section_and_saves_atomically_after_validation()
     {
         var dir = TestSupport.NewTempDir();
-        var path = Path.Combine(dir, "tromba.yaml");
-        var ed = YamlEditor.Load(path);
+        var path = TestSupport.ProjectFile(dir, "suppressions.yaml");
+        var ed = YamlEditor.LoadCompanion(path, "suppressions");
         ed.AppendSuppression(new SuppressionRule { Id = "CVE-2024-1", Reason = "r", Expires = "2030-01-01" });
-        var cfg = ed.Save(path);
+        var cfg = ed.SaveSuppressions(path);
         Assert.Single(cfg.Suppressions);
-        Assert.Single(RepoConfig.LoadFile(path).Suppressions);
+        Assert.Single(RepoConfig.Locate(dir, null).Load().Suppressions);
 
         // An invalid edit is refused and the file on disk is untouched.
         var before = File.ReadAllText(path);
-        Assert.ThrowsAny<Exception>(() => YamlEditor.Load(path).Set(["policy", "fail_on"], "bogus").Save(path));
+        Assert.ThrowsAny<Exception>(() => YamlEditor.LoadCompanion(path, "suppressions").Set(["policy", "fail_on"], "bogus").SaveSuppressions(path));
         Assert.Equal(before, File.ReadAllText(path));
     }
 }

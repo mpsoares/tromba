@@ -917,12 +917,28 @@ public sealed partial class TuiApp
         }
     }
 
-    private string SuppressionPath()
+    private string ProjectAnchor()
     {
-        var metadata = Outcome!.Report.Metadata;
-        if (metadata.ConfigPath is { Length: > 0 } path) return Path.GetFullPath(path);
-        var target = metadata.TargetPath;
-        return Path.Combine(File.Exists(target) ? Path.GetDirectoryName(target)! : target, RepoConfig.DotFileName);
+        if (LastOptions?.ProjectAnchor is { } path) return Path.GetFullPath(path);
+        var target = Outcome!.Report.Metadata.TargetPath;
+        return Path.Combine(File.Exists(target) ? Path.GetDirectoryName(target)! : target, RepoConfig.FileName);
+    }
+
+    private string SuppressionPath() => RepoConfig.Companion(ProjectAnchor(), LastOptions?.SuppressionsFile ?? RepoConfig.SuppressionName);
+    private string CatalogPath() => RepoConfig.Companion(ProjectAnchor(), LastOptions?.LicenseConfig?.OverridesFile ?? RepoConfig.CatalogName);
+
+    private RepoConfig ReloadForEdit(string destination, bool catalog)
+    {
+        var anchor = ProjectAnchor();
+        if (LastOptions!.ExplicitFlags.Contains("--no-config") || catalog && LastOptions.ExplicitFlags.Contains("--no-license-overrides"))
+            throw new ConfigException("Re-enable project settings before saving.");
+        var cfg = RepoConfig.LoadFile(anchor, optional: LastOptions.ConfigPath is null);
+        var file = catalog ? cfg.Licenses.OverridesFile : cfg.SuppressionsFile;
+        if (file is null && Path.GetFileName(Path.GetDirectoryName(anchor)) != ".tromba")
+            throw new ConfigException("Set an explicit companion path for this custom configuration before saving.");
+        var current = RepoConfig.Companion(anchor, file ?? (catalog ? RepoConfig.CatalogName : RepoConfig.SuppressionName));
+        if (destination != current) throw new ConfigException("Project file selection changed. Rescan before saving.");
+        return cfg;
     }
 
     private Finding? SuppressTarget() => DetailItem switch
@@ -944,7 +960,7 @@ public sealed partial class TuiApp
         _editing = null;
         if (DetailItem is ManagedFinding)
         {
-            SetToast("Managed findings use integrations.trivy.suppressions in .tromba.yaml", error: true);
+            SetToast("Managed findings use trivy.suppressions in suppressions.yaml", error: true);
             return false;
         }
 
@@ -1041,7 +1057,8 @@ public sealed partial class TuiApp
         var dest = SuppressionPath();
         try
         {
-            YamlEditor.Load(dest).AppendSuppression(rule).Save(dest);
+            ReloadForEdit(dest, false);
+            YamlEditor.LoadCompanion(dest, "suppressions").AppendSuppression(rule).SaveSuppressions(dest);
         }
         catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
         {
@@ -1049,7 +1066,6 @@ public sealed partial class TuiApp
             return;
         }
 
-        if (Form[ConfigForm.Target] == Outcome!.Report.Metadata.TargetPath) Form.LoadedConfigPath = dest;
         _active = result.Active;
         Outcome!.ApplySuppressions(result.Active, result.Suppressed, result.Decisions);
         _diagnostics = Diagnostics(Outcome);

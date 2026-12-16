@@ -57,7 +57,7 @@ public sealed partial class TuiTests
         app.Poll();
         Assert.True(app.LastOptions!.FailOnUnassessed);
         Assert.False(app.ProdOnly);
-        Assert.False(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.False(File.Exists(TestSupport.ProjectFile(repo)));
 
         var network = App(repo, "--source", Src, "--fail-on-kev", "--health", "deprecated");
         var text = Frame(network);
@@ -284,14 +284,14 @@ public sealed partial class TuiTests
     {
         var first = TestSupport.NewTempDir();
         var next = HealthTests.Repo();
-        File.WriteAllText(Path.Combine(first, ".tromba.yaml"), "allow_restore: false\n");
-        File.WriteAllText(Path.Combine(next, ".tromba.yaml"), "allow_restore: true\n");
+        File.WriteAllText(TestSupport.ProjectFile(first), "allow_restore: false\n");
+        File.WriteAllText(TestSupport.ProjectFile(next), "allow_restore: true\n");
         var app = App(first, "--source", "local:" + Path.Combine(next, "adv"), "--enrich", "none");
         if (entry == ConsoleKey.Tab) app.HandleKey(K(ConsoleKey.F3));
         EditTarget(app, next);
         app.HandleKey(K(entry));
         Assert.Contains("Allow dotnet restore ... [x]", Frame(app), StringComparison.Ordinal);
-        Assert.Equal(Path.Combine(next, ".tromba.yaml"), app.Form.LoadedConfigPath);
+        Assert.Equal(TestSupport.ProjectFile(next), app.Form.LoadedConfigPath);
         // Explicitly turn it off before running.
         Focus(app, "allow-restore");
         app.HandleKey(K(ConsoleKey.Spacebar));
@@ -310,8 +310,8 @@ public sealed partial class TuiTests
     {
         var first = TestSupport.NewTempDir();
         var next = TestSupport.NewTempDir();
-        File.WriteAllText(Path.Combine(first, ".tromba.yaml"), "cache_dir: .cache-a\n");
-        File.WriteAllText(Path.Combine(next, ".tromba.yaml"), "cache_dir: .cache-b\n");
+        File.WriteAllText(TestSupport.ProjectFile(first), "cache_dir: .cache-a\n");
+        File.WriteAllText(TestSupport.ProjectFile(next), "cache_dir: .cache-b\n");
         File.WriteAllText(Path.Combine(next, "packages.config"), """<packages><package id="Demo" version="1.0.0" /></packages>""");
         var deps = new ScanDependencies
         {
@@ -324,10 +324,10 @@ public sealed partial class TuiTests
         if (key == ConsoleKey.F3) app.HandleKey(K(ConsoleKey.F5));
         await app.PendingScan!;
         app.Poll();
-        var expected = Path.Combine(next, ".cache-b");
+        var expected = Path.Combine(next, ".tromba", ".cache-b");
         Assert.Equal(expected, app.LastOptions!.CacheDir);
         Assert.Equal(expected, app.Form[ConfigForm.CacheDir]);
-        Assert.False(Directory.Exists(Path.Combine(first, ".cache-a")));
+        Assert.False(Directory.Exists(Path.Combine(first, ".tromba", ".cache-a")));
         Assert.NotEmpty(Directory.EnumerateFiles(expected, "*.json", SearchOption.AllDirectories));
     }
 
@@ -342,8 +342,8 @@ public sealed partial class TuiTests
         var first = TestSupport.NewTempDir();
         var next = TestSupport.NewTempDir();
         var chosen = TestSupport.NewTempDir();
-        File.WriteAllText(Path.Combine(first, ".tromba.yaml"), "cache_dir: .cache-a\n");
-        if (mode != "default") File.WriteAllText(Path.Combine(next, ".tromba.yaml"), "cache_dir: .cache-b\n");
+        File.WriteAllText(TestSupport.ProjectFile(first), "cache_dir: .cache-a\n");
+        if (mode != "default") File.WriteAllText(TestSupport.ProjectFile(next), "cache_dir: .cache-b\n");
         string? Env(string name) => mode == "environment" && name == "TROMBA_CACHE_DIR" ? chosen : null;
         string[] args = mode switch
         {
@@ -370,8 +370,8 @@ public sealed partial class TuiTests
     {
         var first = CleanRepo();
         var second = CleanRepo();
-        var original = Path.Combine(first, ".tromba.yaml");
-        var destination = Path.Combine(second, "tromba.yaml");
+        var original = TestSupport.ProjectFile(first);
+        var destination = TestSupport.ProjectFile(second);
         const string firstYaml = "policy:\n  fail_on: critical\n";
         File.WriteAllText(original, firstYaml);
         File.WriteAllText(destination, "policy:\n  fail_on: medium\n");

@@ -369,7 +369,7 @@ public sealed partial class FeedTests
             : r.Path.EndsWith("/zed", StringComparison.Ordinal) ? MockHttpHandler.Status(HttpStatusCode.Forbidden) : MockHttpHandler.Json(Metadata));
         Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
         Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir, "--exclude-path", "old")).ExitCode);
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), "exclude_paths:\n  - old\n");
+        File.WriteAllText(TestSupport.ProjectFile(dir), "exclude_paths:\n  - old\n");
         Assert.Equal(0, (await Run(Deps(http), "feeds", "check", dir)).ExitCode);
         Assert.Equal(0, (await Run(Deps(http), "feeds", "requests", dir)).ExitCode);
         Assert.Equal(2, (await Run(Deps(http), "feeds", "check", dir, "--no-config")).ExitCode);

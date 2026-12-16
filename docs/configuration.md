@@ -2,12 +2,27 @@
 
 ## Config file
 
-- Names: `tromba.yaml` or `.tromba.yaml`. If both exist in one directory, `tromba.yaml` wins and a warning names both.
-- Discovery: from the scan target upward, stopping at the directory that contains `.git`. `--config <file>` skips discovery.
-- Precedence: explicit CLI flags > config > defaults. List values (`exclude_paths`, `exclude_packages`, `exclude_advisories`) are combined, config first.
-- Relative paths in the config (`baseline`, `local:` sources, `cache_dir`, `reachability.symbols`) resolve against the config file's directory.
-- Editor completion: [`schemas/config.v1.schema.json`](../schemas/config.v1.schema.json) (the `tromba init` template references it).
-- `tromba init [target] [-o <path>] [-f]` writes a commented template with the detected ecosystem.
+Run `tromba init .` to create a commented `.tromba/config.yaml`. It leaves existing companion files alone. No file is required. Scans read project settings without creating them.
+
+| File | Purpose | Custom selection |
+| --- | --- | --- |
+| [`config.yaml`](../schemas/config.v1.schema.json) | Scan settings, policy, integrations and file paths | `--config <file>` |
+| [`licenses.yaml`](../schemas/licenses.v1.schema.json) | Reviewed license tiers and overrides | `licenses.overrides_file` |
+| [`suppressions.yaml`](../schemas/suppressions.v1.schema.json) | Native exceptions and separate `trivy.suppressions` | `suppressions_file` |
+| [`baseline.json`](#baselines) | Full pre-existing assessment for comparison | `--baseline <file>` or `baseline` |
+
+Tromba walks from the scan target (or its containing directory) up to and including the Git root. The **nearest .tromba directory** owns all four files, even when only one exists. There is no inheritance from another directory. A custom `--config` replaces discovery. Conventional siblings are considered only inside a `.tromba` directory. For a config elsewhere, name companion files explicitly. Relative paths in YAML resolve from the config directory, including `local:` sources, `cache_dir` and `reachability.symbols`. Exclusion patterns remain relative to the scan target.
+
+CLI flags take precedence over YAML and conventional names. Exclusion lists are combined. Missing optional files are ignored. Invalid files or missing explicitly selected inputs produce diagnostics. Catalog and suppression paths must stay under the configuration directory without traversing links. For example, to replace all three default companion names, use this in `config.yaml`.
+
+~~~yaml
+licenses:
+  overrides_file: reviewed-licenses.yaml
+suppressions_file: exceptions.yaml
+baseline: previous.json
+~~~
+
+For a scan without project settings, pass `--no-config`. To skip just the baseline, use `--no-baseline`. To skip the catalog and inline overrides, use `--no-license-overrides`. Review policy, catalogs and exceptions in Git. A comparison snapshot may include local paths and project details. Decide separately whether to store it in Git or as a restricted CI artifact.
 
 ### YAML subset
 
@@ -63,7 +78,7 @@ A positive threshold automatically enables EPSS enrichment. A finding without an
 
 ### Combining severity, KEV and EPSS
 
-CVSS measures severity. CISA’s Known Exploited Vulnerabilities (KEV) catalog identifies vulnerabilities with evidence of exploitation. EPSS estimates future exploitation likelihood. To combine all three signals, add these settings to `.tromba.yaml` or merge them into your existing policy.
+CVSS measures severity. CISA’s Known Exploited Vulnerabilities (KEV) catalog identifies vulnerabilities with evidence of exploitation. EPSS estimates future exploitation likelihood. To combine all three signals, add these settings to `.tromba/config.yaml` or merge them into your existing policy.
 
 ~~~yaml
 sources: [osv]
@@ -93,6 +108,8 @@ The 10% threshold is an example. Before enforcing it in CI, run `tromba scan . -
 
 ## Suppressions
 
+Put time-bounded exceptions in `.tromba/suppressions.yaml`. The main config rejects inline exceptions. The TUI saves native rules to the selected suppression file, creating it on the first save.
+
 ```yaml
 suppressions:
   - id: CVE-2026-0000              # advisory id or any alias, case-insensitive
@@ -114,6 +131,12 @@ Run `tromba scan . --format suppressions-html --output suppressions.html` to rev
 A finding goes to the first matching unexpired rule in configuration order. Another matching rule may therefore appear unmatched. Check exclusions, scan coverage and preceding rules before removing an unmatched rule. See [HTML reports](output-formats.md#html-reports) for examples.
 
 ## Baselines
+
+To create a local reference after initialization, run `tromba scan . --no-baseline --report-scope full --format json --output .tromba/baseline.json`. Review the assessment before replacing a trusted snapshot. Subsequent scans compare automatically when the absolute target and project coverage match. A scope mismatch skips comparison with a warning and becomes an error for new-only gating. A malformed or incomplete snapshot stops the scan. Comparison alone never enables new-only gating.
+
+For CI, supply a trusted target-branch artifact through `--baseline`. A snapshot from the proposed changes could already contain a new vulnerability. An explicit selection supports different checkout paths. `tromba org` uses its own per-repository history. `feeds requests` requires an explicit pre-build baseline for before/after evidence.
+
+For example, to manage the snapshot outside the conventional directory:
 
 ```
 tromba scan . --report-scope full --format json --output base.json
@@ -200,7 +223,13 @@ Run `tromba doctor --trivy [--trivy-path <abs-path>] [--json]` to verify binary 
 integrations:
   trivy:
     required: [secrets, iac]      # requires the caller to pass --trivy secrets,iac; never enables execution by itself
-    suppressions:                 # separate from native package suppressions; never accepts raw matched secret text
+```
+
+In `.tromba/suppressions.yaml`, add a separate top-level `trivy` section. Keep raw secret text out of every exception.
+
+```yaml
+trivy:
+    suppressions:
       - category: iac             # secrets | iac | containers
         rule: DS-0002             # scanner rule or advisory ID
         target: Dockerfile        # repo-relative path (secrets/iac) or image reference (containers)
@@ -234,7 +263,7 @@ tromba doctor --trivy
 `tromba doctor` checks:
 
 - **target** — path exists and is a directory or supported manifest.
-- **config** — locates and validates `tromba.yaml` / `.tromba.yaml`, license override catalogs, local advisory paths, reachability symbol files, and warns on expired suppressions or license exceptions.
+- **config** — locates and validates `.tromba/config.yaml`, license override catalogs, local advisory paths, reachability symbol files, and warns on expired suppressions or license exceptions.
 - **inventories** — read-only discovery and coverage summary (never runs `dotnet restore`), highlighting unassessed, unsupported, or failed manifests.
 - **baseline** — validates baseline completeness, full scope, and managed comparability when `--baseline` or `baseline:` is configured.
 - **cache** — verifies the cache directory is outside the target repository and inspects existing entries read-only.

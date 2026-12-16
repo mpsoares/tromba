@@ -27,12 +27,6 @@ public sealed class RepoConfigTests
               fail_on: critical
               fail_on_kev: true
               min_coverage: 90
-            suppressions:
-              - id: GHSA-1
-                package: nuget:Foo
-                reason: r
-                author: a
-                expires: 2030-12-31
             licenses:
               enabled: true
               fail_on: [strong-copyleft]
@@ -42,6 +36,14 @@ public sealed class RepoConfigTests
                 - package: npm:left-pad
                   reason: vetted
             """);
+        cfg.Suppressions = RepoConfig.ParseSuppressions("""
+            suppressions:
+              - id: GHSA-1
+                package: nuget:Foo
+                reason: r
+                author: a
+                expires: 2030-12-31
+            """).Suppressions;
         cfg.Validate();
 
         Assert.Equal("npm", cfg.Ecosystem);
@@ -72,13 +74,13 @@ public sealed class RepoConfigTests
     [InlineData("cache_ttl: forever", "cache_ttl")]
     public void Strict_validation_reports_the_offending_key(string yaml, string expected)
     {
-        var ex = Assert.ThrowsAny<Exception>(() => RepoConfig.Parse(yaml).Validate());
+        var ex = Assert.ThrowsAny<Exception>(() => (yaml.StartsWith("suppressions:", StringComparison.Ordinal) ? RepoConfig.ParseSuppressions(yaml) : RepoConfig.Parse(yaml)).Validate());
         Assert.True(ex is ConfigException or YamlException, ex.GetType().Name);
         Assert.Contains(expected, ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Locate_walks_upward_prefers_tromba_yaml_and_stops_at_git_root()
+    public void Locate_walks_upward_uses_nearest_project_folder_and_stops_at_git_root()
     {
         var root = TestSupport.NewTempDir();
         var repo = Path.Combine(root, "repo");
@@ -87,19 +89,15 @@ public sealed class RepoConfigTests
         Directory.CreateDirectory(Path.Combine(repo, ".git"));
 
         // Above the repository root: never picked up.
-        File.WriteAllText(Path.Combine(root, "tromba.yaml"), "timeout: 5\n");
+        File.WriteAllText(TestSupport.ProjectFile(root), "timeout: 5\n");
+        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "timeout: 6\n");
+        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "timeout: 7\n");
         Assert.Null(RepoConfig.Locate(deep, null).Path);
-
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "timeout: 6\n");
-        var dot = RepoConfig.Locate(deep, null);
-        Assert.Equal(Path.Combine(repo, ".tromba.yaml"), dot.Path);
-        Assert.Empty(dot.Warnings);
-
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "timeout: 7\n");
-        var both = RepoConfig.Locate(deep, null);
-        Assert.Equal(Path.Combine(repo, "tromba.yaml"), both.Path);
-        Assert.Contains("both", Assert.Single(both.Warnings), StringComparison.Ordinal);
-
+        File.WriteAllText(TestSupport.ProjectFile(repo), "timeout: 8\n");
+        Assert.Equal(8, RepoConfig.Locate(deep, null).Load().Timeout);
+        File.WriteAllText(TestSupport.ProjectFile(deep, "suppressions.yaml"), "suppressions: []\n");
+        Assert.Null(RepoConfig.Locate(deep, null).Load().Timeout);
+        Assert.Null(RepoConfig.Locate(deep, null, disabled: true).Path);
         Assert.Equal("x.yaml", RepoConfig.Locate(deep, "x.yaml").Path);
     }
 
@@ -107,7 +105,7 @@ public sealed class RepoConfigTests
     public void LoadFile_wraps_errors_with_path()
     {
         var dir = TestSupport.NewTempDir();
-        var p = Path.Combine(dir, "tromba.yaml");
+        var p = Path.Combine(dir, "custom.yaml");
         File.WriteAllText(p, "policy:\n  fail_on: nope\n");
         var ex = Assert.Throws<ConfigException>(() => RepoConfig.LoadFile(p));
         Assert.StartsWith($"invalid config \"{p}\"", ex.Message, StringComparison.Ordinal);
@@ -118,7 +116,7 @@ public sealed class RepoConfigTests
     public void Merge_explicit_flags_win_lists_combine_and_paths_resolve_against_config_dir()
     {
         var dir = TestSupport.NewTempDir();
-        var cfgPath = Path.Combine(dir, "tromba.yaml");
+        var cfgPath = Path.Combine(dir, "custom.yaml");
         var cfg = RepoConfig.Parse("""
             sources: ["local:adv"]
             exclude_advisories: [GHSA-cfg]
@@ -153,11 +151,11 @@ public sealed class RepoConfigTests
         var cfg = RepoConfig.Parse("licenses:\n  enabled: false\n  fail_on: [unknown]\n");
         cfg.Validate();
         var o = new ScanOptions();
-        ConfigMerger.Apply(o, cfg, Path.Combine(TestSupport.NewTempDir(), "tromba.yaml"));
+        ConfigMerger.Apply(o, cfg, Path.Combine(TestSupport.NewTempDir(), "custom.yaml"));
         Assert.False(o.Licenses);
 
         var explicitOn = Tromba.Cli.ArgParser.Parse(["scan", "--licenses"]).Options;
-        ConfigMerger.Apply(explicitOn, cfg, Path.Combine(TestSupport.NewTempDir(), "tromba.yaml"));
+        ConfigMerger.Apply(explicitOn, cfg, Path.Combine(TestSupport.NewTempDir(), "custom.yaml"));
         Assert.True(explicitOn.Licenses);
     }
 
@@ -166,7 +164,7 @@ public sealed class RepoConfigTests
     {
         var cfg = RepoConfig.Parse("filters:\n  unfixable_only: true\n");
         var o = Tromba.Cli.ArgParser.Parse(["scan", "--fixable-only"]).Options;
-        Assert.Throws<ConfigException>(() => ConfigMerger.Apply(o, cfg, "tromba.yaml"));
+        Assert.Throws<ConfigException>(() => ConfigMerger.Apply(o, cfg, "custom.yaml"));
     }
 
     [Theory]

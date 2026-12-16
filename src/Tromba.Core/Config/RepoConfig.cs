@@ -135,11 +135,16 @@ public sealed class LicenseConfig
     public List<string>? AllowLicenses { get; set; }
 }
 
-/// <summary>Repository configuration (<c>tromba.yaml</c> / <c>.tromba.yaml</c>). Unknown keys and bad values are errors.</summary>
+/// <summary>Repository configuration (<c>.tromba/config.yaml</c>). Unknown keys and bad values are errors.</summary>
 public sealed class RepoConfig
 {
-    public const string FileName = "tromba.yaml";
-    public const string DotFileName = ".tromba.yaml";
+    public const string FileName = ".tromba/config.yaml";
+    public const string CatalogName = "licenses.yaml";
+    public const string SuppressionName = "suppressions.yaml";
+    public const string BaselineName = "baseline.json";
+    public string? SuppressionsFile { get; set; }
+    public bool AutomaticBaseline { get; private set; }
+    public bool HasConfigFile { get; private set; } = true;
     public const string SchemaUrl = "https://raw.githubusercontent.com/mpsoares/tromba/main/schemas/config.v1.schema.json";
     public const string SchemaHeader = "# yaml-language-server: $schema=" + SchemaUrl;
 
@@ -164,102 +169,144 @@ public sealed class RepoConfig
     public HealthConfig Health { get; set; } = new();
     public IntegrationsConfig Integrations { get; set; } = new();
 
-    /// <summary>Discovered or explicit config path (null when none applies) plus non-fatal warnings.</summary>
-    public sealed record Located(string? Path, IReadOnlyList<string> Warnings);
-
-    /// <summary>
-    /// Explicit path wins. Otherwise walk up from the target directory (or a target file's directory) looking for
-    /// tromba.yaml then .tromba.yaml, stopping after a directory that contains .git, or at the filesystem root.
-    /// </summary>
-    public static Located Locate(string target, string? explicitPath)
+    // Path anchors companion files even when config.yaml itself is absent.
+    public sealed record Located(string? Path, bool Optional = false)
     {
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-        {
-            return new Located(explicitPath.Trim(), []);
-        }
-
-        string dir;
-        try
-        {
-            dir = Path.GetFullPath(string.IsNullOrWhiteSpace(target) ? "." : target);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return new Located(null, []);
-        }
-
-        if (File.Exists(dir))
-        {
-            dir = Path.GetDirectoryName(dir) ?? dir;
-        }
-
-        for (var cur = dir; cur is not null; cur = Path.GetDirectoryName(cur))
-        {
-            var found = new[] { FileName, DotFileName }.Select(n => Path.Combine(cur, n)).Where(File.Exists).ToList();
-            if (found.Count > 0)
-            {
-                var warnings = found.Count > 1 ? new[] { $"both {found[0]} and {found[1]} exist; using {found[0]}" } : [];
-                return new Located(found[0], warnings);
-            }
-
-            if (Directory.Exists(Path.Combine(cur, ".git")) || File.Exists(Path.Combine(cur, ".git")))
-            {
-                break;
-            }
-        }
-
-        return new Located(null, []);
+        public RepoConfig Load(bool skipCatalog = false) => LoadFile(Path!, Optional, skipCatalog);
     }
 
-    public static RepoConfig LoadFile(string path)
+    public static Located Locate(string target, string? explicitPath, bool disabled = false)
     {
-        string text;
-        try
+        if (disabled) return new(null);
+        if (!string.IsNullOrWhiteSpace(explicitPath)) return new(explicitPath.Trim());
+        var dir = Path.GetFullPath(string.IsNullOrWhiteSpace(target) ? "." : target);
+        if (File.Exists(dir)) dir = Path.GetDirectoryName(dir)!;
+        for (var cur = dir; cur is not null; cur = Path.GetDirectoryName(cur))
         {
-            text = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(FileUtil.ReadStripped(path).Span);
+            var folder = Path.Combine(cur, ".tromba");
+            if (Directory.Exists(folder))
+            {
+                CheckFolder(folder);
+                return new(Path.Combine(folder, "config.yaml"), true);
+            }
+            if (Directory.Exists(Path.Combine(cur, ".git")) || File.Exists(Path.Combine(cur, ".git"))) break;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
-        {
-            throw new ConfigException($"read config \"{path}\": {ex.Message}", ex);
-        }
+        return new(null);
+    }
 
+    public static void CheckFolder(string folder)
+    {
+        if (new DirectoryInfo(folder).LinkTarget is not null)
+            throw new ConfigException($"project directory cannot be a link: {folder}");
+    }
+
+    public static string Companion(string config, string file) =>
+        Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(config))!);
+
+    private static bool Present(string path)
+    {
         try
         {
-            return ParseFile(text, path);
+            var attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new ConfigException($"expected a regular project file: {path}");
+            return true;
         }
-        catch (Exception ex) when (ex is YamlException or ConfigException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    private static string ReadYaml(string file) =>
+        new System.Text.UTF8Encoding(false, true).GetString(FileUtil.ReadStripped(file).Span);
+
+    public static RepoConfig LoadFile(string path, bool optional = false, bool skipCatalog = false)
+    {
+        try
+        {
+            var missing = optional && !Present(path);
+            var cfg = ParseFile(missing ? "" : ReadYaml(path), path, skipCatalog);
+            cfg.HasConfigFile = !missing;
+            return cfg;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or YamlException or ConfigException)
         {
             throw new ConfigException($"invalid config \"{path}\": {ex.Message}", ex);
         }
     }
 
-    public static RepoConfig ParseFile(string text, string path)
+    public static RepoConfig ParseFile(string text, string path, bool skipCatalog = false)
     {
         var cfg = Parse(text);
         cfg.Validate();
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        bool Discover(string name) => Path.GetFileName(folder) == ".tromba" && Present(Path.Combine(folder, name));
+        if (cfg.SuppressionsFile is null && Discover(SuppressionName)) cfg.SuppressionsFile = SuppressionName;
+        if (cfg.SuppressionsFile is { } rules)
+        {
+            try
+            {
+                var parsed = ParseSuppressions(ReadYaml(LicenseOverride.CatalogPath(path, rules)));
+                cfg.Suppressions = parsed.Suppressions;
+                cfg.Integrations.Trivy.Suppressions = parsed.Integrations.Trivy.Suppressions;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or ConfigException or YamlException)
+            {
+                throw new ConfigException($"suppressions_file '{rules}': {ex.Message}", ex);
+            }
+        }
+        if (cfg.Baseline is null && Discover(BaselineName))
+        {
+            cfg.Baseline = BaselineName;
+            cfg.AutomaticBaseline = true;
+        }
+        if (skipCatalog) return cfg;
+        if (cfg.Licenses.OverridesFile is null && Discover(CatalogName)) cfg.Licenses.OverridesFile = CatalogName;
         if (cfg.Licenses.OverridesFile is { } file)
         {
             try
             {
-                var catalogPath = LicenseOverride.CatalogPath(path, file);
-                var yaml = new System.Text.UTF8Encoding(false, true).GetString(FileUtil.ReadStripped(catalogPath).Span);
-                var root = YamlParser.Parse(yaml) ?? throw new ConfigException("empty catalog");
-                var reader = new Reader();
-                foreach (var (key, node) in reader.Map(root, "catalog"))
-                    if (key is not ("tiers" or "overrides")) throw reader.Unknown(node, "catalog", key);
-
-                var shared = ReadLicenses(reader, root);
-                new RepoConfig { Licenses = shared }.Validate();
-                var tiers = (shared.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase);
-                foreach (var t in cfg.Licenses.Tiers ?? []) tiers[t.Key.Trim()] = t.Value;
-                cfg.Licenses.Tiers = tiers.ToList();
-                cfg.Licenses.Overrides.AddRange(shared.Overrides.Select(o => o with { Catalog = file }));
+                cfg.ApplyCatalog(ReadYaml(LicenseOverride.CatalogPath(path, file)), file);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or ConfigException or YamlException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or ConfigException or YamlException)
             {
                 throw new ConfigException($"licenses.overrides_file '{file}': {ex.Message}", ex);
             }
         }
+        return cfg;
+    }
+
+    public void ApplyCatalog(string yaml, string file)
+    {
+        var root = YamlParser.Parse(yaml) ?? throw new ConfigException("empty catalog");
+        var reader = new Reader();
+        foreach (var (key, node) in reader.Map(root, "catalog"))
+            if (key is not ("tiers" or "overrides")) throw reader.Unknown(node, "catalog", key);
+        var shared = ReadLicenses(reader, root);
+        new RepoConfig { Licenses = shared }.Validate();
+        var tiers = (shared.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase);
+        foreach (var t in Licenses.Tiers ?? []) tiers[t.Key.Trim()] = t.Value;
+        Licenses.Tiers = tiers.ToList();
+        Licenses.Overrides.AddRange(shared.Overrides.Select(o => o with { Catalog = file }));
+    }
+
+    public static RepoConfig ParseSuppressions(string text)
+    {
+        var cfg = new RepoConfig();
+        var r = new Reader();
+        var root = YamlParser.Parse(text) ?? throw new ConfigException("empty suppression file");
+        foreach (var (key, value) in r.Map(root, ""))
+        {
+            if (key == "suppressions") cfg.Suppressions = ReadSuppressions(r, value);
+            else if (key == "trivy")
+            {
+                foreach (var (name, node) in r.Map(value, "trivy"))
+                {
+                    if (name != "suppressions") throw r.Unknown(node, "trivy", name);
+                    cfg.Integrations.Trivy.Suppressions = ReadManagedSuppressions(r, node, "trivy.suppressions");
+                }
+            }
+            else throw r.Unknown(value, "", key);
+        }
+        cfg.Validate();
         return cfg;
     }
 
@@ -290,7 +337,8 @@ public sealed class RepoConfig
                 case "baseline": cfg.Baseline = r.Str(value, key); break;
                 case "filters": cfg.Filters = ReadFilters(r, value); break;
                 case "policy": cfg.Policy = ReadPolicy(r, value); break;
-                case "suppressions": cfg.Suppressions = ReadSuppressions(r, value); break;
+                case "suppressions_file": cfg.SuppressionsFile = r.Str(value, key)?.Trim() ?? ""; break;
+                case "suppressions": throw new ConfigException("put suppressions in suppressions.yaml");
                 case "licenses": cfg.Licenses = ReadLicenses(r, value); break;
                 case "reachability": cfg.Reachability = ReadReachability(r, value); break;
                 case "health": cfg.Health = ReadHealth(r, value); break;
@@ -373,7 +421,7 @@ public sealed class RepoConfig
                         switch (tk)
                         {
                             case "required": ic.Trivy.Required = r.StrList(tv, "integrations.trivy.required"); break;
-                            case "suppressions": ic.Trivy.Suppressions = ReadManagedSuppressions(r, tv, "integrations.trivy.suppressions"); break;
+                            case "suppressions": throw new ConfigException("put trivy.suppressions in suppressions.yaml");
                             default: throw r.Unknown(tv, "integrations.trivy", tk);
                         }
                     }
@@ -672,47 +720,47 @@ public sealed class RepoConfig
             var cat = Norm(s.Category);
             if (cat is null || !Model.ManagedCategories.IsValid(cat))
             {
-                throw E($"integrations.trivy.suppressions[{i}].category \"{s.Category}\": expected secrets, iac, or containers");
+                throw E($"trivy.suppressions[{i}].category \"{s.Category}\": expected secrets, iac, or containers");
             }
 
             if (s.Rule.Trim().Length == 0)
             {
-                throw E($"integrations.trivy.suppressions[{i}].rule is required");
+                throw E($"trivy.suppressions[{i}].rule is required");
             }
 
             if (s.Target.Trim().Length == 0)
             {
-                throw E($"integrations.trivy.suppressions[{i}].target is required");
+                throw E($"trivy.suppressions[{i}].target is required");
             }
 
             if (s.Reason.Trim().Length == 0)
             {
-                throw E($"integrations.trivy.suppressions[{i}].reason is required");
+                throw E($"trivy.suppressions[{i}].reason is required");
             }
 
             if (s.Expires.Trim().Length == 0)
             {
-                throw E($"integrations.trivy.suppressions[{i}].expires is required (YYYY-MM-DD)");
+                throw E($"trivy.suppressions[{i}].expires is required (YYYY-MM-DD)");
             }
 
             if (!IsDate(s.Expires.Trim()))
             {
-                throw E($"integrations.trivy.suppressions[{i}].expires \"{s.Expires}\" must use YYYY-MM-DD format");
+                throw E($"trivy.suppressions[{i}].expires \"{s.Expires}\" must use YYYY-MM-DD format");
             }
 
             if (!string.IsNullOrWhiteSpace(s.Resource) && cat != Model.ManagedCategories.Iac)
             {
-                throw E($"integrations.trivy.suppressions[{i}].resource is only valid when category is iac");
+                throw E($"trivy.suppressions[{i}].resource is only valid when category is iac");
             }
 
             if (!string.IsNullOrWhiteSpace(s.Package) && cat != Model.ManagedCategories.Containers)
             {
-                throw E($"integrations.trivy.suppressions[{i}].package is only valid when category is containers");
+                throw E($"trivy.suppressions[{i}].package is only valid when category is containers");
             }
 
             if (Norm(s.Kind) is { } mk && mk is not ("risk-accepted" or "mitigated" or "not-affected" or "false-positive"))
             {
-                throw E($"invalid integrations.trivy.suppressions[{i}].kind \"{s.Kind}\" (expected risk-accepted, mitigated, not-affected, or false-positive)");
+                throw E($"invalid trivy.suppressions[{i}].kind \"{s.Kind}\" (expected risk-accepted, mitigated, not-affected, or false-positive)");
             }
         }
 
@@ -799,6 +847,7 @@ public sealed class RepoConfig
             }
         }
 
+        if (SuppressionsFile is { } rules) LicenseOverride.ValidatePath(rules);
         if (Licenses.OverridesFile is { } file) LicenseOverride.ValidatePath(file);
         for (var i = 0; i < Licenses.Overrides.Count; i++) Licenses.Overrides[i].Validate(i);
         var tierKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -74,7 +74,7 @@ public sealed class RestoreTests
     public async Task Config_allow_restore_enables_restore()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "allow_restore: true\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "allow_restore: true\n");
         var r = await Run(_ => throw new RestoreException("boom"), "scan", repo, "--source", Src, "--enrich", "none", "--format", "json", "--fail-on", "none");
         Assert.Single(r.Runner.Calls);
         Assert.DoesNotContain("not implemented", r.Stderr, StringComparison.Ordinal);

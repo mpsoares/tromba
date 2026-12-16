@@ -144,7 +144,7 @@ public sealed class OrgTests
     public async Task One_broken_repository_does_not_stop_the_others()
     {
         var (repos, adv, outDir) = Setup();
-        W(Path.Combine(repos, "beta", ".tromba.yaml"), "fail_on: [\n");
+        W(Path.Combine(repos, "beta", ".tromba/config.yaml"), "fail_on: [\n");
         var r = await Org(repos, adv, outDir);
         Assert.Equal(2, r.ExitCode);
         Assert.Contains("beta: error:", r.Stderr, StringComparison.Ordinal);

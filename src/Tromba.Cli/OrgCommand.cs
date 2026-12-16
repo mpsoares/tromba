@@ -39,7 +39,7 @@ internal static class OrgCommand
           -h, --help           Show this help
 
         Scan options (--source, --fail-on, --prod-only, --health, --licenses, --trivy secrets,iac, --cache-dir, ...)
-        apply to every repository; each repository's own .tromba.yaml is honoured as in 'tromba scan'.
+        apply to every repository; each repository's own .tromba/config.yaml is honoured as in 'tromba scan'.
         --cache-dir is recommended: repositories share most advisories. Report output options, --baseline, and
         container image flags (--trivy containers, --image, --image-tar) are not accepted.
 
@@ -148,7 +148,9 @@ internal static class OrgCommand
             summary = await OrgRunner.RunAsync(repos, Path.GetFullPath(outDir), async (repo, baseline, c) =>
             {
                 var opts = ArgParser.Parse(ScanArgs(repo.Path)).Options;
-                if (baseline is not null) opts.Baseline = baseline;
+                // Organization history owns comparisons, including a first run with no previous report.
+                opts.ExplicitFlags.Add("--baseline");
+                if (baseline is not null && !opts.ExplicitFlags.Contains("--no-baseline")) opts.Baseline = baseline;
                 var outcome = await ScanPipeline.ExecuteAsync(opts, deps, m => { if (verbose) Progress($"[verbose] {repo.Name}: {m}"); }, c).ConfigureAwait(false);
                 foreach (var w in outcome.Warnings) Progress($"{repo.Name}: warning: {w}");
                 foreach (var e in outcome.Report.OperationalErrors) Progress($"{repo.Name}: warning: [{e.Code}] {e.Scope}: {e.Message}");

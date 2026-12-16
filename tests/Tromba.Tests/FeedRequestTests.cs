@@ -30,7 +30,7 @@ public sealed partial class FeedTests
             "DEF":{"type":"Transitive","resolved":"1.0.3","dependencies":{"GHI":"2.1.0"}},
             "GHI":{"type":"Transitive","resolved":"2.1.0"},"OK":{"type":"Transitive","resolved":"1.0.0"}}
             """);
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(dir), """
             licenses:
               overrides:
                 - package: "nuget:DEF"
@@ -116,7 +116,7 @@ public sealed partial class FeedTests
             "node_modules/abc":{"version":"1.0.0","dependencies":{"child":"1.1.0"}},
             "node_modules/child":{"version":"1.1.0","license":"ISC"}}}
             """);
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(dir), """
             licenses:
               overrides:
                 - package: "npm:child"

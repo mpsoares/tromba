@@ -58,7 +58,7 @@ public sealed class ConfigForm
         new() { Id = "reachability-symbols", Label = "Reachability symbols", Section = "Scan", Kind = FieldKind.Text, Flag = "--reachability-symbols", ConfigKey = ["reachability", "symbols"], Read = o => o.ReachabilitySymbols ?? "", Hint = "JSON: advisory id -> vulnerable symbols" },
         new() { Id = "health", Label = "Package health", Section = "Scan", Kind = FieldKind.Text, Flag = "--health", ConfigKey = ["health", "checks"], IsList = true, Read = o => L(o.Health), Hint = "all, or malicious, deprecated, unlisted, abandoned, typosquat" },
         new() { Id = "timeout", Label = "Timeout (s)", Section = "Scan", Kind = FieldKind.Text, Flag = "--timeout", ConfigKey = ["timeout"], Read = o => o.TimeoutSeconds.ToString(CultureInfo.InvariantCulture) },
-        new() { Id = "config", Label = "Config path", Section = "Scan", Kind = FieldKind.Text, Flag = "--config", Read = o => o.ConfigPath ?? "", Hint = "empty: discover tromba.yaml / .tromba.yaml" },
+        new() { Id = "config", Label = "Config path", Section = "Scan", Kind = FieldKind.Text, Flag = "--config", Read = o => o.ConfigPath ?? "", Hint = "empty: discover .tromba/config.yaml" },
         new() { Id = CacheDir, Label = "Cache dir", Section = "Scan", Kind = FieldKind.Text, Flag = "--cache-dir", Read = o => o.CacheEnabled ? o.CacheDir! : "", Hint = "empty: caching off" },
         new() { Id = "cache-ttl", Label = "Cache TTL", Section = "Scan", Kind = FieldKind.Text, Flag = "--cache-ttl", Read = o => GoDuration.Format(o.CacheTtl) },
 
@@ -183,6 +183,7 @@ public sealed class ConfigForm
         }
 
         var args = new List<string> { "scan", target };
+        args.AddRange(_explicitFlags.Where(f => f is "--no-config" or "--no-baseline" or "--no-license-overrides"));
         foreach (var f in Fields.Where(f => f.Kind is FieldKind.Text or FieldKind.Choice && f.Flag is not null && f.Id != CacheDir))
         {
             var v = this[f.Id].Trim();
@@ -260,7 +261,7 @@ public sealed class ConfigForm
         return parserMessage;
     }
 
-    /// <summary>Use the explicit path, the current target's config or a new <c>.tromba.yaml</c> in the target folder.</summary>
+    /// <summary>Use the explicit path, the current target's config or a new <c>.tromba/config.yaml</c> in the target folder.</summary>
     public string ResolveSavePath()
     {
         var target = this[Target].Trim();
@@ -276,7 +277,7 @@ public sealed class ConfigForm
             root = Path.GetDirectoryName(root) ?? root;
         }
 
-        return Path.Combine(root, RepoConfig.DotFileName);
+        return Path.Combine(root, RepoConfig.FileName);
     }
 
     // Moving to another target must not carry over implicit settings from the previous repository.
@@ -285,8 +286,8 @@ public sealed class ConfigForm
         if (!_repositoryChanged) return;
         var o = ReadOptions(refreshing: true);
         ScanPipeline.ApplyCacheEnvironment(o, _env);
-        var located = RepoConfig.Locate(o.Target, o.ConfigPath);
-        if (located.Path is { } path && File.Exists(path)) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
+        var located = RepoConfig.Locate(o.Target, o.ConfigPath, o.ExplicitFlags.Contains("--no-config"));
+        if (located.Path is { } path && (located.Optional || File.Exists(path))) ConfigMerger.Apply(o, located.Load(), path);
         ApplyDisplayDefaults(o, _env);
         LoadedConfigPath = located.Path;
         foreach (var field in Fields.Where(f => f.Kind != FieldKind.Button && !Applies(f)))
@@ -302,6 +303,7 @@ public sealed class ConfigForm
         var ed = YamlEditor.Load(dest);
         foreach (var f in Fields.Where(f => f.ConfigKey is not null))
         {
+            if (f.Id == "baseline" && !Applies(f)) continue;
             var raw = this[f.Id].Trim();
             switch (f.Kind)
             {
@@ -354,11 +356,10 @@ public sealed class ConfigForm
         ScanPipeline.ApplyCacheEnvironment(o, env);
         try
         {
-            var located = RepoConfig.Locate(o.Target, o.ConfigPath);
-            warnings.AddRange(located.Warnings);
+            var located = RepoConfig.Locate(o.Target, o.ConfigPath, o.ExplicitFlags.Contains("--no-config"));
             if (located.Path is not null)
             {
-                warnings.AddRange(ConfigMerger.Apply(o, RepoConfig.LoadFile(located.Path), located.Path));
+                warnings.AddRange(ConfigMerger.Apply(o, located.Load(), located.Path));
                 loaded = Path.GetFullPath(located.Path);
             }
         }

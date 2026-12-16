@@ -27,21 +27,21 @@ Packages with no license metadata that share a vendor prefix or npm scope and th
 
 Every line is commented out. Review the terms and replace placeholders before copying individual entries. The command keeps the normal policy exit code. Use `--emit` for additional reports. Suggestions replace the main output format.
 
-For a single package, press `o` in the TUI Licenses tab. Use Tab to move between fields. Enter previews the exact package version, project count, tier and policy impact. Press Enter again to save to the repository config and rescan. Esc returns to editing, then cancels. Edit broad rules and tier mappings through a reviewed YAML change.
+For a single package, press `o` in the TUI Licenses tab. Use Tab to move between fields. Enter previews the exact package version, project count, tier and policy impact. Press Enter again to save to the selected catalog (default `.tromba/licenses.yaml`) and rescan. Esc returns to editing, then cancels. Edit broad rules and tier mappings through a reviewed YAML change.
 
 ### Example with a local catalog
 
-Use this pattern in `.tromba.yaml` after verifying the relevant packages and terms. The identifiers and evidence below are illustrative.
+Use this pattern in `.tromba/config.yaml` after verifying the relevant packages and terms. The identifiers and evidence below are illustrative.
 
 ~~~yaml
 licenses:
   enabled: true
   fail_on: [strong-copyleft, unknown, proprietary]
   allow_licenses: [LicenseRef-DevExpress-Commercial, LicenseRef-Acme-Internal]
-  overrides_file: .tromba/license-catalog.yaml
+  # overrides_file: custom-catalog.yaml
 ~~~
 
-Commit the catalog alongside the config. Only `tiers` and `overrides` are permitted in this file. For a single-file setup, nest both keys under `licenses` and omit `overrides_file`. The path must stay under the config directory. Tromba rejects links, parent traversal, absolute paths and URLs. Missing or invalid catalogs stop the scan.
+Save the reviewed catalog below as `.tromba/licenses.yaml`. Tromba loads it even without `config.yaml`. Keep generated suggestions in a separate file such as `licenses.suggested.yaml` and copy only reviewed entries. Only `tiers` and `overrides` are permitted in this file. For a single-file setup, nest both keys under `licenses` and omit `overrides_file`. The path must stay under the config directory. Tromba rejects links, parent traversal, absolute paths and URLs. Missing or invalid catalogs stop the scan.
 
 ~~~yaml
 tiers:

@@ -10,7 +10,10 @@ public sealed class ScanOptions
     /// <summary>Flags given explicitly on the command line (config values never override these).</summary>
     public HashSet<string> ExplicitFlags { get; } = new(StringComparer.Ordinal);
     /// <summary>--config path (explicit); after resolution, the config actually loaded.</summary>
+    public string? ProjectAnchor { get; set; }
+    public string? SuppressionsFile { get; set; }
     public string? ConfigPath { get; set; }
+    public bool AutomaticBaseline { get; set; }
     public string? Baseline { get; set; }
     public bool FailOnNewOnly { get; set; }
     /// <summary>Time-bounded suppressions from the repository config.</summary>
@@ -47,7 +50,7 @@ public sealed class ScanOptions
     public string? TrivyPath { get; set; }
     /// <summary>Categories required by repository config (integrations.trivy.required); validates selection, never grants execution.</summary>
     public List<string> RequiredTrivy { get; set; } = [];
-    /// <summary>Typed managed suppressions from integrations.trivy.suppressions.</summary>
+    /// <summary>Typed managed suppressions from trivy.suppressions in suppressions.yaml.</summary>
     public List<Config.ManagedSuppressionRule> ManagedSuppressions { get; set; } = [];
     /// <summary>False for non-assessment commands like fix so integrations.trivy.required never blocks native fix workflows.</summary>
     public bool EnforceRequiredManaged { get; set; } = true;
@@ -128,6 +131,9 @@ public sealed class ScanOptions
         MinCoverage = MinCoverage,
         FilterAffectsPolicy = FilterAffectsPolicy,
         Baseline = Baseline,
+        AutomaticBaseline = AutomaticBaseline,
+        SuppressionsFile = ProjectAnchor is not null && SuppressionsFile is { } rules ? Tromba.Config.RepoConfig.Companion(ProjectAnchor, rules) : null,
+        LicenseCatalog = ProjectAnchor is not null && LicenseConfig?.OverridesFile is { } catalog ? Tromba.Config.RepoConfig.Companion(ProjectAnchor, catalog) : null,
         FailOnNewOnly = FailOnNewOnly,
         Licenses = Licenses,
         FailOnLicense = FailOnLicense.Count > 0 ? [.. FailOnLicense] : null,

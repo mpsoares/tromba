@@ -85,7 +85,7 @@ public sealed partial class TuiTests
     public void Config_is_prepopulated_from_flags_and_repository_config_with_tui_defaults()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             # team config
             filters:
               min_severity: medium
@@ -104,7 +104,7 @@ public sealed partial class TuiTests
         Assert.Equal("package", form["group-by"]); // TUI default grouping
         Assert.Equal(Src, form["source"]);
         Assert.Equal("", form[ConfigForm.CacheDir]); // --no-cache
-        Assert.Equal(Path.Combine(Path.GetFullPath(repo), "tromba.yaml"), form.LoadedConfigPath);
+        Assert.Equal(TestSupport.ProjectFile(Path.GetFullPath(repo)), form.LoadedConfigPath);
         Assert.Empty(form.Modified);
     }
 
@@ -303,7 +303,7 @@ public sealed partial class TuiTests
     public async Task Suppression_form_persists_with_comments_and_hides_the_finding()
     {
         var repo = CleanRepo();
-        var cfgPath = Path.Combine(repo, ".tromba.yaml");
+        var cfgPath = TestSupport.ProjectFile(repo);
         File.WriteAllText(cfgPath, "# keep me\npolicy:\n  fail_on: high # inline\n");
         var app = await Scanned(repo, "--source", Src, "--enrich", "none");
         app.HandleKey(C('g')); // finding view
@@ -336,7 +336,7 @@ public sealed partial class TuiTests
         Assert.Equal(("CVE-2021-23337", "Applied", 1), (decision.Id, decision.Status, decision.Matches.Count));
         var yaml = File.ReadAllText(cfgPath);
         Assert.StartsWith("# keep me\npolicy:\n  fail_on: high # inline\n", yaml, StringComparison.Ordinal);
-        var rule = Assert.Single(RepoConfig.Parse(yaml).Suppressions);
+        var rule = Assert.Single(RepoConfig.ParseSuppressions(File.ReadAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"))).Suppressions);
         Assert.Equal(("CVE-2021-23337", "npm:lodash", "not reachable", "2026-02-02"), (rule.Id, rule.Package, rule.Reason, rule.Expires));
 
         // A rescan honours the persisted suppression.
@@ -351,7 +351,7 @@ public sealed partial class TuiTests
     public void Save_config_asks_first_and_preserves_comments()
     {
         var repo = CleanRepo();
-        var cfgPath = Path.Combine(repo, "tromba.yaml");
+        var cfgPath = TestSupport.ProjectFile(repo);
         File.WriteAllText(cfgPath, "# header comment\nfilters:\n  prod_only: false # why\n");
         var app = App(repo, "--source", Src);
         Focus(app, "prod-only");
@@ -380,7 +380,7 @@ public sealed partial class TuiTests
         var app = App(repo, "--source", Src);
         app.HandleKey(K(ConsoleKey.S, '\u0013', ConsoleModifiers.Control));
         app.HandleKey(C('n'));
-        Assert.False(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.False(File.Exists(TestSupport.ProjectFile(repo)));
         Assert.Equal("Save cancelled", app.ConfigNotice);
     }
 
@@ -397,7 +397,7 @@ public sealed partial class TuiTests
         Assert.True(app.ConfirmSave);
         app.HandleKey(K(ConsoleKey.Enter, '\r'));
         Assert.Null(app.ConfigError);
-        Assert.True(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.True(File.Exists(TestSupport.ProjectFile(repo)));
         Assert.StartsWith("Saved configuration to", app.ConfigNotice, StringComparison.Ordinal);
     }
 

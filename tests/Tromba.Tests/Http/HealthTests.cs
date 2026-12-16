@@ -200,10 +200,10 @@ public sealed class HealthTests
         Assert.Equal(2, (await TestSupport.RunCli("scan", ".", "--health", "abandoned", "--abandoned-after", "0")).ExitCode);
 
         var repo = Repo();
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "health:\n  fail_on: [typosquat]\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "health:\n  fail_on: [typosquat]\n");
         var (r, _) = await Run(Registry(), "scan", repo, "--source", "local:" + Path.Combine(repo, "adv"), "--fail-on", "none", "--format", "json");
         Assert.Equal(1, r.ExitCode);
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "health:\n  checks: [nope]\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "health:\n  checks: [nope]\n");
         Assert.Equal(2, (await Run(Registry(), "scan", repo, "--source", "local:" + Path.Combine(repo, "adv"))).R.ExitCode);
     }
 

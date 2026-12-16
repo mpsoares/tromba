@@ -19,7 +19,10 @@ public static class ConfigMerger
         static string Lower(string s) => s.Trim().ToLowerInvariant();
         string Rel(string p) => Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(baseDir, p));
 
-        o.ConfigPath = cfgPath;
+        o.ProjectAnchor = cfgPath;
+        o.SuppressionsFile = cfg.SuppressionsFile;
+        o.ConfigPath = cfg.HasConfigFile ? cfgPath : null;
+        if (Set("--no-license-overrides")) cfg.Licenses.Overrides.Clear();
         if (!Set("--ecosystem") && !string.IsNullOrWhiteSpace(cfg.Ecosystem))
         {
             o.Ecosystem = Lower(cfg.Ecosystem);
@@ -74,9 +77,10 @@ public static class ConfigMerger
             o.TimeoutSeconds = t;
         }
 
-        if (!Set("--baseline") && !string.IsNullOrWhiteSpace(cfg.Baseline))
+        if (!Set("--baseline", "--no-baseline") && o.Baseline is null && !string.IsNullOrWhiteSpace(cfg.Baseline))
         {
             o.Baseline = Rel(cfg.Baseline.Trim());
+            o.AutomaticBaseline = cfg.AutomaticBaseline;
         }
 
         var reach = cfg.Reachability;

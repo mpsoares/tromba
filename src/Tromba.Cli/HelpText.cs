@@ -15,7 +15,7 @@ internal static class HelpText
           tromba org <repos-dir | repos-file> --output-dir <dir> [scan options]
                                              scan many repositories: aggregate index.html, history trend,
                                              per-repo new/resolved (see 'tromba org --help')
-          tromba init [target] [-o <file>] [-f|--force]   (write a commented tromba.yaml template)
+          tromba init [target] [-o <file>] [-f|--force]   (write a commented .tromba/config.yaml template)
           tromba why <package[@version]> [target] [options]
                                              show every dependency path introducing a package (zero network;
                                              see 'tromba why --help')
@@ -143,11 +143,11 @@ internal static class HelpText
           --fail-on-health <checks>    Signal kinds that fail the policy (enables those checks).
 
         CONFIGURATION
-          --config <file>              Explicit config. Otherwise tromba.yaml, then .tromba.yaml, is searched from the
-                                       target upward (stops at the repository root). CLI flags override config values.
-                                       Config adds time-bounded suppressions, license tier overrides and package exceptions
-                                       (licenses.allow, optional expires).
-                                       Schema: schemas/config.v1.schema.json.
+          --config <file>              Explicit settings. Otherwise use the nearest .tromba/ up to the Git root.
+                                       Optional files: config.yaml, licenses.yaml, suppressions.yaml, baseline.json.
+          --no-config                  Skip all project files. Explicit CLI options still apply.
+          --no-baseline                Skip configured and automatic baseline comparison.
+          --no-license-overrides       Skip the license catalog and inline metadata overrides.
 
         EXIT CODES
           0  assessment complete and policy passed

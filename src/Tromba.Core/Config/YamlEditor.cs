@@ -27,6 +27,30 @@ public sealed class YamlEditor
             ? FromText(new System.Text.UTF8Encoding(false, true).GetString(FileUtil.ReadStripped(path).Span))
             : FromText(RepoConfig.SchemaHeader + "\n# tromba repository configuration\n# CLI flags always override settings defined here.\n");
 
+    public static YamlEditor LoadCompanion(string path, string kind) => File.Exists(path) ? Load(path)
+        : FromText($"# yaml-language-server: $schema=https://raw.githubusercontent.com/mpsoares/tromba/main/schemas/{kind}.v1.schema.json\n");
+
+    private void Write(string path)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        RepoConfig.CheckFolder(folder);
+        if (Path.GetFileName(folder) == ".tromba") Directory.CreateDirectory(folder);
+        AtomicFile.WriteText(path, ToString());
+    }
+
+    public RepoConfig SaveSuppressions(string path)
+    {
+        var cfg = RepoConfig.ParseSuppressions(ToString());
+        Write(path);
+        return cfg;
+    }
+
+    public void SaveCatalog(string path)
+    {
+        new RepoConfig().ApplyCatalog(ToString(), Path.GetFileName(path));
+        Write(path);
+    }
+
     public override string ToString() => string.Join(_newline, _lines) + _newline;
 
     /// <summary>Validate the edited document and write it atomically (UTF-8, no BOM).</summary>
@@ -34,7 +58,7 @@ public sealed class YamlEditor
     {
         var text = ToString();
         var cfg = RepoConfig.ParseFile(text, path);
-        AtomicFile.WriteText(path, text);
+        Write(path);
         return cfg;
     }
 
@@ -126,18 +150,18 @@ public sealed class YamlEditor
         return this;
     }
 
-    public YamlEditor AppendLicenseOverride(LicenseOverride rule)
+    public YamlEditor AppendLicenseOverride(LicenseOverride rule, bool catalog = false)
     {
         rule.Validate(0);
         var root = YamlParser.Parse(ToString()) as YamlMapping;
         if (root?.Flow == true) throw new ConfigException("config must be a block mapping");
-        if (root?["licenses"] is not YamlMapping { Flow: false } licenses || licenses["overrides"] is null)
+        if (catalog ? root?["overrides"] is null : root?["licenses"] is not YamlMapping { Flow: false } licenses || licenses["overrides"] is null)
         {
-            Set(["licenses", "overrides"], Array.Empty<string>());
+            Set(catalog ? ["overrides"] : ["licenses", "overrides"], Array.Empty<string>());
             root = YamlParser.Parse(ToString()) as YamlMapping;
         }
 
-        var map = (YamlMapping)root!["licenses"]!;
+        var map = catalog ? root! : (YamlMapping)root!["licenses"]!;
         var key = map.Entries.First(e => e.Key.Value == "overrides").Key;
         int line, indent;
         switch (map["overrides"])

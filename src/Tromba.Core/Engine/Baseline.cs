@@ -33,6 +33,34 @@ public sealed record BaselineData(List<BaselineFinding> Findings, List<BaselineM
 
 public static class Baseline
 {
+    // A conventional snapshot can be unrelated to a nested scan. Explicit baselines
+    // retain cross-checkout support and the existing full-report validation.
+    public sealed record Scope(string Target, HashSet<(string Ecosystem, string Project, string Status)> Projects)
+    {
+        public bool Matches(string target, CoverageSummary coverage) =>
+            Path.TrimEndingDirectorySeparator(Target).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(target)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            && Projects.SetEquals(coverage.Items.Select(i => (i.Ecosystem, i.ProjectPath, i.Status)));
+    }
+
+    public static BaselineData LoadForScan(string path, bool automatic, out Scope? scope)
+    {
+        Scope? captured = null;
+        var data = LoadFull(path, automatic ? Capture : null);
+        scope = captured;
+        return data;
+
+        void Capture(JsonElement root)
+        {
+            var target = JsonUtil.Str(root.GetProperty("metadata"), "targetPath");
+            if (target.Length == 0 || !JsonUtil.TryObject(root, "coverage", out var coverage)
+                || !coverage.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+                throw new BaselineException($"automatic baseline \"{path}\" lacks target or project coverage");
+            captured = new(target, items.EnumerateArray().Select(i =>
+                (JsonUtil.Str(i, "ecosystem"), JsonUtil.Str(i, "projectPath"), JsonUtil.Str(i, "status"))).ToHashSet());
+        }
+    }
+
     public static List<BaselineFinding> Load(string path) => LoadFull(path).Findings;
 
     public static BaselineData LoadFull(string path) => LoadFull(path, null);

@@ -138,12 +138,11 @@ public static class ScanPipeline
         RepoConfig.Located located;
         try
         {
-            located = RepoConfig.Locate(opts.Target, opts.ConfigPath);
-            warnings.AddRange(located.Warnings);
+            located = RepoConfig.Locate(opts.Target, opts.ConfigPath, opts.ExplicitFlags.Contains("--no-config"));
             if (located.Path is not null)
             {
-                warnings.AddRange(ConfigMerger.Apply(opts, RepoConfig.LoadFile(located.Path), located.Path));
-                verbose($"loaded repository config from {located.Path}");
+                warnings.AddRange(ConfigMerger.Apply(opts, located.Load(opts.ExplicitFlags.Contains("--no-license-overrides")), located.Path));
+                verbose($"project settings anchored at {located.Path}");
             }
             else
             {
@@ -182,11 +181,12 @@ public static class ScanPipeline
         }
 
         BaselineData? baselineData = null;
+        Baseline.Scope? automaticScope = null;
         if (opts.Baseline is not null)
         {
             try
             {
-                baselineData = Baseline.LoadFull(opts.Baseline);
+                baselineData = Baseline.LoadForScan(opts.Baseline, opts.AutomaticBaseline, out automaticScope);
                 verbose($"loaded baseline report from {opts.Baseline} ({baselineData.Findings.Count} native baseline findings)");
             }
             catch (BaselineException ex)
@@ -332,6 +332,17 @@ public static class ScanPipeline
             return new ScanOutcome { Report = report, FatalError = ex.Message, Warnings = warnings };
         }
 
+        if (automaticScope is not null && !automaticScope.Matches(opts.Target, disc.Coverage))
+        {
+            var message = $"Automatic baseline '{opts.Baseline}' has a different target or project scope. Pass --baseline explicitly or use --no-baseline.";
+            if (opts.FailOnNewOnly) return Fatal("BASELINE_ERROR", opts.Baseline, message);
+            warnings.Add(message + " Skipped comparison.");
+            baselineData = null;
+            opts.Baseline = null;
+            opts.AutomaticBaseline = false;
+            report.Metadata.EffectiveOptions.Baseline = null;
+            report.Metadata.EffectiveOptions.AutomaticBaseline = false;
+        }
         report.Metadata.AssessedFiles = disc.AssessedFiles;
         report.Metadata.SourceRevision = SourceRevision(displayTarget, deps.GetEnvironmentVariable);
         report.Metadata.AssessmentId = ReportViews.Identity(report.Metadata);

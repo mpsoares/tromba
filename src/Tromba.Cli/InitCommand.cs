@@ -4,17 +4,17 @@ using Tromba.Model;
 
 namespace Tromba.Cli;
 
-/// <summary><c>tromba init [target] [--output path] [--force]</c>: scaffold a validated, commented .tromba.yaml.</summary>
+/// <summary><c>tromba init [target] [--output path] [--force]</c>: scaffold a validated, commented .tromba/config.yaml.</summary>
 internal static class InitCommand
 {
     public const string Help = """
-        tromba init - scaffold a repository .tromba.yaml configuration file
+        tromba init - scaffold a repository .tromba/config.yaml configuration file
 
         USAGE
           tromba init [target] [--output <path>] [--force]
 
         OPTIONS
-          -o, --output <path>   Destination (default: <target>/.tromba.yaml)
+          -o, --output <path>   Destination (default: <target>/.tromba/config.yaml)
           -f, --force           Overwrite an existing file
 
         """;
@@ -76,7 +76,7 @@ internal static class InitCommand
             return await Fail(stderr, $"target \"{target}\" is not accessible").ConfigureAwait(false);
         }
 
-        var outPath = Path.GetFullPath(output ?? Path.Combine(root, RepoConfig.DotFileName));
+        var outPath = Path.GetFullPath(output ?? Path.Combine(root, RepoConfig.FileName));
         if (!force && File.Exists(outPath))
         {
             return await Fail(stderr, $"config file \"{outPath}\" already exists (pass --force to overwrite)").ConfigureAwait(false);
@@ -88,6 +88,12 @@ internal static class InitCommand
         {
             // Validate before touching the destination so a bad template can never replace a good file.
             RepoConfig.Parse(text).Validate();
+            if (output is null)
+            {
+                var folder = Path.GetDirectoryName(outPath)!;
+                RepoConfig.CheckFolder(folder);
+                Directory.CreateDirectory(folder);
+            }
             AtomicFile.WriteText(outPath, text);
         }
         catch (Exception ex) when (ex is ConfigException or YamlException or IOException or UnauthorizedAccessException)
