@@ -6,10 +6,11 @@ namespace Tromba.Cli.Tui;
 
 public sealed partial class TuiApp
 {
-    private static readonly string[] CurateFields = ["License ID", "Reason", "Author", "Reference", "Review by YYYY-MM-DD", "Expires YYYY-MM-DD"];
+    private static readonly string[] CurateFields = ["Package", "Version", "License ID", "Reason", "Author", "Reference", "Review by YYYY-MM-DD", "Expires YYYY-MM-DD"];
     private readonly string[] _curateValues = new string[CurateFields.Length];
     private int _curateFocus;
     private LicenseInventoryItem? _curateItem;
+    private LicensesCommand.SuggestedOverride? _curateSuggestion;
     private string? _curateError;
     private int _curateScroll;
     private sealed record Preview(string Settings, string Text, string Mode, string Verdict, string Impact);
@@ -25,7 +26,11 @@ public sealed partial class TuiApp
         }
         _curateItem = item;
         Array.Fill(_curateValues, "");
-        _curateFocus = 0;
+        // Prefill the suggested rule (vendor prefix + major.minor family, as --suggest-overrides groups it); edit to narrow.
+        _curateSuggestion = LicensesCommand.SuggestOverrides(UnresolvedLicenses()).First(r => r.Members.Contains(item));
+        _curateValues[0] = _curateSuggestion.Package;
+        _curateValues[1] = _curateSuggestion.Version;
+        _curateFocus = 2;
         _curateError = null;
         _preview = null;
         _editing = null;
@@ -74,11 +79,9 @@ public sealed partial class TuiApp
         string? Value(int i) => _curateValues[i].Trim() is { Length: > 0 } v ? v : null;
         try
         {
-            var rule = new LicenseOverride($"{item.Ecosystem}:{item.Name}", Value(0) ?? "", Value(1) ?? "", item.ResolvedVersion,
+            var rule = new LicenseOverride(Value(0) ?? $"{item.Ecosystem}:{item.Name}", Value(2) ?? "", Value(3) ?? "", Value(1) ?? item.ResolvedVersion,
                 item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) ? "unknown-only" : "always",
-                Value(2), Value(3), Value(4), Value(5));
-            if (item.Name.IndexOfAny(['*', '?']) >= 0 || item.ResolvedVersion.Contains('*', StringComparison.Ordinal))
-                throw new ConfigException("Select an exact package and version.");
+                Value(4), Value(5), Value(6), Value(7));
             var anchor = ProjectAnchor();
             var previous = ReloadForEdit(path, true).Licenses;
             var editor = YamlEditor.LoadCompanion(path, "licenses");
@@ -89,28 +92,34 @@ public sealed partial class TuiApp
             var opts = ProfileOptions();
             ConfigMerger.Apply(opts, config, anchor);
             if (!opts.Licenses) throw new ConfigException("License scanning is disabled. Rescan before curating.");
-            // Replay the detected license with the active CLI policy, without mutating live occurrences.
-            var single = new PackageOccurrence
+            // Replay detected licenses of every unresolved package with the active CLI policy, without mutating live occurrences.
+            var candidates = UnresolvedLicenses();
+            var replay = candidates.Select(p => new PackageOccurrence
             {
-                Name = item.Name, Ecosystem = item.Ecosystem, ResolvedVersion = item.ResolvedVersion,
-                RawLicense = item.License, IsDev = item.IsDev, DependencyContext = item.Relationship,
+                Name = p.Name, Ecosystem = p.Ecosystem, ResolvedVersion = p.ResolvedVersion,
+                RawLicense = p.License, IsDev = p.IsDev, DependencyContext = p.Relationship,
                 ProjectPath = "", InventoryPath = "", Context = "",
-            };
+            }).ToList();
             var now = _clock();
-            LicenseSummary Evaluate(LicenseConfig cfg) => LicenseInventory.Build([single], opts.FailOnLicense,
+            LicenseSummary Evaluate(LicenseConfig cfg) => LicenseInventory.Build(replay, opts.FailOnLicense,
                 opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly), cfg, opts.DenyLicenses, opts.AllowLicenses, now);
-            var before = Evaluate(previous).PolicyViolations is { Count: > 0 };
+            static bool Same(LicenseInventoryItem a, LicenseInventoryItem b) =>
+                a.Ecosystem == b.Ecosystem && a.Name == b.Name && a.ResolvedVersion == b.ResolvedVersion;
+            var before = Evaluate(previous);
             var result = Evaluate(config.Licenses);
-            var updated = result.Packages.Single();
+            var updated = result.Packages.Single(p => Same(p, item));
             if (updated.Curation?.Status != "curated" || updated.License != rule.License)
-                throw new ConfigException($"Rule cannot apply ({updated.Curation?.Status}). Review existing rules and dates.");
-            var violation = result.PolicyViolations?.FirstOrDefault();
-            var verdict = violation?.Reason
+                throw new ConfigException($"Rule cannot apply to {item.Name} {item.ResolvedVersion} ({updated.Curation?.Status}). Review the package, version and dates.");
+            var covered = result.Packages.Where(p => p.Curation?.Status == "curated" && p.License == rule.License
+                && before.Packages.Single(b => Same(b, p)).Curation?.Status != "curated").ToList();
+            var violations = result.PolicyViolations?.Where(v => covered.Any(p => p.Ecosystem == v.Ecosystem && p.Name == v.Package && p.ResolvedVersion == v.ResolvedVersion)).ToList() ?? [];
+            var verdict = violations.FirstOrDefault()?.Reason
                 ?? (updated.Allowed ? "excepted" : updated.PolicyExcluded ? "excluded" :
                     opts.FailOnLicense.Count + opts.DenyLicenses.Count == 0 ? "informational" : "compliant");
-            var projects = item.Projects?.Count ?? 0;
-            var preview = new Preview(settings, text, rule.When, violation is null ? verdict : "BLOCK",
-                $"1 package in {projects} {(projects == 1 ? "project" : "projects")} | {updated.Tier} | {(before ? "violation" : "no violation")} -> {verdict}");
+            var blockedBefore = before.PolicyViolations?.Any(v => v.Ecosystem == item.Ecosystem && v.Package == item.Name && v.ResolvedVersion == item.ResolvedVersion) == true;
+            var projects = candidates.Where(p => covered.Any(c => Same(c, p))).SelectMany(p => p.Projects ?? []).Distinct(StringComparer.Ordinal).Count();
+            var preview = new Preview(settings, text, rule.When, violations.Count > 0 ? "BLOCK" : verdict,
+                $"{covered.Count} {(covered.Count == 1 ? "package" : "packages")} in {projects} {(projects == 1 ? "project" : "projects")} | {updated.Tier} | {(blockedBefore ? "violation" : "no violation")} -> {verdict}");
             if (_preview is null)
             {
                 _curateError = null;
@@ -141,10 +150,11 @@ public sealed partial class TuiApp
             body.Add("Policy " + (preview.Verdict == "BLOCK" ? _theme.Error(preview.Verdict) : _theme.Bold(preview.Verdict)));
             var lines = new List<string>();
             Wrap(_theme.Bold(package), width, lines);
-            Wrap("License: " + S(_curateValues[0]), width, lines);
+            Wrap("Rule: " + S(_curateValues[0]) + " " + S(_curateValues[1]), width, lines);
+            Wrap("License: " + S(_curateValues[2]), width, lines);
             Wrap(S(preview.Impact), width, lines);
             Wrap("Catalog: " + S(CatalogPath()), width, lines);
-            for (var i = 1; i < CurateFields.Length; ++i)
+            for (var i = 3; i < CurateFields.Length; ++i)
                 if (!string.IsNullOrWhiteSpace(_curateValues[i]))
                     Wrap(CurateFields[i] + ": " + S(_curateValues[i]), width, lines);
             _viewportRows = bodyHeight - body.Count;
@@ -158,8 +168,10 @@ public sealed partial class TuiApp
         body.Add(_theme.Bold("  " + package));
         body.Add("  Catalog: " + PathTail(CatalogPath(), width - 10));
         if (bodyHeight >= 9) body.Add(item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
-            ? "  Exact version only. License ID and reason required."
-            : "  Verified override (always). Also provide author and reference.");
+            ? _curateSuggestion is { Members.Count: > 1 } family
+                ? $"  Suggested rule covers {family.Members.Count} unresolved packages. Narrow Package/Version to limit it."
+                : "  License ID and reason required."
+            : "  Verified override (always): exact version. Also provide author and reference.");
         var firstField = body.Count;
         for (var i = 0; i < CurateFields.Length; ++i)
         {
@@ -170,4 +182,7 @@ public sealed partial class TuiApp
         KeepFocusedField(body, firstField, _curateFocus, bodyHeight);
         return _curateError is null ? "" : _theme.Error(S(_curateError));
     }
+
+    private List<LicenseInventoryItem> UnresolvedLicenses() =>
+        Outcome?.Report.Licenses?.Packages.Where(p => LicenseTiers.IsUnknownMarker(p.License)).ToList() ?? [];
 }

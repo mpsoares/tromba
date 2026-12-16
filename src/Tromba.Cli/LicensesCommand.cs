@@ -615,7 +615,11 @@ internal static class LicensesCommand
         return ExitCodes.Compute(assessmentStatus, policyStatus);
     }
 
-    private static string Suggestions(LicenseSummary summary)
+    /// <summary>One suggested override: a pattern rule for a family of plain UNKNOWN packages, or an exact rule for one package.</summary>
+    internal sealed record SuggestedOverride(string Vendor, string Package, string Version, List<LicenseInventoryItem> Members, string? Detected);
+
+    /// <summary>Override suggestions for unresolved packages, grouped by vendor prefix (npm scope) and major.minor.</summary>
+    internal static List<SuggestedOverride> SuggestOverrides(IEnumerable<LicenseInventoryItem> packages)
     {
         static string Vendor(LicenseInventoryItem p)
         {
@@ -623,31 +627,11 @@ internal static class LicensesCommand
             return $"{p.Ecosystem}:{prefix}";
         }
 
-        var text = new System.Text.StringBuilder();
-        void Comment(string line) // keep YAML indentation; Sanitize trims it
-        {
-            var body = line.TrimStart(' ');
-            text.Append("# ").Append(' ', line.Length - body.Length).Append(TerminalText.Sanitize(body).ReplaceLineEndings(" ")).Append('\n');
-        }
-        Comment("Review the original terms and replace placeholders before uncommenting. No policy exemptions.");
-        Comment("licenses:");
-        Comment("  overrides:");
-        var unresolved = summary.Packages.Where(p => LicenseTiers.IsUnknownMarker(p.License))
+        var rules = new List<SuggestedOverride>();
+        var unresolved = packages.Where(p => LicenseTiers.IsUnknownMarker(p.License))
             .OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.ResolvedVersion, StringComparer.Ordinal);
-        void Entry(string package, string version, string? detected)
-        {
-            Comment($"    - package: {YamlParser.FormatScalar(package)}");
-            Comment($"      version: {YamlParser.FormatScalar(version)}");
-            Comment("      license: <verified-id>");
-            Comment("      reason: <review-evidence>");
-            Comment("      author: <reviewer>");
-            Comment("      reference: <verification-reference>");
-            if (detected is not null) Comment($"      # Verify {detected} before adding when: always");
-        }
-
         foreach (var group in unresolved.GroupBy(Vendor).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            Comment($"    # {group.Key} ({group.Count()})");
             // Plain UNKNOWN entries sharing a vendor prefix and major.minor collapse into one pattern rule.
             // Other markers need when: always, which requires an exact package and version. Dotless NuGet names stay exact.
             var families = group.GroupBy(p => p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
@@ -657,14 +641,43 @@ internal static class LicensesCommand
                 var members = family.ToList();
                 if (family.Key is not null && members.Count > 1 && NamePattern(members) is { } pattern)
                 {
-                    Comment($"    # covers {members.Count}: " + string.Join(", ", members.Take(10).Select(p => $"{p.Name} {p.ResolvedVersion}"))
-                        + (members.Count > 10 ? $", +{members.Count - 10} more" : ""));
-                    Entry($"{members[0].Ecosystem}:{pattern}", family.Key + ".*", null);
+                    rules.Add(new(group.Key, $"{members[0].Ecosystem}:{pattern}", family.Key + ".*", members, null));
                     continue;
                 }
                 foreach (var p in members)
-                    Entry($"{p.Ecosystem}:{p.Name}", p.ResolvedVersion,
-                        p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) ? null : p.License);
+                    rules.Add(new(group.Key, $"{p.Ecosystem}:{p.Name}", p.ResolvedVersion, [p],
+                        p.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) ? null : p.License));
+            }
+        }
+        return rules;
+    }
+
+    private static string Suggestions(LicenseSummary summary)
+    {
+        var text = new System.Text.StringBuilder();
+        void Comment(string line) // keep YAML indentation; Sanitize trims it
+        {
+            var body = line.TrimStart(' ');
+            text.Append("# ").Append(' ', line.Length - body.Length).Append(TerminalText.Sanitize(body).ReplaceLineEndings(" ")).Append('\n');
+        }
+        Comment("Review the original terms and replace placeholders before uncommenting. No policy exemptions.");
+        Comment("licenses:");
+        Comment("  overrides:");
+        foreach (var group in SuggestOverrides(summary.Packages).GroupBy(r => r.Vendor))
+        {
+            Comment($"    # {group.Key} ({group.Sum(r => r.Members.Count)})");
+            foreach (var rule in group)
+            {
+                if (rule.Members.Count > 1)
+                    Comment($"    # covers {rule.Members.Count}: " + string.Join(", ", rule.Members.Take(10).Select(p => $"{p.Name} {p.ResolvedVersion}"))
+                        + (rule.Members.Count > 10 ? $", +{rule.Members.Count - 10} more" : ""));
+                Comment($"    - package: {YamlParser.FormatScalar(rule.Package)}");
+                Comment($"      version: {YamlParser.FormatScalar(rule.Version)}");
+                Comment("      license: <verified-id>");
+                Comment("      reason: <review-evidence>");
+                Comment("      author: <reviewer>");
+                Comment("      reference: <verification-reference>");
+                if (rule.Detected is not null) Comment($"      # Verify {rule.Detected} before adding when: always");
             }
         }
         return text.ToString();

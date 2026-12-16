@@ -20,6 +20,8 @@ public sealed class ScanOptions
     public List<Config.SuppressionRule> Suppressions { get; set; } = [];
     public Config.LicenseConfig? LicenseConfig { get; set; }
     public bool Licenses { get; set; }
+    /// <summary>License audit without vulnerability, enrichment, health, reachability or managed lookups (TUI "Licenses only").</summary>
+    public bool LicensesOnly { get; set; }
     /// <summary>License tiers that fail the policy (permissive, weak-copyleft, strong-copyleft, proprietary, unknown).</summary>
     public List<string> FailOnLicense { get; set; } = [];
     /// <summary>SPDX ids that always violate the license policy (--deny-license / licenses.deny_licenses).</summary>

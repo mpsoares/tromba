@@ -289,7 +289,7 @@ public static class ScanPipeline
                 ScanTimestamp = scanTs,
                 TargetPath = displayTarget,
                 ConfigPath = opts.ConfigPath,
-                AdvisorySource = provider.Name,
+                AdvisorySource = opts.LicensesOnly ? "" : provider.Name,
                 EffectiveOptions = opts.ToEffectiveOptions(),
                 ScopeDisclaimer = ScopeDisclaimer,
                 AssessmentBoundary = BoundaryFor(opts),
@@ -385,7 +385,7 @@ public static class ScanPipeline
         var query = new QueryResult();
         var active = new List<Finding>();
         var excludedFindings = new List<Finding>();
-        var nativeRan = report.Coverage.Assessed > 0;
+        var nativeRan = report.Coverage.Assessed > 0 && !opts.LicensesOnly;
 
         if (nativeRan)
         {

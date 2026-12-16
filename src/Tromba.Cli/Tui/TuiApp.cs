@@ -256,6 +256,7 @@ public sealed partial class TuiApp
         var outcome = task.Result;
         Outcome = outcome;
         HasScanned = true;
+        LicensesOnlyResults = LastOptions!.LicensesOnly;
         if (outcome.FatalError is not null)
         {
             Screen = TuiScreen.Config;
@@ -266,7 +267,7 @@ public sealed partial class TuiApp
         _active = [.. outcome.AllActiveFindings];
         _activeManaged = outcome.Report.Managed is null ? [] : [.. (outcome.AllActiveManagedFindings ?? outcome.Report.Managed.Findings)];
         _diagnostics = Diagnostics(outcome);
-        Tab = _active.Count == 0 && _activeManaged.Count > 0 ? ResultsTab.Managed : ResultsTab.Findings;
+        Tab = LicensesOnlyResults ? ResultsTab.Licenses : _active.Count == 0 && _activeManaged.Count > 0 ? ResultsTab.Managed : ResultsTab.Findings;
         BlockingOnly = false;
         InitTriage(LastOptions!);
         Recompute();
@@ -278,6 +279,11 @@ public sealed partial class TuiApp
         {
             var first = outcome.Warnings.Count > 0 ? outcome.Warnings[0] : $"[{outcome.Report.OperationalErrors[0].Code}] {outcome.Report.OperationalErrors[0].Message}";
             SetToast($"{warnings} warning(s): {TerminalText.Sanitize(first)}", error: outcome.Report.OperationalErrors.Count > 0);
+        }
+        else if (LicensesOnlyResults)
+        {
+            var lic = outcome.Report.Licenses!;
+            SetToast($"License audit complete in {(int)ScanElapsedAt(now).TotalSeconds}s: {lic.TotalPackages} package(s), {lic.ByTier.Unknown} unresolved", error: false);
         }
         else
         {
@@ -388,6 +394,9 @@ public sealed partial class TuiApp
     }
 
     public bool HasLicensesTab => Outcome?.Report.Licenses is not null;
+
+    /// <summary>The shown results come from a "Licenses only" scan: no advisories were queried, so there is no Findings tab.</summary>
+    public bool LicensesOnlyResults { get; private set; }
 
     public bool HasManagedTab => Outcome?.Report.Managed is not null;
 
@@ -704,7 +713,7 @@ public sealed partial class TuiApp
                 Screen = TuiScreen.Detail;
                 return;
             case '?': ShowHelp = true; return;
-            case '1': SwitchTab(ResultsTab.Findings); return;
+            case '1' when !LicensesOnlyResults: SwitchTab(ResultsTab.Findings); return;
             case '2': SwitchTab(ResultsTab.Coverage); return;
             case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
             case '4' when Outcome?.Report.Health is not null: SwitchTab(ResultsTab.Health); return;
@@ -1077,6 +1086,13 @@ public sealed partial class TuiApp
 
     private void OpenExport(TuiScreen returnTo)
     {
+        if (LicensesOnlyResults)
+        {
+            // Vulnerability report formats would claim a clean scan; no advisories were queried.
+            SetToast($"Export license reports with: {ToolInfo.Name} licenses --format html|markdown|csv|json|notices", error: false);
+            return;
+        }
+
         _editing = null;
         _exportReturn = returnTo;
         _overwritePath = null;

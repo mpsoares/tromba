@@ -74,6 +74,7 @@ Use `Tab` to move from Target to Profile, then `←` and `→` to cycle profiles
 | Quick scan | Uses the current CLI and repository settings. A local advisory source can still involve network access if enrichment, registry checks or restore are enabled. |
 | Production triage | Adds `--prod-only` and `--exclude-test-projects`. These affect policy only when `--filter-affects-policy` is enabled. |
 | CI policy | Adds `--fail-on-unassessed` to the configured gates. |
+| Licenses only | Runs the offline license audit of `tromba licenses`: no advisory, enrichment, health, reachability, Trivy or feed checks, even if the repository settings enable them. Results open on the Licenses tab. Export is disabled; use `tromba licenses --format ...` for license reports. |
 | Custom | Press `Enter` on the profile to edit the full form. |
 
 `F3` switches between compact and advanced configuration. From the results screen, `F3` opens the advanced form so you can change options and re-run; `c` returns to the last configuration screen and `r` re-runs with the current options. Options marked `(profile)` apply to scans only. Editing a checkbox overrides that profile default for the rest of the session. `Ctrl+S` or `F2` asks before saving form settings to the repository. In text fields use the arrow keys, Home, End, Delete or `Ctrl+U` to clear the field.
