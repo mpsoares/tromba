@@ -230,6 +230,19 @@ public static class ConfigMerger
         {
             o.Reachability = true;
         }
+
+        // Runs last so repository settings cannot re-enable network or analysis steps.
+        if (o.LicensesOnly)
+        {
+            o.Licenses = true;
+            o.Enrichments.Clear();
+            o.Health.Clear();
+            o.FailOnHealth.Clear();
+            o.Reachability = false;
+            o.Trivy.Clear();
+            o.RequiredTrivy.Clear();
+            o.CheckFeeds = false;
+        }
     }
 
     private static void AddUnique(List<string> list, string v)

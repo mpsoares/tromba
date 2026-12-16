@@ -20,7 +20,7 @@ public sealed partial class TuiApp
 
     private List<ResultsTab> AvailableTabs()
     {
-        var tabs = new List<ResultsTab> { ResultsTab.Findings, ResultsTab.Coverage };
+        var tabs = LicensesOnlyResults ? new List<ResultsTab> { ResultsTab.Coverage } : [ResultsTab.Findings, ResultsTab.Coverage];
         if (HasLicensesTab) tabs.Add(ResultsTab.Licenses);
         if (Outcome?.Report.Health is not null) tabs.Add(ResultsTab.Health);
         tabs.Add(ResultsTab.Diagnostics);

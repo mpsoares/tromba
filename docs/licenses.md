@@ -27,7 +27,7 @@ Packages with no license metadata that share a vendor prefix or npm scope and th
 
 Every line is commented out. Review the terms and replace placeholders before copying individual entries. The command keeps the normal policy exit code. Use `--emit` for additional reports. Suggestions replace the main output format.
 
-For a single package, press `o` in the TUI Licenses tab. Use Tab to move between fields. Enter previews the exact package version, project count, tier and policy impact. Press Enter again to save to the selected catalog (default `.tromba/licenses.yaml`) and rescan. Esc returns to editing, then cancels. Edit broad rules and tier mappings through a reviewed YAML change.
+In the TUI, pick the `Licenses only` profile for the same audit without vulnerability lookups, or enable license inventory in a full scan. Press `o` on an unresolved package in the Licenses tab. Package and Version start with the suggested rule for that package, the same grouping as `--suggest-overrides`; edit them to narrow it down to the exact package and version. Enter License ID and reason; Tab moves between fields. Enter previews how many packages the rule covers, the project count, tier and policy impact. The rule must cover the selected package. Press Enter again to save to the selected catalog (default `.tromba/licenses.yaml`) and rescan. Nothing is written with placeholders, and the rule only replaces metadata: it never exempts a package from the policy. Esc returns to editing, then cancels. Edit tier mappings through a reviewed YAML change.
 
 ### Example with a local catalog
 

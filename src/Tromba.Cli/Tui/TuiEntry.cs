@@ -8,9 +8,9 @@ namespace Tromba.Cli.Tui;
 
 public sealed partial class TuiApp
 {
-    private enum Profile { Quick, Production, Ci, Custom }
+    private enum Profile { Quick, Production, Ci, Licenses, Custom }
 
-    private static readonly string[] ProfileNames = ["Quick scan", "Production triage", "CI policy", "Custom"];
+    private static readonly string[] ProfileNames = ["Quick scan", "Production triage", "CI policy", "Licenses only", "Custom"];
     private Profile _profile;
     private bool _advanced;
     private int _entryRow;
@@ -36,6 +36,8 @@ public sealed partial class TuiApp
             field.Write!(o, true);
             o.ExplicitFlags.Add(field.Flag!);
         }
+        o.LicensesOnly = _profile == Profile.Licenses;
+        ConfigMerger.ApplyDerivedDefaults(o);
         return o;
     }
 
@@ -53,7 +55,7 @@ public sealed partial class TuiApp
             case ConsoleKey.PageUp:
                 return true;
             case ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.Spacebar when _entryRow == 1:
-                _profile = (Profile)(((int)_profile + (k.Key == ConsoleKey.LeftArrow ? 3 : 1)) % ProfileNames.Length);
+                _profile = (Profile)(((int)_profile + (k.Key == ConsoleKey.LeftArrow ? ProfileNames.Length - 1 : 1)) % ProfileNames.Length);
                 return true;
             case ConsoleKey.Enter when _entryRow == 1 && _profile == Profile.Custom:
                 _advanced = true;
@@ -141,6 +143,17 @@ public sealed partial class TuiApp
             var filters = ReportViews.ScanFilters(o.ToEffectiveOptions()).Predicates();
             body.Add("   Network    " + (network.Count == 0 ? _theme.Dim("offline") : _theme.Bold(S(string.Join(", ", network)))));
             body.Add($"   Restore    {(o.AllowRestore ? "enabled" : "off")}    Cache {(o.CacheEnabled ? "on" : "off")}    Ecosystem {S(o.Ecosystem)}");
+            if (o.LicensesOnly)
+            {
+                body.Add($"   Policy     license tiers {(o.FailOnLicense.Count == 0 ? "none" : S(string.Join(",", o.FailOnLicense)))}" +
+                    (o.DenyLicenses.Count > 0 ? $" · deny {S(string.Join(",", o.DenyLicenses))}" : ""));
+                body.Add("   Analysis   licenses only · no vulnerability, health or reachability checks");
+                body.Add("   Config     " + S(located.Path ?? "repository defaults"));
+                body.Add("");
+                body.Add(_theme.Dim(" On results, o on an unresolved package writes a license override and rescans."));
+                if (HasScanned) body.Add(_theme.Dim(" Esc returns to the last results."));
+                return;
+            }
             body.Add($"   Policy     {S(o.FailOn)} · {(o.FilterAffectsPolicy ? "scan filters" : "all active")}" +
                 (o.FailOnUnassessed ? " · fail if unassessed" : "") + (o.FailOnNewOnly ? " · new only" : ""));
             body.Add($"   Filters    {(filters.Count == 0 ? "none" : S(string.Join(", ", filters)))}");

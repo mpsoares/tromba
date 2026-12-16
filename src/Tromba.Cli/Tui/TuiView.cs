@@ -279,11 +279,16 @@ public sealed partial class TuiApp
         else body.Add($" Assessment {S(r.AssessmentStatus)}   Policy {policy}   [i] Policy and sources");
         var statusRows = body.Count;
         body.Add($" Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})");
-        body.Add($" Findings {m.DisplayedFindings}/{_active.Count}   "
+        if (LicensesOnlyResults)
+        {
+            var lic = r.Licenses!;
+            body.Add($" Licenses {lic.TotalPackages} package(s)   {lic.ByTier.Unknown} unresolved   {lic.PolicyViolations?.Count ?? 0} violation(s)   no vulnerability lookups");
+        }
+        else body.Add($" Findings {m.DisplayedFindings}/{_active.Count}   "
                  + $"{_theme.Severity(Severities.Critical, $" C {m.BySeverity.Critical} ")} {_theme.Severity(Severities.High, $"H {m.BySeverity.High}")} "
                  + $"{_theme.Severity(Severities.Medium, $"M {m.BySeverity.Medium}")} {_theme.Severity(Severities.Low, $"L {m.BySeverity.Low}")} {_theme.Dim($"U {m.BySeverity.Unknown}")}   "
                  + $"KEV {m.KnownExploitedFindings}   Fixable {m.FixableFindings}");
-        if (r.Metadata.PolicyDecision is { } gate)
+        if (r.Metadata.PolicyDecision is { } gate && !LicensesOnlyResults)
         {
             var scope = gate.Scope == "all-active" ? "all active findings" : "scan filters";
             body.Add($" {gate.BlockingFindings} blocking out of {gate.InputFindings} findings evaluated · {scope}");
@@ -322,7 +327,7 @@ public sealed partial class TuiApp
         }
 
         string Tab_(ResultsTab t, string label) => Tab == t ? _theme.Reverse($" {label} ") : $" {label} ";
-        var tabs = Tab_(ResultsTab.Findings, "1 Findings") + Tab_(ResultsTab.Coverage, "2 Coverage") + (HasLicensesTab ? Tab_(ResultsTab.Licenses, "3 Licenses") : "");
+        var tabs = (LicensesOnlyResults ? "" : Tab_(ResultsTab.Findings, "1 Findings")) + Tab_(ResultsTab.Coverage, "2 Coverage") + (HasLicensesTab ? Tab_(ResultsTab.Licenses, "3 Licenses") : "");
         if (r.Health is not null) tabs += Tab_(ResultsTab.Health, "4 Health");
         tabs += Tab_(ResultsTab.Diagnostics, "5 Diagnostics");
         if (HasManagedTab) tabs += Tab_(ResultsTab.Managed, $"6 Managed ({FilteredManaged.Count})");
