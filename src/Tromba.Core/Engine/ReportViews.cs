@@ -59,8 +59,6 @@ public static class ReportViews
         var filters = ScanFilters(o);
         var predicates = filters.Predicates();
         var visible = FindingSorter.Sort(FindingFilter.Apply(active, filters), o.Sort);
-        report.Findings = visible;
-        report.Metrics = MetricsCalculator.Compute(visible, active.Count, o.Reachability);
         var managedActive = allActiveManaged ?? report.Managed?.Findings;
         if (report.Managed is not null && managedActive is not null)
         {
@@ -69,7 +67,6 @@ public static class ReportViews
             report.Managed.Metrics = ManagedMetrics.Compute(visibleManaged, managedActive.Count);
         }
 
-        m.ReportView = Describe(active.Count, visible.Count, predicates);
         m.PolicyDecision = PolicyEvaluator.Decide(report.AssessmentStatus, o.FilterAffectsPolicy ? visible : active, report.Coverage, new PolicyOptions
         {
             FailOn = o.FailOn,
@@ -84,6 +81,11 @@ public static class ReportViews
             IgnoreUnreachableInPolicy = o.IgnoreUnreachableInPolicy,
         }, o.FilterAffectsPolicy ? predicates : [], report.Licenses?.PolicyViolations?.Count ?? 0, report.Health?.PolicyViolations?.Count ?? 0, managedActive, report.Feeds?.Missing ?? 0);
         report.PolicyStatus = m.PolicyDecision.Status;
+        // The gate saw every active finding: a blocker hidden by a severity filter would leave the failure unexplained.
+        if (!o.FilterAffectsPolicy) visible = FindingSorter.Sort(FindingFilter.Apply(active, filters, m.PolicyDecision.Blocks), o.Sort);
+        report.Findings = visible;
+        report.Metrics = MetricsCalculator.Compute(visible, active.Count, o.Reachability);
+        m.ReportView = Describe(active.Count, visible.Count, predicates);
     }
 
     private static ReportView Describe(int total, int visible, IReadOnlyList<string> filters, string? splitKey = null) =>

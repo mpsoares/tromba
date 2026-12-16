@@ -331,7 +331,8 @@ public static class HtmlRenderer
             var (sevBg, sevFg) = HtmlUi.SeverityColors(g.MaxSeverity);
             var sev = $"<span class=\"sev\" style=\"{HtmlUi.Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(Upper(g.MaxSeverity) + (g.MaxRawScore is { } rs ? " " + F1(rs) : ""))}</span>"
                 + (g.HasKev ? $"<span class=\"sev\" style=\"{HtmlUi.Badge}background:#7f1d1d;color:#ffffff;\">KEV</span>" : "")
-                + (ReachTag(g.Reachability) is { Length: > 0 } rt ? $"<span style=\"color:#475569;font-size:11px;\">{Html(rt[3..])}</span>" : "");
+                + (ReachTag(g.Reachability) is { Length: > 0 } rt ? $"<span style=\"color:#475569;font-size:11px;\">{Html(rt[3..])}</span>" : "")
+                + (g.BelowSeverityFilter ? $"<span style=\"{HtmlUi.Badge}background:#fef3c7;color:#92400e;\">{Html(GateTag(true)[3..])}</span>" : "");
             var isNew = g.BaselineStatus == "new" ? " <span style=\"background:#fee2e2;color:#991b1b;padding:1px 5px;border-radius:3px;font-size:10px;font-weight:700;\">NEW</span>" : "";
             var fix = g.DisplayFix is null ? "<span style=\"color:#991b1b;font-weight:600;\">no published fix</span>" : $"<code>&gt;= {Html(g.DisplayFix)}</code>"
                 + (g.NeedsFeedApproval ? " <span style=\"color:#92400e;\">not in private feed</span>" : "");
@@ -374,6 +375,7 @@ public static class HtmlRenderer
                 .A($"<span style=\"{Badge}background:{sevBg};color:{sevFg};\">{Html(i.Priority)} · {Html(sevText)}</span>");
             if (g.HasKev) b.A($"<span style=\"{Badge}background:#7f1d1d;color:#ffffff;\">CISA KEV</span>");
             if (g.MaxEpss is { } e) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">EPSS {Pct0(e)}</span>");
+            if (g.BelowSeverityFilter) b.A($"<span style=\"{Badge}background:#fef3c7;color:#92400e;\">{Html(GateTag(true)[3..])}</span>");
             if (ReachTag(g.Reachability) is { Length: > 0 } rt) b.A($"<span style=\"{Badge}background:#f1f5f9;color:#334155;\">{Html(rt[3..])}</span>");
             if (i.UpgradeType is not "none")
             {

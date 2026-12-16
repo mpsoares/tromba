@@ -32,7 +32,10 @@ function Invoke-TemplateScan([string]$Name, [int]$ExpectedCode) {
 
 $env:TROMBA_BASELINE = ''
 $env:TROMBA_EXTRA_ARGS = '["--severity","critical","--no-cache"]'
+# Gate blockers bypass display filters, so gate on critical to keep the view critical-only.
+$env:TROMBA_FAIL_ON = 'critical'
 $first = Invoke-TemplateScan 'filtered' 1
+$env:TROMBA_FAIL_ON = 'high'
 if ($first.findings.Count -ne 3 -or $first.metadata.reportView.kind -ne 'full') { throw 'Incomplete JSON baseline' }
 $sarif = Get-Content -Raw (Join-Path $env:TROMBA_OUT 'sarif/tromba.sarif') | ConvertFrom-Json
 if ($sarif.runs[0].results.Count -ne 1) { throw 'SARIF lost the severity filter' }

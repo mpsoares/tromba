@@ -22,6 +22,7 @@ public sealed class PackageGroup
     public int AdvisoryCount { get; set; }
     public int FixableCount { get; set; }
     public bool HasKev { get; set; }
+    public bool BelowSeverityFilter => Findings.Any(f => f.BelowSeverityFilter);
     public double? MaxEpss { get; set; }
     /// <summary>Highest-ranked reachability status across the group's findings (null without --reachability).</summary>
     public string? Reachability { get; set; }

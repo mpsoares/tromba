@@ -49,7 +49,7 @@ public sealed class Slice4CliTests
 
         var over = await TestSupport.RunCli("scan", repo, "--format", "json", "--min-severity", "critical", "--fail-on", "high");
         Assert.Equal(1, over.ExitCode);
-        Assert.Equal(2, Ids(Root(over.Stdout)).Count);
+        Assert.Equal(4, Ids(Root(over.Stdout)).Count); // blocking highs stay visible below --min-severity
     }
 
     [Fact]

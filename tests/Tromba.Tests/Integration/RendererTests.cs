@@ -122,6 +122,7 @@ public sealed class RendererTests
     public async Task Policy_reasons_and_scope_reconcile_across_reports_and_splits()
     {
         var repo = CleanRepo();
+        // The two blocking highs bypass the critical-only view so every cause of the failure is listed.
         var outcome = await Scan(repo, Src, "--severity", "critical", "--min-coverage", "100");
         var report = outcome.Report;
         var gate = report.Metadata.PolicyDecision!;
@@ -134,13 +135,13 @@ public sealed class RendererTests
         foreach (var fmt in new[] { "table", "markdown", "action-md", "pr-comment", "html" })
         {
             var text = Encoding.UTF8.GetString(ReportFormats.Render(report, fmt, new RenderSettings { MaxWidth = 0 }));
-            Assert.Contains("2 of 8 active findings", text, StringComparison.Ordinal);
+            Assert.Contains("4 of 8 active findings", text, StringComparison.Ordinal);
             Assert.Contains("4 blocking out of 8", text, StringComparison.Ordinal);
             Assert.Contains("Severity high or higher (4)", text, StringComparison.Ordinal);
             Assert.Contains("below 100%", text, StringComparison.Ordinal);
             Assert.Contains(report.Metadata.AssessmentId!, text, StringComparison.Ordinal);
-            if (fmt == "pr-comment") Assert.Contains("**2 findings** in 2 packages", text, StringComparison.Ordinal);
-            if (fmt == "action-md") Assert.Contains("| 2 | 2 | 0 | 0 | 0 | 0 |", text, StringComparison.Ordinal);
+            if (fmt == "pr-comment") Assert.Contains("**4 findings** in 4 packages", text, StringComparison.Ordinal);
+            if (fmt == "action-md") Assert.Contains("| 4 | 2 | 2 | 0 | 0 | 0 |", text, StringComparison.Ordinal);
         }
 
         var split = SplitReports.Scoped(report, "web", [report.Findings[0]]);
@@ -397,6 +398,37 @@ public sealed class RendererTests
         Assert.Contains("`5` quick wins (patch/minor), `1` major upgrade, `2` without a published fix; `3` of the fixable ones are transitive", md, StringComparison.Ordinal);
         Assert.Contains("quick-wins 5", table, StringComparison.Ordinal);
         Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(md, @"\| (patch|minor) (upgrade|pin) \|").Count);
+    }
+
+    [Fact]
+    public async Task Gate_blockers_below_min_severity_stay_visible_in_every_format()
+    {
+        // lodash is a KEV-listed high: --min-severity critical hides it, yet --fail-on-kev fails the gate on it.
+        var repo = CleanRepo();
+        string[] args = ["scan", repo, "--source", Src, "--enrich", "kev", "--min-severity", "critical", "--fail-on", "none", "--fail-on-kev"];
+        var json = await Run(Intel(), [.. args, "--format", "json"]);
+        Assert.Equal(1, json.ExitCode);
+        using var doc = System.Text.Json.JsonDocument.Parse(json.Stdout);
+        var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
+        var lodash = Assert.Single(findings, f => f.GetProperty("package").GetProperty("name").GetString() == "lodash");
+        Assert.True(lodash.GetProperty("belowSeverityFilter").GetBoolean());
+        Assert.DoesNotContain(findings, f => f.GetProperty("package").GetProperty("name").GetString() == "Newtonsoft.Json"); // non-blocking high stays filtered
+        Assert.All(findings.Where(f => f.GetProperty("severity").GetProperty("normalized").GetString() == "critical"), f => Assert.False(f.TryGetProperty("belowSeverityFilter", out _)));
+        var kev = findings.Count(f => f.TryGetProperty("threatIntel", out var ti) && ti.GetProperty("knownExploited").GetBoolean());
+        Assert.Equal(kev, doc.RootElement.GetProperty("metrics").GetProperty("knownExploitedFindings").GetInt32());
+
+        var md = (await Run(Intel(), [.. args, "--format", "markdown"])).Stdout;
+        Assert.Contains("`lodash`", md, StringComparison.Ordinal);
+        Assert.Contains("BELOW FILTER, FAILS GATE", md, StringComparison.Ordinal);
+        var pr = (await Run(Intel(), [.. args, "--format", "pr-comment"])).Stdout;
+        Assert.Contains($"**{kev} CISA KEV**", pr, StringComparison.Ordinal);
+        Assert.Contains("BELOW FILTER, FAILS GATE", pr, StringComparison.Ordinal);
+        var html = (await Run(Intel(), [.. args, "--format", "html"])).Stdout;
+        Assert.Contains("BELOW FILTER, FAILS GATE", html, StringComparison.Ordinal);
+        Assert.Contains(">lodash</a>", html, StringComparison.Ordinal);
+        using var sarif = System.Text.Json.JsonDocument.Parse((await Run(Intel(), [.. args, "--format", "sarif"])).Stdout);
+        Assert.Contains(sarif.RootElement.GetProperty("runs")[0].GetProperty("results").EnumerateArray(),
+            r => r.GetProperty("properties").GetProperty("package").GetString() == "lodash" && r.GetProperty("properties").GetProperty("belowSeverityFilter").GetBoolean());
     }
 
     [Fact]

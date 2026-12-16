@@ -384,6 +384,8 @@ public sealed class Finding
     /// <summary>new | existing.</summary>
     public string? BaselineStatus { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool NewlyKev { get; set; }
+    /// <summary>Shown despite the severity display filters because it fails the policy gate.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool BelowSeverityFilter { get; set; }
     public List<string> Limitations { get; init; } = [];
     /// <summary>Rollup over locations: reachable &gt; package-reachable &gt; unknown &gt; unreachable (only with --reachability).</summary>
     public ReachabilityInfo? Reachability { get; set; }
