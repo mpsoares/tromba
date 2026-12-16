@@ -35,7 +35,9 @@ public static class Baseline
 {
     public static List<BaselineFinding> Load(string path) => LoadFull(path).Findings;
 
-    public static BaselineData LoadFull(string path)
+    public static BaselineData LoadFull(string path) => LoadFull(path, null);
+
+    internal static BaselineData LoadFull(string path, Action<JsonElement>? readInventory)
     {
         ReadOnlyMemory<byte> raw;
         try
@@ -168,6 +170,7 @@ public static class Baseline
                 }
             }
 
+            readInventory?.Invoke(root);
             return new BaselineData(list, managedRuns, managedFindings);
         }
     }

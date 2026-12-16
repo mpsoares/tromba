@@ -147,6 +147,8 @@ Expired suppressions stop applying and are reported. Full reference (all keys, s
 
 Check exact NuGet and npm versions before pushing with `tromba feeds check .`. Set the [Azure Artifacts environment variables](docs/azure-devops.md#check-approved-versions-before-restore) first. Use `tromba scan . --check-feeds` to enforce availability alongside vulnerability policy, or `tromba fix . --check-feeds` to preview eligible fixes. This feature is opt-in. The feed must expose only approved versions.
 
+[Generate an approval request after a local build](docs/azure-devops.md#generate-a-feed-request-after-a-local-build). Save a full JSON scan with `--licenses` before the change, then run `tromba feeds requests . --baseline ../before.json` after rebuilding to list missing direct and transitive versions, licenses and dependency paths.
+
 ## CI
 
 Exit codes are the gate. Reports go to stdout (or `--output`), diagnostics to stderr.

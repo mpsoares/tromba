@@ -181,6 +181,43 @@ Run against a refreshed working tree before pushing. For example, a local pre-pu
 
 A failure such as `missing  NuGet ABC@1.1.0  version-absent` means the authorized list lacks that version. `package-absent` means the authenticated NuGet feed has no version of that package. Request approval or select an approved alternative. Complete and available exits 0. Confirmed absence exits 1. Incomplete evidence exits 2 and takes precedence. An npm 404, a NuGet 404 before the feed authenticates, denied access, unusable lockfile or manifest conflict needs investigation. The check covers resolved versions including dev and transitive dependencies. It cannot evaluate arbitrary MSBuild logic, detect every stale lockfile or guarantee a successful restore. Keep the private-only restore and build in CI. `tromba fix --check-feeds` plans each package independently: only packages with unknown versions or conflicting declarations become manual, while incomplete advisory evidence still stops the run.
 
+### Generate a feed request after a local build
+
+Use the graph produced by your build to request exact versions, including newly required transitive dependencies. Use this workflow only where local development can restore the proposed versions from permitted sources. A build limited to the same restricted feeds may have to start with the preview below.
+
+1. With the original project restored, save a complete scan including license metadata. Keep it outside the checkout. Use the same target path for both commands.
+2. Apply the fix and build locally. For example, `tromba fix --verify` updates resolved inventories and checks the targeted findings. Review the diff and regenerate the applicable assets or lockfile before proceeding. Stop if verification fails.
+3. Run `feeds requests` on the rebuilt project with the original scan as the baseline. Redirect stdout to Markdown and keep stderr separate.
+
+~~~powershell
+$project = './src/App'
+$before = Join-Path $env:TEMP 'app-before.json'
+$request = Join-Path $env:TEMP 'app-approvals.md'
+tromba scan $project --no-tui --licenses --enrich kev --report-scope full --format json --output $before
+# Exit 1 means policy findings. Stop on an incomplete assessment.
+if ($LASTEXITCODE -ge 2) { throw 'Check the scan diagnostics' }
+
+tromba fix $project --max-upgrade minor
+# Review the preview before applying it.
+tromba fix $project --max-upgrade minor --verify
+if ($LASTEXITCODE -ne 0) { throw 'Check verification before requesting versions' }
+
+tromba feeds requests $project --baseline $before --source osv --enrich kev --format markdown > $request
+$code = $LASTEXITCODE
+if ($code -ge 2) { throw 'Resolve incomplete evidence first' }
+Get-Content $request
+~~~
+
+If ABC changes from 1.0.0 to 1.0.3 and the new build resolves DEF 1.0.3, Tromba checks both exact versions and every other resolved package. If both are missing, both appear in the table. DEF includes the dependency path when the inventory records it. If only DEF is missing, the table lists just DEF. When the recorded path includes ABC, the request shows the parent upgrade and its previous advisories under DEF. Tromba does not infer a parent when the path is missing. A dependency removed by the upgrade is omitted too. An unchanged version missing from the feeds still needs approval.
+
+The request groups packages by ecosystem, name and exact version. It includes local license evidence and applicable overrides for that version. `UNKNOWN` means the license could not be determined. `REVIEW` flags conflicting declarations or overrides for manual review.
+
+The previous scan supplies project-level versions, licenses and recorded advisories, including any KEV flags. Several possible prior versions are listed together when the project had more than one. The baseline must be full, complete and cover the same project paths. Keep the same scope and exclusions. If you did not capture a baseline, plain `tromba feeds requests $project` still checks the current inventory.
+
+With `--baseline`, optional `--source` checks the rebuilt graph for advisories and lists remaining matches separately. Use `--enrich kev` with that source to check CISA KEV. OSV and GHSA send dependency coordinates externally. Use `--source local:advisories` without enrichment for local advisory data. Omit both flags to contact only the configured private feeds. This command never restores, runs build scripts, queries public package registries or submits the request.
+
+**Before a build** use `tromba feeds requests $project --include-fixes --source osv` to list missing current versions and proposed fixes requiring approval. The preview cannot know a future dependency graph. Its target license may be unknown. Do not combine `--include-fixes` and `--baseline`. After approval, restore using the CI sources and rerun `tromba feeds check $project` and the security scan. A feed exit code measures availability and coverage. Read the advisory section even when it exits 0.
+
 ### Statuses and exit codes
 
 Each resolved (ecosystem, package, version) gets one status. The exit code is the worst outcome across all of them, and `tromba feeds requests` returns the same code.

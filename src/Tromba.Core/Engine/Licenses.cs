@@ -186,6 +186,8 @@ public static class LicenseTiers
     /// <summary>Map a legacy nuspec &lt;licenseUrl&gt; to an SPDX id when it is a well-known license endpoint.</summary>
     public static string? MapLicenseUrl(string? raw)
     {
+        // The legacy ASP.NET Core nuspec points at this exact, versioned publisher notice.
+        if (raw?.Trim() == "https://raw.githubusercontent.com/aspnet/AspNetCore/2.0.0/LICENSE.txt") return "Apache-2.0";
         var u = (raw ?? "").Trim().ToLowerInvariant();
         if (u.Length == 0)
         {
