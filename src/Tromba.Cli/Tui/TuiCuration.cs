@@ -6,7 +6,21 @@ namespace Tromba.Cli.Tui;
 
 public sealed partial class TuiApp
 {
-    private static readonly string[] CurateFields = ["Package", "Version", "License ID", "Reason", "Author", "Reference", "Review by YYYY-MM-DD", "Expires YYYY-MM-DD"];
+    private static readonly string[] CurateFields = ["Package", "Version", "License ID", "Tier", "Reason", "Author", "Reference", "Review by YYYY-MM-DD", "Expires YYYY-MM-DD"];
+    private static readonly string[] CurateHints =
+    [
+        "nuget:<name> or npm:<name>; * matches the rest of the name, e.g. npm:@acme/* or nuget:Acme.*",
+        "Exact version, or a numeric prefix ending in .* such as 1.2.*",
+        "One SPDX id (MIT, Apache-2.0, BSD-3-Clause) or LicenseRef-<Name> for custom or commercial terms",
+        "←/→: auto keeps the built-in or catalog tier. Pick one to classify a LicenseRef or unlisted id",
+        "Evidence you checked, e.g. LICENSE.txt in the package, vendor EULA, signed contract",
+        "Who reviewed it (name or handle). Required for packages that declare UNLICENSED or SEE LICENSE",
+        "Link or ticket backing the review (URL, PO, issue). Required with Author for those packages",
+        "Optional YYYY-MM-DD: the rule is flagged for re-review after this date",
+        "Optional YYYY-MM-DD: the rule stops applying after this date",
+    ];
+    private const int TierField = 3;
+    private static readonly string[] TierChoices = ["", LicenseTiers.Permissive, LicenseTiers.WeakCopyleft, LicenseTiers.StrongCopyleft, LicenseTiers.Proprietary];
     private readonly string[] _curateValues = new string[CurateFields.Length];
     private int _curateFocus;
     private LicenseInventoryItem? _curateItem;
@@ -68,6 +82,14 @@ public sealed partial class TuiApp
             _curateFocus = (_curateFocus + count - 1) % count;
         else if (k.Key is ConsoleKey.Tab or ConsoleKey.DownArrow)
             _curateFocus = (_curateFocus + 1) % count;
+        else if (_curateFocus == TierField)
+        {
+            if (k.Key is ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.Spacebar)
+            {
+                var step = k.Key == ConsoleKey.LeftArrow ? TierChoices.Length - 1 : 1;
+                _curateValues[TierField] = TierChoices[(Array.IndexOf(TierChoices, _curateValues[TierField]) + step) % TierChoices.Length];
+            }
+        }
         else
             _curateValues[_curateFocus] = Edit(CurateFields[_curateFocus], _curateValues[_curateFocus], k);
     }
@@ -79,13 +101,22 @@ public sealed partial class TuiApp
         string? Value(int i) => _curateValues[i].Trim() is { Length: > 0 } v ? v : null;
         try
         {
-            var rule = new LicenseOverride(Value(0) ?? $"{item.Ecosystem}:{item.Name}", Value(2) ?? "", Value(3) ?? "", Value(1) ?? item.ResolvedVersion,
+            var rule = new LicenseOverride(Value(0) ?? $"{item.Ecosystem}:{item.Name}", Value(2) ?? "", Value(4) ?? "", Value(1) ?? item.ResolvedVersion,
                 item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase) ? "unknown-only" : "always",
-                Value(4), Value(5), Value(6), Value(7));
+                Value(5), Value(6), Value(7), Value(8));
             var anchor = ProjectAnchor();
             var previous = ReloadForEdit(path, true).Licenses;
             var editor = YamlEditor.LoadCompanion(path, "licenses");
-            var text = editor.AppendLicenseOverride(rule, catalog: true).ToString();
+            editor.AppendLicenseOverride(rule, catalog: true);
+            if (Value(TierField) is { } tier)
+            {
+                // A tier classifies the license id for every package that uses it; never remap a known one from here.
+                var current = LicenseTiers.Classify(rule.License, (previous.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase));
+                if (current != LicenseTiers.Unknown && current != tier)
+                    throw new ConfigException($"{rule.License} is already {current}. Change licenses.tiers in the catalog to remap it.");
+                if (current == LicenseTiers.Unknown) editor.Set(["tiers", rule.License], tier);
+            }
+            var text = editor.ToString();
             var settings = File.Exists(anchor) ? File.ReadAllText(anchor) : "";
             var config = RepoConfig.ParseFile(settings, anchor, skipCatalog: true);
             config.ApplyCatalog(text, previous.OverridesFile ?? RepoConfig.CatalogName);
@@ -154,7 +185,7 @@ public sealed partial class TuiApp
             Wrap("License: " + S(_curateValues[2]), width, lines);
             Wrap(S(preview.Impact), width, lines);
             Wrap("Catalog: " + S(CatalogPath()), width, lines);
-            for (var i = 3; i < CurateFields.Length; ++i)
+            for (var i = TierField; i < CurateFields.Length; ++i)
                 if (!string.IsNullOrWhiteSpace(_curateValues[i]))
                     Wrap(CurateFields[i] + ": " + S(_curateValues[i]), width, lines);
             _viewportRows = bodyHeight - body.Count;
@@ -176,11 +207,13 @@ public sealed partial class TuiApp
         for (var i = 0; i < CurateFields.Length; ++i)
         {
             var focused = i == _curateFocus;
-            var row = ReviewField(CurateFields[i], _curateValues[i], focused, width);
+            var row = i == TierField
+                ? ReviewField(CurateFields[i], $"‹ {(_curateValues[i].Length == 0 ? "auto" : _curateValues[i])} ›", false, width)
+                : ReviewField(CurateFields[i], _curateValues[i], focused, width);
             body.Add(focused ? _theme.Reverse(row) : row);
         }
         KeepFocusedField(body, firstField, _curateFocus, bodyHeight);
-        return _curateError is null ? "" : _theme.Error(S(_curateError));
+        return _curateError is null ? _theme.Dim(CurateHints[_curateFocus]) : _theme.Error(S(_curateError));
     }
 
     private List<LicenseInventoryItem> UnresolvedLicenses() =>
