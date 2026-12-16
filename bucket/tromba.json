@@ -1,16 +1,16 @@
 {
-  "version": "0.28.0",
+  "version": "0.29.0",
   "description": "Dependency vulnerability scanner for NuGet and npm: CLI gate and terminal UI",
   "homepage": "https://github.com/mpsoares/tromba",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/mpsoares/tromba/releases/download/v0.28.0/tromba-0.28.0-win-x64.zip",
-      "hash": "94094b9384bee3b3b15223c507829fd077fff9945f418bc5f5bc01504aa7a247"
+      "url": "https://github.com/mpsoares/tromba/releases/download/v0.29.0/tromba-0.29.0-win-x64.zip",
+      "hash": "eb43c5aa8f750ed244dffbfc71c4f0a3ce2a009a7dd9ba4ef4b084269a8221eb"
     },
     "arm64": {
-      "url": "https://github.com/mpsoares/tromba/releases/download/v0.28.0/tromba-0.28.0-win-arm64.zip",
-      "hash": "216c0aedc24b7a0124c387a12a6eb41cc06136a3080d8e851f7982b89d6bf35f"
+      "url": "https://github.com/mpsoares/tromba/releases/download/v0.29.0/tromba-0.29.0-win-arm64.zip",
+      "hash": "9be655e1314784eba589fa1404c30eac132f43fe9160fc3b58fa6611333d2174"
     }
   },
   "bin": "tromba.exe",
