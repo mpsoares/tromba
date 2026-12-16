@@ -496,6 +496,36 @@ public static class ArgParser
                     Single(flag);
                     o.TimeoutSeconds = (int)Number(flag, Value(), 1, 3600, integer: true);
                     break;
+                case "--portal-url":
+                {
+                    Single(flag);
+                    var raw = NonEmpty(flag, Value()).Trim();
+                    if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)
+                        || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                    {
+                        throw new UsageException($"invalid --portal-url \"{raw}\" (expected http:// or https:// URL)");
+                    }
+
+                    o.PortalUrl = raw;
+                    break;
+                }
+
+                case "--api-key":
+                    Single(flag);
+                    o.ApiKey = NonEmpty(flag, Value()).Trim();
+                    break;
+                case "--portal-project":
+                    Single(flag);
+                    o.PortalProject = NonEmpty(flag, Value()).Trim();
+                    break;
+                case "--portal-branch":
+                    Single(flag);
+                    o.PortalBranch = NonEmpty(flag, Value()).Trim();
+                    break;
+                case "--portal-default-branch":
+                    Single(flag);
+                    o.PortalDefaultBranch = NonEmpty(flag, Value()).Trim();
+                    break;
                 default:
                     throw new UsageException($"unknown option \"{flag}\"");
             }

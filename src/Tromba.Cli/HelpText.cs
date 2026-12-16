@@ -152,6 +152,13 @@ internal static class HelpText
           --no-baseline                Skip configured and automatic baseline comparison.
           --no-license-overrides       Skip the license catalog and inline metadata overrides.
 
+        PORTAL (Tromba Portal policy sync & scan upload; degrades gracefully to local policy if unreachable)
+          --portal-url <url>           Tromba Portal base URL (or TROMBA_PORTAL_URL).
+          --api-key <key>              Pipeline API key for X-Api-Key auth (or TROMBA_API_KEY; never written to reports).
+          --portal-project <slug>      Override project slug (default: CI repo name or target directory name).
+          --portal-branch <name>       Override git branch (default: CI env or .git/HEAD).
+          --portal-default-branch <n>  Override default branch for SBOM replacement (default: main).
+
         EXIT CODES
           0  assessment complete and policy passed
           1  assessment complete and policy failed

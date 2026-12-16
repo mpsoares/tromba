@@ -6,6 +6,7 @@ using Tromba.Enrichment;
 using Tromba.Discovery;
 using Tromba.Engine;
 using Tromba.Model;
+using Tromba.Portal;
 
 namespace Tromba.Scanning;
 
@@ -266,6 +267,25 @@ public static class ScanPipeline
 
         using var gc = new GcOnExit(cache, verbose);
         using var http = CreateHttpClient(deps);
+        var portalContext = PortalContext.Resolve(opts, displayTarget, SourceRevision(displayTarget, deps.GetEnvironmentVariable), deps.GetEnvironmentVariable, warnings);
+        if (portalContext is not null)
+        {
+            var sync = await PortalClient.FetchPolicyAsync(
+                portalContext,
+                http,
+                TimeSpan.FromSeconds(opts.TimeoutSeconds),
+                cache,
+                verbose,
+                ct).ConfigureAwait(false);
+            if (sync.Warning is not null)
+            {
+                warnings.Add(sync.Warning);
+            }
+            if (sync.Policy is not null)
+            {
+                PortalClient.ApplyPolicy(opts, sync.Policy);
+            }
+        }
         var policy = NetworkPolicy(opts, deps, tracker);
         IAdvisoryProvider provider;
         if (deps.ProviderFactory is { } factory)
@@ -607,6 +627,28 @@ public static class ScanPipeline
         ct.ThrowIfCancellationRequested();
         tracker?.Stage(ScanStage.Rendering, "Preparing results", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
         ReportViews.Evaluate(report, active, report.Managed is null ? null : allActiveManaged);
+
+        if (portalContext is not null)
+        {
+            var uploadPayload = PortalClient.BuildUploadRequest(
+                portalContext,
+                disc.Occurrences,
+                active,
+                report.SuppressedFindings,
+                report.Licenses,
+                deps.Clock());
+            var upload = await PortalClient.PushScanAsync(
+                portalContext,
+                uploadPayload,
+                http,
+                TimeSpan.FromSeconds(opts.TimeoutSeconds),
+                verbose,
+                ct).ConfigureAwait(false);
+            if (upload.Warning is not null)
+            {
+                warnings.Add(upload.Warning);
+            }
+        }
 
         report.OperationalErrors = report.OperationalErrors
             .Select((e, i) => (e, i)).OrderBy(x => x.e.Code, StringComparer.Ordinal).ThenBy(x => x.e.Scope ?? "", StringComparer.Ordinal)

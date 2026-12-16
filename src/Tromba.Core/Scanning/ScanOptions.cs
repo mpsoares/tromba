@@ -116,6 +116,17 @@ public sealed class ScanOptions
     public bool NoColor { get; set; }
     public bool Verbose { get; set; }
 
+    /// <summary>--portal-url (or TROMBA_PORTAL_URL): Tromba Portal base URL for policy sync and scan upload.</summary>
+    public string? PortalUrl { get; set; }
+    /// <summary>--api-key (or TROMBA_API_KEY): Pipeline API key for Tromba Portal. Never serialized into reports.</summary>
+    public string? ApiKey { get; set; }
+    /// <summary>--portal-project (or TROMBA_PORTAL_PROJECT): Override project slug sent to Tromba Portal.</summary>
+    public string? PortalProject { get; set; }
+    /// <summary>--portal-branch (or TROMBA_PORTAL_BRANCH): Override git branch sent to Tromba Portal.</summary>
+    public string? PortalBranch { get; set; }
+    /// <summary>--portal-default-branch (or TROMBA_PORTAL_DEFAULT_BRANCH): Override project default branch sent to Tromba Portal.</summary>
+    public string? PortalDefaultBranch { get; set; }
+
     public EffectiveOptions ToEffectiveOptions() => new()
     {
         Ecosystem = Ecosystem,

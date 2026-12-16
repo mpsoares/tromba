@@ -98,7 +98,9 @@ public static class Suppressions
             return false;
         }
 
-        if (!string.Equals(f.Advisory.Id, id, StringComparison.OrdinalIgnoreCase)
+        var wildcardAdvisory = id == "*";
+        if (!wildcardAdvisory
+            && !string.Equals(f.Advisory.Id, id, StringComparison.OrdinalIgnoreCase)
             && !f.Advisory.Aliases.Any(a => string.Equals(a.Trim(), id, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
@@ -107,7 +109,21 @@ public static class Suppressions
         var pkg = r.Package?.Trim() ?? "";
         if (pkg.Length == 0)
         {
-            return true;
+            return !wildcardAdvisory;
+        }
+
+        string? requiredVersion = null;
+        var atIdx = pkg.LastIndexOf('@');
+        if (atIdx > 0)
+        {
+            requiredVersion = pkg[(atIdx + 1)..].Trim();
+            pkg = pkg[..atIdx].Trim();
+        }
+
+        if (requiredVersion is { Length: > 0 }
+            && !string.Equals(f.Package.ResolvedVersion, requiredVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
         }
 
         var colon = pkg.IndexOf(':', StringComparison.Ordinal);
