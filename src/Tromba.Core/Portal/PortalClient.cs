@@ -36,7 +36,8 @@ public sealed record PortalScanPackage(
     string Ecosystem,
     string Name,
     string Version,
-    bool IsTransitive);
+    bool IsTransitive,
+    string? License = null);
 
 public sealed record PortalScanFinding(
     string Ecosystem,
@@ -47,7 +48,16 @@ public sealed record PortalScanFinding(
     string Severity,
     string? FixedVersion,
     decimal? EpssScore,
-    bool IsKev);
+    bool IsKev,
+    bool IsSuppressed = false);
+
+public sealed record PortalLocalSuppression(
+    string TargetType,
+    string TargetValue,
+    string ReasonType,
+    string Justification,
+    DateTimeOffset ExpiresAt,
+    string? Author = null);
 
 public sealed record PortalScanUploadRequest(
     string ProjectSlug,
@@ -59,7 +69,8 @@ public sealed record PortalScanUploadRequest(
     string Source,
     DateTimeOffset ScannedAt,
     IReadOnlyList<PortalScanPackage> Packages,
-    IReadOnlyList<PortalScanFinding> Findings);
+    IReadOnlyList<PortalScanFinding> Findings,
+    IReadOnlyList<PortalLocalSuppression>? LocalSuppressions = null);
 
 public sealed record PortalScanUploadResponse(
     Guid ScanId,
@@ -132,7 +143,7 @@ public sealed record PortalContext(
             env("CI_PROJECT_PATH"),
             rawProjectName)!);
 
-        var (gitBranch, gitSha) = ReadGitHead(repoDir);
+        var (gitBranch, gitSha, gitDefaultBranch) = ReadGitHead(repoDir);
 
         var branch = FirstNonEmpty(
             opts.PortalBranch,
@@ -147,6 +158,7 @@ public sealed record PortalContext(
             opts.PortalDefaultBranch,
             env("TROMBA_PORTAL_DEFAULT_BRANCH"),
             env("CI_DEFAULT_BRANCH"),
+            gitDefaultBranch,
             "main")!;
 
         var commitSha = FirstNonEmpty(
@@ -217,7 +229,7 @@ public sealed record PortalContext(
         return result.Length > 0 ? result[..Math.Min(150, result.Length)] : "default-project";
     }
 
-    private static (string? Branch, string? CommitSha) ReadGitHead(string startDir)
+    private static (string? Branch, string? CommitSha, string? DefaultBranch) ReadGitHead(string startDir)
     {
         try
         {
@@ -241,8 +253,20 @@ public sealed record PortalContext(
 
                 if (gitDir is null) continue;
 
+                string? defaultBranch = null;
+                var originHeadPath = Path.Combine(gitDir, "refs", "remotes", "origin", "HEAD");
+                if (File.Exists(originHeadPath))
+                {
+                    var originHead = File.ReadAllText(originHeadPath).Trim();
+                    const string prefix = "ref: refs/remotes/origin/";
+                    if (originHead.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        defaultBranch = originHead[prefix.Length..].Trim();
+                    }
+                }
+
                 var headPath = Path.Combine(gitDir, "HEAD");
-                if (!File.Exists(headPath)) return (null, null);
+                if (!File.Exists(headPath)) return (null, null, defaultBranch);
 
                 var head = File.ReadAllText(headPath).Trim();
                 if (head.StartsWith("ref:", StringComparison.OrdinalIgnoreCase))
@@ -253,10 +277,10 @@ public sealed record PortalContext(
                         : refName;
                     var refFile = Path.Combine(gitDir, refName.Replace('/', Path.DirectorySeparatorChar));
                     string? sha = File.Exists(refFile) ? File.ReadAllText(refFile).Trim() : null;
-                    return (branch, sha is { Length: >= 7 } ? sha : null);
+                    return (branch, sha is { Length: >= 7 } ? sha : null, defaultBranch);
                 }
 
-                return (null, head.Length >= 7 ? head : null);
+                return (null, head.Length >= 7 ? head : null, defaultBranch);
             }
         }
         catch
@@ -264,7 +288,7 @@ public sealed record PortalContext(
             // Best-effort git metadata discovery; never fail a scan.
         }
 
-        return (null, null);
+        return (null, null, null);
     }
 }
 
@@ -452,10 +476,23 @@ public static class PortalClient
         IReadOnlyList<Finding> activeFindings,
         IReadOnlyList<SuppressedFinding>? suppressedFindings,
         LicenseSummary? licenses,
+        IReadOnlyList<SuppressionRule>? configuredSuppressions,
         DateTimeOffset scannedAt)
     {
+        var licenseLookup = new Dictionary<(string Eco, string Name, string Ver), string>();
+        if (licenses?.Packages is { Count: > 0 } licPkgs)
+        {
+            foreach (var lp in licPkgs)
+            {
+                var lic = lp.License?.Trim();
+                if (string.IsNullOrWhiteSpace(lic)) continue;
+                var key = (lp.Ecosystem.Trim().ToLowerInvariant(), lp.Name.Trim(), lp.ResolvedVersion.Trim());
+                licenseLookup.TryAdd(key, lic);
+            }
+        }
+
         // Deduplicate SBOM packages; direct wins over transitive if a package appears in both roles.
-        var packageMap = new Dictionary<(string Eco, string Name, string Ver), bool>();
+        var packageMap = new Dictionary<(string Eco, string Name, string Ver), (bool IsTransitive, string? License)>();
         foreach (var occ in occurrences)
         {
             var eco = occ.Ecosystem.Trim().ToLowerInvariant();
@@ -465,13 +502,18 @@ public static class PortalClient
 
             var isTransitive = !string.Equals(occ.DependencyContext, DependencyRelationships.Direct, StringComparison.OrdinalIgnoreCase);
             var key = (eco, name, ver);
-            if (packageMap.TryGetValue(key, out var existingTransitive))
+            licenseLookup.TryGetValue(key, out var detectedLic);
+            var lic = !string.IsNullOrWhiteSpace(detectedLic)
+                ? detectedLic
+                : string.IsNullOrWhiteSpace(occ.License) ? null : occ.License.Trim();
+
+            if (packageMap.TryGetValue(key, out var existing))
             {
-                packageMap[key] = existingTransitive && isTransitive;
+                packageMap[key] = (existing.IsTransitive && isTransitive, existing.License ?? lic);
             }
             else
             {
-                packageMap[key] = isTransitive;
+                packageMap[key] = (isTransitive, lic);
             }
         }
 
@@ -479,41 +521,48 @@ public static class PortalClient
             .OrderBy(kvp => kvp.Key.Eco, StringComparer.Ordinal)
             .ThenBy(kvp => kvp.Key.Name, StringComparer.Ordinal)
             .ThenBy(kvp => kvp.Key.Ver, StringComparer.Ordinal)
-            .Select(kvp => new PortalScanPackage(kvp.Key.Eco, kvp.Key.Name, kvp.Key.Ver, kvp.Value))
+            .Select(kvp => new PortalScanPackage(kvp.Key.Eco, kvp.Key.Name, kvp.Key.Ver, kvp.Value.IsTransitive, kvp.Value.License))
             .ToList();
 
         // Include active + suppressed vulnerability findings so the Portal keeps suppressed findings
         // in Suppressed state instead of marking them Resolved.
         var findingMap = new Dictionary<(string Eco, string Name, string Ver, string ExternalId), PortalScanFinding>();
-        IEnumerable<Finding> allVulns = suppressedFindings is { Count: > 0 }
-            ? activeFindings.Concat(suppressedFindings.Select(s => s.Finding))
-            : activeFindings;
 
-        foreach (var f in allVulns)
+        void AddVulnFindings(IEnumerable<Finding> items, bool isSuppressed)
         {
-            var eco = f.Package.Ecosystem.Trim().ToLowerInvariant();
-            var name = f.Package.Name.Trim();
-            var ver = f.Package.ResolvedVersion.Trim();
-            var externalId = SelectExternalId(f.Advisory);
-            var key = (eco, name, ver, externalId);
-            if (findingMap.ContainsKey(key)) continue;
-
-            decimal? epss = null;
-            if (f.ThreatIntel?.EpssScore is { } rawEpss && double.IsFinite(rawEpss))
+            foreach (var f in items)
             {
-                epss = Math.Clamp(Math.Round((decimal)rawEpss, 5), 0m, 1m);
-            }
+                var eco = f.Package.Ecosystem.Trim().ToLowerInvariant();
+                var name = f.Package.Name.Trim();
+                var ver = f.Package.ResolvedVersion.Trim();
+                var externalId = SelectExternalId(f.Advisory);
+                var key = (eco, name, ver, externalId);
+                if (findingMap.ContainsKey(key)) continue;
 
-            findingMap[key] = new PortalScanFinding(
-                Ecosystem: eco,
-                PackageName: name,
-                PackageVersion: ver,
-                Type: "Vulnerability",
-                ExternalId: externalId,
-                Severity: MapSeverity(f.Severity.Normalized),
-                FixedVersion: f.SuggestedVersion,
-                EpssScore: epss,
-                IsKev: f.ThreatIntel?.KnownExploited == true);
+                decimal? epss = null;
+                if (f.ThreatIntel?.EpssScore is { } rawEpss && double.IsFinite(rawEpss))
+                {
+                    epss = Math.Clamp(Math.Round((decimal)rawEpss, 5), 0m, 1m);
+                }
+
+                findingMap[key] = new PortalScanFinding(
+                    Ecosystem: eco,
+                    PackageName: name,
+                    PackageVersion: ver,
+                    Type: "Vulnerability",
+                    ExternalId: externalId,
+                    Severity: MapSeverity(f.Severity.Normalized),
+                    FixedVersion: f.SuggestedVersion,
+                    EpssScore: epss,
+                    IsKev: f.ThreatIntel?.KnownExploited == true,
+                    IsSuppressed: isSuppressed);
+            }
+        }
+
+        AddVulnFindings(activeFindings, isSuppressed: false);
+        if (suppressedFindings is { Count: > 0 })
+        {
+            AddVulnFindings(suppressedFindings.Select(s => s.Finding), isSuppressed: true);
         }
 
         if (licenses?.PolicyViolations is { Count: > 0 } violations)
@@ -540,7 +589,47 @@ public static class PortalClient
                     Severity: severity,
                     FixedVersion: null,
                     EpssScore: null,
-                    IsKev: false);
+                    IsKev: false,
+                    IsSuppressed: false);
+            }
+        }
+
+        List<PortalLocalSuppression>? localSuppressions = null;
+        if (configuredSuppressions is { Count: > 0 })
+        {
+            var list = new List<PortalLocalSuppression>();
+            foreach (var r in configuredSuppressions)
+            {
+                // Never echo portal-fetched suppressions back to the portal.
+                if (string.Equals(r.Author?.Trim(), "tromba-portal", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var target = r.Id.Trim();
+                var reason = r.Reason.Trim();
+                if (target.Length == 0 || target == "*" || reason.Length == 0) continue;
+
+                if (!DateOnly.TryParseExact(r.Expires.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expDate))
+                {
+                    continue;
+                }
+
+                var expiresAt = new DateTimeOffset(expDate.Year, expDate.Month, expDate.Day, 23, 59, 59, TimeSpan.Zero);
+                if (expiresAt <= scannedAt) continue;
+
+                list.Add(new PortalLocalSuppression(
+                    TargetType: "Cve",
+                    TargetValue: target,
+                    ReasonType: MapKindToReason(r.Kind),
+                    Justification: reason,
+                    ExpiresAt: expiresAt,
+                    Author: string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim()));
+            }
+
+            if (list.Count > 0)
+            {
+                localSuppressions = list;
             }
         }
 
@@ -554,7 +643,8 @@ public static class PortalClient
             Source: "CI",
             ScannedAt: scannedAt,
             Packages: packages,
-            Findings: findingMap.Values.ToList());
+            Findings: findingMap.Values.ToList(),
+            LocalSuppressions: localSuppressions);
     }
 
     public static async Task<PortalScanUploadResult> PushScanAsync(
@@ -594,7 +684,7 @@ public static class PortalClient
             var parsed = string.IsNullOrWhiteSpace(body)
                 ? null
                 : JsonSerializer.Deserialize(body, PortalJsonContext.Default.PortalScanUploadResponse);
-            verbose($"uploaded scan to portal (project={context.ProjectSlug}, branch={context.Branch}, packages={payload.Packages.Count}, findings={payload.Findings.Count}, scanId={parsed?.ScanId})");
+            verbose($"uploaded scan to portal (project={context.ProjectSlug}, branch={context.Branch}, defaultBranch={context.DefaultBranch}, baselineUpdated={parsed?.DefaultBranchUpdated}, packages={payload.Packages.Count}, findings={payload.Findings.Count}, scanId={parsed?.ScanId})");
             return new PortalScanUploadResult(parsed, Degraded: false, Warning: null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -665,5 +755,13 @@ public static class PortalClient
         "notexploitable" => "not-affected",
         "mitigated" => "mitigated",
         _ => "risk-accepted",
+    };
+
+    private static string MapKindToReason(string? kind) => kind?.Trim().ToLowerInvariant() switch
+    {
+        "false-positive" => "FalsePositive",
+        "not-affected" => "NotExploitable",
+        "mitigated" => "Mitigated",
+        _ => "Temporary",
     };
 }

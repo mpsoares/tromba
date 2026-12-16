@@ -270,6 +270,8 @@ public static class ScanPipeline
         var portalContext = PortalContext.Resolve(opts, displayTarget, SourceRevision(displayTarget, deps.GetEnvironmentVariable), deps.GetEnvironmentVariable, warnings);
         if (portalContext is not null)
         {
+            // Zero-network license discovery ensures full SBOM SPDX licenses are exposed to the Portal.
+            opts.Licenses = true;
             var sync = await PortalClient.FetchPolicyAsync(
                 portalContext,
                 http,
@@ -636,6 +638,7 @@ public static class ScanPipeline
                 active,
                 report.SuppressedFindings,
                 report.Licenses,
+                opts.Suppressions,
                 deps.Clock());
             var upload = await PortalClient.PushScanAsync(
                 portalContext,

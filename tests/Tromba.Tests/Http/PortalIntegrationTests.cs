@@ -121,12 +121,14 @@ public sealed class PortalIntegrationTests
         Assert.Equal("CI", doc.RootElement.GetProperty("source").GetString());
 
         var packages = doc.RootElement.GetProperty("packages").EnumerateArray().ToList();
-        Assert.Contains(packages, p =>
+        var lodash = packages.Single(p =>
             p.GetProperty("ecosystem").GetString() == "npm"
             && p.GetProperty("name").GetString() == "lodash");
+        Assert.Equal("MIT", lodash.GetProperty("license").GetString());
 
         var findings = doc.RootElement.GetProperty("findings").EnumerateArray().ToList();
         Assert.NotEmpty(findings);
+        Assert.Contains(findings, f => f.GetProperty("isSuppressed").GetBoolean());
     }
 
     [Fact]
