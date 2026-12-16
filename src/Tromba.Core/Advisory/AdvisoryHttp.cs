@@ -55,7 +55,26 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
 
     public HttpPolicy Policy { get; } = policy;
 
-    public async Task<HttpPayload> SendAsync(HttpMethod method, string url, byte[]? jsonBody, IReadOnlyList<KeyValuePair<string, string>> headers, CancellationToken ct)
+    public Task<HttpPayload> SendAsync(HttpMethod method, string url, byte[]? jsonBody, IReadOnlyList<KeyValuePair<string, string>> headers, CancellationToken ct) =>
+        SendCoreAsync(method, url, jsonBody, headers, async (resp, safeUrl, token) =>
+            new HttpPayload(await ReadBoundedAsync(resp.Content, safeUrl, token).ConfigureAwait(false), resp.Headers.TryGetValues("Link", out var lv) ? string.Join(",", lv) : null), ct);
+
+    /// <summary>
+    /// GET whose 2xx body is handed to <paramref name="read"/> as a stream instead of being buffered: for documents that are
+    /// large but only partly needed (npm packuments). <paramref name="maxBytes"/> bounds the decompressed body.
+    /// </summary>
+    public Task<T> GetStreamAsync<T>(string url, IReadOnlyList<KeyValuePair<string, string>> headers, long maxBytes, Func<Stream, CancellationToken, Task<T>> read, CancellationToken ct) =>
+        SendCoreAsync(HttpMethod.Get, url, null, headers, async (resp, safeUrl, token) =>
+        {
+            var stream = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                return await read(new LimitedReadStream(stream, maxBytes, safeUrl), token).ConfigureAwait(false);
+            }
+        }, ct);
+
+    private async Task<T> SendCoreAsync<T>(HttpMethod method, string url, byte[]? jsonBody, IReadOnlyList<KeyValuePair<string, string>> headers,
+        Func<HttpResponseMessage, string, CancellationToken, Task<T>> read, CancellationToken ct)
     {
         var safeUrl = UrlRedaction.SanitizeUrl(url);
         var verb = method.Method;
@@ -103,28 +122,6 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
 
             using (resp)
             {
-                byte[] body;
-                try
-                {
-                    body = await ReadBoundedAsync(resp.Content, safeUrl, cts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw new AdvisoryHttpException($"HTTP {verb} {safeUrl} timed out after {Policy.Timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)}s");
-                }
-                catch (Exception ex) when (ex is HttpRequestException or IOException)
-                {
-                    last = new AdvisoryHttpException($"HTTP {verb} {safeUrl} failed while reading response: {UrlRedaction.SanitizeErrorText(ex.Message)}");
-                    if (attempt < Policy.MaxRetries)
-                    {
-                        Policy.Retrying?.Invoke(false);
-                        await Policy.Delay(Backoff(attempt, null), ct).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    throw last;
-                }
-
                 var status = (int)resp.StatusCode;
                 if (resp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
@@ -144,8 +141,26 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
                     throw new AdvisoryHttpException($"HTTP {status} from {safeUrl}") { StatusCode = resp.StatusCode };
                 }
 
-                var link = resp.Headers.TryGetValues("Link", out var lv) ? string.Join(",", lv) : null;
-                return new HttpPayload(body, link);
+                try
+                {
+                    return await read(resp, safeUrl, cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new AdvisoryHttpException($"HTTP {verb} {safeUrl} timed out after {Policy.Timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)}s");
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException)
+                {
+                    last = new AdvisoryHttpException($"HTTP {verb} {safeUrl} failed while reading response: {UrlRedaction.SanitizeErrorText(ex.Message)}");
+                    if (attempt < Policy.MaxRetries)
+                    {
+                        Policy.Retrying?.Invoke(false);
+                        await Policy.Delay(Backoff(attempt, null), ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    throw last;
+                }
             }
         }
 
@@ -201,6 +216,44 @@ public sealed class AdvisoryHttp(HttpClient client, HttpPolicy policy)
             return ms.ToArray();
         }
     }
+}
+
+/// <summary>Read-only pass-through that fails once more than the allowed number of bytes has been read.</summary>
+internal sealed class LimitedReadStream(Stream inner, long maxBytes, string safeUrl) : Stream
+{
+    private long _read;
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => _read; set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        Count(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    private int Count(int n)
+    {
+        if ((_read += n) > maxBytes)
+        {
+            throw new AdvisoryHttpException($"response from {safeUrl} exceeds {maxBytes} byte limit");
+        }
+
+        return n;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
 public static class UrlRedaction
