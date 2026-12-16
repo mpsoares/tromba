@@ -2,17 +2,17 @@
 class Tromba < Formula
   desc "Dependency vulnerability scanner for NuGet and npm: CLI gate and terminal UI"
   homepage "https://github.com/mpsoares/tromba"
-  version "0.25.0"
+  version "0.25.1"
   license "MIT"
 
   on_linux do
     on_arm do
-      url "https://github.com/mpsoares/tromba/releases/download/v0.25.0/tromba-0.25.0-linux-arm64.tar.gz"
-      sha256 "7ee12bda858c766844af9a718db53fd0c5a836054eeb8d1fec3e42f04b691621"
+      url "https://github.com/mpsoares/tromba/releases/download/v0.25.1/tromba-0.25.1-linux-arm64.tar.gz"
+      sha256 "ae7f84c46494f75adfd2ec0f10d20095a5729d97db43fb9541aeee71c2cafc7c"
     end
     on_intel do
-      url "https://github.com/mpsoares/tromba/releases/download/v0.25.0/tromba-0.25.0-linux-x64.tar.gz"
-      sha256 "64ec64b8da3e89bcf7012166acb23a61669ee68798014775795390868da63bf6"
+      url "https://github.com/mpsoares/tromba/releases/download/v0.25.1/tromba-0.25.1-linux-x64.tar.gz"
+      sha256 "e54a5e79b73f093cc2027e32031720c105be059e8519386d72c3938887c96a60"
     end
   end
 
