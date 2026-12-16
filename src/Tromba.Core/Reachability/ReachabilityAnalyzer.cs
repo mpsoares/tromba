@@ -13,6 +13,8 @@ public sealed class ReachabilityInput
     public required QueryResult Query { get; init; }
     public IReadOnlyList<UserSymbolEntry> UserSymbols { get; init; } = [];
     public Action<string> Verbose { get; init; } = _ => { };
+    /// <summary>Called before each project analysis with (analyses started, total analyses, project): large repos take minutes.</summary>
+    public Action<int, int, string>? Progress { get; init; }
 }
 
 /// <summary>
@@ -33,6 +35,9 @@ public static class ReachabilityAnalyzer
             .GroupBy(o => (o.Ecosystem, o.ProjectPath, o.InventoryPath))
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var total = findings.SelectMany(f => f.Locations.Select(l => (f.Package.Ecosystem, l.ProjectPath, Ctx: f.Package.Ecosystem == Ecosystems.NuGet ? BaseTfm(l.Context) : l.Context)))
+            .Where(k => k.Ecosystem is Ecosystems.NuGet or Ecosystems.Npm).Distinct().Count();
+        var started = 0;
         foreach (var f in findings)
         {
             ct.ThrowIfCancellationRequested();
@@ -46,7 +51,10 @@ public static class ReachabilityAnalyzer
                     var key = (loc.ProjectPath, BaseTfm(loc.Context));
                     if (!nuget.TryGetValue(key, out var a))
                     {
+                        input.Progress?.Invoke(++started, total, loc.ProjectPath);
+                        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         nuget[key] = a = NuGetProjectAnalysis.Run(input.RootDir, loc.ProjectPath, key.Item2, occs.Where(o => BaseTfm(o.Context) == key.Item2).ToList(), input.Verbose, ct);
+                        input.Verbose($"reachability: {loc.ProjectPath} ({key.Item2}) analyzed in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds:F1}s");
                     }
 
                     loc.Reachability = a.Verdict(f.Package.Name, symbols, builtIn);
@@ -56,6 +64,7 @@ public static class ReachabilityAnalyzer
                     var key = (loc.ProjectPath, loc.Context);
                     if (!npm.TryGetValue(key, out var a))
                     {
+                        input.Progress?.Invoke(++started, total, loc.ProjectPath);
                         npm[key] = a = NpmProjectAnalysis.Run(input.RootDir, loc.ProjectPath, loc.Context, occs, input.Verbose, ct);
                     }
 

@@ -437,6 +437,7 @@ public static class ScanPipeline
                     Query = query,
                     UserSymbols = userSymbols,
                     Verbose = verbose,
+                    Progress = (i, n, project) => tracker?.Stage(ScanStage.Analysis, $"Reachability: {project}", i, n),
                 }, ct);
             }
 
