@@ -141,6 +141,17 @@ public sealed class ReachabilityCliTests
     }
 
     [Fact]
+    public async Task Reachability_reports_per_project_progress()
+    {
+        var (repo, src) = NuGetRepo();
+        var events = new List<Tromba.Scanning.ScanProgress>();
+        await Tromba.Scanning.ScanPipeline.ExecuteAsync(Tromba.Cli.ArgParser.Parse(["scan", repo, "--source", src, "--reachability", "--no-cache"]).Options,
+            new Tromba.Scanning.ScanDependencies { Clock = () => TestSupport.FixedNow }, _ => { }, TestContext.Current.CancellationToken, events.Add);
+        var p = Assert.Single(events, e => e.Activity.StartsWith("Reachability: ", StringComparison.Ordinal));
+        Assert.Equal((1, 1), (p.Processed, p.Total));
+    }
+
+    [Fact]
     public async Task NuGet_verdicts_from_the_built_assembly()
     {
         var (repo, src) = NuGetRepo();

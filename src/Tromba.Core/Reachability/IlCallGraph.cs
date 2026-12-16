@@ -155,6 +155,7 @@ public static class IlCallGraph
         private readonly Dictionary<string, List<(IlAssembly, TypeDefinitionHandle)>> _instantiatedBySuper = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<(string Name, string Pred)>> _pendingVirtual = new(StringComparer.Ordinal);
         private readonly HashSet<(string, string)> _virtualSeen = [];
+        private readonly HashSet<(int, int)> _cctorSeen = [];
 
         public void Run()
         {
@@ -221,6 +222,12 @@ public static class IlCallGraph
 
         private void Enqueue(IlAssembly asm, MethodDefinitionHandle mh, string? predKey)
         {
+            // Already visited: its member key was touched and its first predecessor recorded on the first visit.
+            if (_visited.Contains((asm.Index, MetadataTokens.GetToken(mh))))
+            {
+                return;
+            }
+
             var md = asm.Md;
             var def = md.GetMethodDefinition(mh);
             var name = md.GetString(def.Name);
@@ -249,7 +256,13 @@ public static class IlCallGraph
             }
         }
 
-        private void Cctor(IlAssembly asm, TypeDefinitionHandle th, string predKey) => EnqueueType(asm, th, predKey, (_, n) => n == ".cctor");
+        private void Cctor(IlAssembly asm, TypeDefinitionHandle th, string predKey)
+        {
+            if (_cctorSeen.Add((asm.Index, MetadataTokens.GetToken(th))))
+            {
+                EnqueueType(asm, th, predKey, (_, n) => n == ".cctor");
+            }
+        }
 
         private void Ctors(TypeName t, string predKey)
         {
@@ -562,6 +575,13 @@ public static class IlCallGraph
 
         private void HandleToken(IlAssembly asm, int op, int token, string selfKey)
         {
+            // calli (stand-alone sig) and ldstr (user-string token, not an entity handle): skipping them up front avoids an
+            // exception per string literal.
+            if (op is 0x29 or 0x72)
+            {
+                return;
+            }
+
             EntityHandle h;
             try
             {
@@ -599,8 +619,6 @@ public static class IlCallGraph
                         Type(asm, h, selfKey, activate: true);
                     }
 
-                    break;
-                case 0x29 or 0x72: // calli (stand-alone sig), ldstr
                     break;
                 default:
                     Type(asm, h, selfKey, activate: false);
