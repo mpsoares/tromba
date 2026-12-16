@@ -12,6 +12,7 @@ using Tromba.Enrichment;
 using Tromba.Health;
 using Tromba.Managed;
 using Tromba.Model;
+using Tromba.Portal;
 using Tromba.Reachability;
 using Tromba.Render;
 using Tromba.Scanning;
@@ -47,6 +48,9 @@ internal static class DoctorCommand
                                   (by itself without target/other flags, outputs the focused Trivy compatibility report)
           --trivy-path <path>     Explicit absolute path to the trivy executable (never relative)
           --feeds                 Verify configured private feeds with known package probes
+          --portal-url <url>      Verify Tromba Portal connectivity and API key auth (default: TROMBA_PORTAL_URL)
+          --api-key <key>         Tromba Portal API key (default: TROMBA_API_KEY; never printed)
+          --portal-project <slug> Project slug to probe on Tromba Portal
           --network               Accepted for compatibility (network checks always run)
           --timeout <seconds>     Per-request timeout for network probes and the update check (default: 15)
           --no-color              Disable ANSI colors (also honored via NO_COLOR env var or piped output)
@@ -74,8 +78,8 @@ internal static class DoctorCommand
     private const string UnknownsNote =
         "Doctor does not scan files, pull images, auto-install Trivy, download DBs, or test registry credentials. Registry reachability and DB freshness for your target are unknown until a scan runs.";
 
-    private static readonly string[] SecretEnvVars = ["GITHUB_TOKEN", "TROMBA_ADO_TOKEN", "SYSTEM_ACCESSTOKEN", "TROMBA_NUGET_TOKEN", "TROMBA_NPM_TOKEN"];
-    private static readonly string[] RuntimeEnvVars = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "TROMBA_CACHE_DIR", "TROMBA_NO_CACHE", "TRIVY_CACHE_DIR", "NO_COLOR", "TROMBA_NUGET_FEED", "TROMBA_NPM_FEED", "TROMBA_NUGET_PROBE", "TROMBA_NPM_PROBE"];
+    private static readonly string[] SecretEnvVars = ["GITHUB_TOKEN", "TROMBA_ADO_TOKEN", "SYSTEM_ACCESSTOKEN", "TROMBA_NUGET_TOKEN", "TROMBA_NPM_TOKEN", "TROMBA_API_KEY"];
+    private static readonly string[] RuntimeEnvVars = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "TROMBA_CACHE_DIR", "TROMBA_NO_CACHE", "TRIVY_CACHE_DIR", "NO_COLOR", "TROMBA_NUGET_FEED", "TROMBA_NPM_FEED", "TROMBA_NUGET_PROBE", "TROMBA_NPM_PROBE", "TROMBA_PORTAL_URL", "TROMBA_PORTAL_PROJECT", "TROMBA_PORTAL_BRANCH", "TROMBA_PORTAL_DEFAULT_BRANCH", "TROMBA_PORTAL_STRICT"];
     private static readonly string[] ToolchainNames = ["dotnet", "npm", "pnpm", "yarn"];
 
     private sealed record DoctorCheck(
@@ -101,6 +105,9 @@ internal static class DoctorCommand
         string? configPath = null;
         string? baselinePath = null;
         string? cacheDir = null;
+        string? portalUrl = null;
+        string? apiKey = null;
+        string? portalProject = null;
         int? timeoutSeconds = null;
 
         for (var i = 0; i < args.Count; i++)
@@ -162,6 +169,30 @@ internal static class DoctorCommand
                     }
 
                     break;
+                case "--portal-url":
+                    portalUrl = Value();
+                    if (string.IsNullOrWhiteSpace(portalUrl))
+                    {
+                        return await Usage(stderr, "--portal-url requires a URL").ConfigureAwait(false);
+                    }
+
+                    break;
+                case "--api-key":
+                    apiKey = Value();
+                    if (string.IsNullOrWhiteSpace(apiKey))
+                    {
+                        return await Usage(stderr, "--api-key requires a value").ConfigureAwait(false);
+                    }
+
+                    break;
+                case "--portal-project":
+                    portalProject = Value();
+                    if (string.IsNullOrWhiteSpace(portalProject))
+                    {
+                        return await Usage(stderr, "--portal-project requires a project slug").ConfigureAwait(false);
+                    }
+
+                    break;
                 case "--network":
                     if (eq > 0)
                     {
@@ -218,7 +249,7 @@ internal static class DoctorCommand
 
         // Preserve exact backwards-compatible output shape for `tromba doctor --trivy [--trivy-path ...] [--json]`.
         if (noConfig && configPath is not null) return await Usage(stderr, "--config and --no-config cannot be combined").ConfigureAwait(false);
-        var trivyOnlyMode = checkTrivy && !checkFeeds && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && timeoutSeconds is null;
+        var trivyOnlyMode = checkTrivy && !checkFeeds && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && portalUrl is null && apiKey is null && portalProject is null && timeoutSeconds is null;
         if (trivyOnlyMode)
         {
             return await RunTrivyOnlyAsync(trivyPath, json, useColor, stdout, stderr, deps, ct).ConfigureAwait(false);
@@ -230,6 +261,9 @@ internal static class DoctorCommand
             noConfig: noConfig,
             baselinePath: baselinePath,
             cacheDir: cacheDir,
+            portalUrl: portalUrl,
+            apiKey: apiKey,
+            portalProject: portalProject,
             explicitTrivy: checkTrivy,
             trivyPath: trivyPath,
             network: true, // always online; --network is accepted for compatibility
@@ -275,6 +309,9 @@ internal static class DoctorCommand
         bool noConfig,
         string? baselinePath,
         string? cacheDir,
+        string? portalUrl,
+        string? apiKey,
+        string? portalProject,
         bool explicitTrivy,
         string? trivyPath,
         bool network,
@@ -302,6 +339,9 @@ internal static class DoctorCommand
             Baseline = baselinePath,
             CacheDir = cacheDir,
             TrivyPath = trivyPath,
+            PortalUrl = portalUrl,
+            ApiKey = apiKey,
+            PortalProject = portalProject,
         };
         if (noConfig) opts.ExplicitFlags.Add("--no-config");
         if (baselinePath is not null) opts.ExplicitFlags.Add("--baseline");
@@ -390,11 +430,15 @@ internal static class DoctorCommand
         // 8. Toolchains check (pure PATH lookup; zero subprocesses)
         checks.Add(CheckToolchains(opts, hasNuGet, hasNpm, hasUnassessedNuGet, deps.GetEnvironmentVariable));
 
-        // 9. Network checks and update check (always; unreachable endpoints warn, bounded by --timeout)
+        // 9. Network checks, Portal check, and update check (always; unreachable endpoints warn, bounded by --timeout)
         var probeTimeout = timeoutSeconds ?? (opts.ExplicitFlags.Contains("--timeout") ? opts.TimeoutSeconds : DefaultNetworkTimeoutSeconds);
         try
         {
             checks.AddRange(await CheckNetworkAsync(opts, hasNuGet, hasNpm, probeTimeout, deps, ct).ConfigureAwait(false));
+            if (await CheckPortalAsync(opts, targetValid ? fullTarget : targetArg, TimeSpan.FromSeconds(probeTimeout), deps, ct).ConfigureAwait(false) is { } portalCheck)
+            {
+                checks.Add(portalCheck);
+            }
             checks.Add(await CheckUpdateAsync(TimeSpan.FromSeconds(probeTimeout), deps, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException)
@@ -826,6 +870,54 @@ internal static class DoctorCommand
         }
 
         return new DoctorCheck("environment", "environment", "ok", summary);
+    }
+
+    private static async Task<DoctorCheck?> CheckPortalAsync(
+        ScanOptions opts,
+        string displayTarget,
+        TimeSpan timeout,
+        ScanDependencies deps,
+        CancellationToken ct)
+    {
+        var rawUrl = !string.IsNullOrWhiteSpace(opts.PortalUrl)
+            ? opts.PortalUrl.Trim()
+            : deps.GetEnvironmentVariable("TROMBA_PORTAL_URL")?.Trim();
+        var rawKey = !string.IsNullOrWhiteSpace(opts.ApiKey)
+            ? opts.ApiKey.Trim()
+            : deps.GetEnvironmentVariable("TROMBA_API_KEY")?.Trim();
+
+        if (string.IsNullOrWhiteSpace(rawUrl) && string.IsNullOrWhiteSpace(rawKey))
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return new DoctorCheck(
+                "portal",
+                "integrations",
+                "warn",
+                "TROMBA_API_KEY is set without TROMBA_PORTAL_URL / --portal-url",
+                NextStep: "Set TROMBA_PORTAL_URL (or pass --portal-url <url>) to enable Tromba Portal sync.");
+        }
+
+        var portalWarnings = new List<string>();
+        var context = PortalContext.Resolve(opts, displayTarget, null, deps.GetEnvironmentVariable, portalWarnings);
+        if (context is null)
+        {
+            return new DoctorCheck(
+                "portal",
+                "integrations",
+                "warn",
+                portalWarnings.FirstOrDefault() ?? "portal configuration is incomplete",
+                NextStep: "Set both TROMBA_PORTAL_URL (http/https) and TROMBA_API_KEY (or pass --portal-url and --api-key).");
+        }
+
+        using var http = deps.HttpHandler is { } h
+            ? new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan }
+            : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All }, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        var probe = await PortalClient.ProbeAsync(context, http, timeout, ct).ConfigureAwait(false);
+        return new DoctorCheck("portal", "integrations", probe.Status, probe.Summary, probe.Detail, probe.NextStep);
     }
 
     private static async Task<DoctorCheck> CheckTrivyAsync(

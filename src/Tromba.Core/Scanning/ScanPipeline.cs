@@ -50,6 +50,8 @@ public sealed class ScanOutcome
 
     public List<PackageOccurrence> Occurrences { get; init; } = [];
     public List<Inventory.ContextGraph> Graphs { get; init; } = [];
+    /// <summary>Portal upload summary when Tromba Portal sync succeeded.</summary>
+    public PortalUploadSummary? PortalUpload { get; init; }
     /// <summary>Fatal pre-scan error (target/config/baseline): caller fails fast with exit 2 and never writes --output.</summary>
     public string? FatalError { get; init; }
 }
@@ -268,6 +270,7 @@ public static class ScanPipeline
         using var gc = new GcOnExit(cache, verbose);
         using var http = CreateHttpClient(deps);
         var portalContext = PortalContext.Resolve(opts, displayTarget, SourceRevision(displayTarget, deps.GetEnvironmentVariable), deps.GetEnvironmentVariable, warnings);
+        PortalEffectivePolicy? portalPolicy = null;
         if (portalContext is not null)
         {
             // Zero-network license discovery ensures full SBOM SPDX licenses are exposed to the Portal.
@@ -278,13 +281,19 @@ public static class ScanPipeline
                 TimeSpan.FromSeconds(opts.TimeoutSeconds),
                 cache,
                 verbose,
-                ct).ConfigureAwait(false);
+                ct,
+                deps.Delay).ConfigureAwait(false);
             if (sync.Warning is not null)
             {
+                if (portalContext.Strict && sync.Degraded)
+                {
+                    return Fatal("PORTAL_SYNC_ERROR", portalContext.BaseUri.ToString(), $"--portal-strict enabled: {sync.Warning}");
+                }
                 warnings.Add(sync.Warning);
             }
             if (sync.Policy is not null)
             {
+                portalPolicy = sync.Policy;
                 PortalClient.ApplyPolicy(opts, sync.Policy);
             }
         }
@@ -630,6 +639,7 @@ public static class ScanPipeline
         tracker?.Stage(ScanStage.Rendering, "Preparing results", hits: report.Metadata.Providers.Sum(p => p.CacheHits));
         ReportViews.Evaluate(report, active, report.Managed is null ? null : allActiveManaged);
 
+        PortalUploadSummary? portalUpload = null;
         if (portalContext is not null)
         {
             var uploadPayload = PortalClient.BuildUploadRequest(
@@ -639,17 +649,35 @@ public static class ScanPipeline
                 report.SuppressedFindings,
                 report.Licenses,
                 opts.Suppressions,
-                deps.Clock());
+                deps.Clock(),
+                portalPolicy,
+                opts.LicenseConfig);
             var upload = await PortalClient.PushScanAsync(
                 portalContext,
                 uploadPayload,
                 http,
                 TimeSpan.FromSeconds(opts.TimeoutSeconds),
                 verbose,
-                ct).ConfigureAwait(false);
+                ct,
+                deps.Delay).ConfigureAwait(false);
             if (upload.Warning is not null)
             {
+                if (portalContext.Strict && upload.Degraded)
+                {
+                    return Fatal("PORTAL_UPLOAD_ERROR", portalContext.BaseUri.ToString(), $"--portal-strict enabled: {upload.Warning}");
+                }
                 warnings.Add(upload.Warning);
+            }
+            else if (upload.Response is { } resp)
+            {
+                portalUpload = new PortalUploadSummary(
+                    ProjectUrl: portalContext.BuildProjectUiUrl(resp.ProjectId),
+                    ProjectSlug: resp.ProjectSlug,
+                    ProjectId: resp.ProjectId,
+                    ScanId: resp.ScanId,
+                    DefaultBranchUpdated: resp.DefaultBranchUpdated,
+                    PackageCount: uploadPayload.Packages.Count,
+                    FindingCount: uploadPayload.Findings.Count);
             }
         }
 
@@ -665,6 +693,7 @@ public static class ScanPipeline
             RefreshBaseline = refreshBaseline,
             Occurrences = disc.Occurrences,
             Graphs = disc.Graphs,
+            PortalUpload = portalUpload,
             Warnings = warnings,
         };
     }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -16,6 +17,10 @@ public sealed record PortalEffectivePolicy(
     Guid? ProjectId,
     IReadOnlyList<PortalLicenseRule> LicenseRules,
     IReadOnlyList<PortalSuppressionRule> Suppressions);
+
+public sealed record PortalCachedPolicy(
+    string? ETag,
+    PortalEffectivePolicy Policy);
 
 public sealed record PortalLicenseRule(
     string SpdxId,
@@ -92,6 +97,28 @@ public sealed record PortalScanUploadResponse(
     string CommitSha,
     bool DefaultBranchUpdated);
 
+public sealed record PortalUploadSummary(
+    string ProjectUrl,
+    string ProjectSlug,
+    Guid ProjectId,
+    Guid ScanId,
+    bool DefaultBranchUpdated,
+    int PackageCount,
+    int FindingCount);
+
+public sealed record PortalProbeResult(
+    bool Configured,
+    bool Healthy,
+    bool Authenticated,
+    bool ProjectExists,
+    HttpStatusCode? StatusCode,
+    int LicenseRuleCount,
+    int SuppressionCount,
+    string Status,
+    string Summary,
+    string? Detail = null,
+    string? NextStep = null);
+
 public sealed record PortalContext(
     Uri BaseUri,
     string ApiKey,
@@ -100,8 +127,12 @@ public sealed record PortalContext(
     string Branch,
     string DefaultBranch,
     string CommitSha,
-    string? RepositoryUrl)
+    string? RepositoryUrl,
+    bool Strict = false)
 {
+    public string BuildProjectUiUrl(Guid projectId) =>
+        new Uri(BaseUri, $"projects/{projectId}").ToString();
+
     public static PortalContext? Resolve(
         ScanOptions opts,
         string displayTarget,
@@ -155,7 +186,7 @@ public sealed record PortalContext(
             env("CI_PROJECT_PATH"),
             rawProjectName)!);
 
-        var (gitBranch, gitSha, gitDefaultBranch) = ReadGitHead(repoDir);
+        var (gitBranch, gitSha, gitDefaultBranch, gitRemoteUrl) = ReadGitMetadata(repoDir);
 
         var branch = FirstNonEmpty(
             opts.PortalBranch,
@@ -181,10 +212,13 @@ public sealed record PortalContext(
             gitSha,
             "unknown")!;
 
-        var repoUrl = FirstNonEmpty(
+        var repoUrl = SanitizeRepositoryUrl(FirstNonEmpty(
             env("BUILD_REPOSITORY_URI"),
             env("CI_PROJECT_URL"),
-            CombineGitHubRepoUrl(env("GITHUB_SERVER_URL"), env("GITHUB_REPOSITORY")));
+            CombineGitHubRepoUrl(env("GITHUB_SERVER_URL"), env("GITHUB_REPOSITORY")),
+            gitRemoteUrl));
+
+        var strict = opts.PortalStrict || ScanPipeline.IsTruthy(env("TROMBA_PORTAL_STRICT"));
 
         var normalizedBase = new Uri(baseUri.ToString().TrimEnd('/') + "/");
         return new PortalContext(
@@ -195,7 +229,8 @@ public sealed record PortalContext(
             branch,
             defaultBranch,
             commitSha,
-            repoUrl);
+            repoUrl,
+            strict);
     }
 
     private static string? FirstNonEmpty(params string?[] values)
@@ -241,7 +276,99 @@ public sealed record PortalContext(
         return result.Length > 0 ? result[..Math.Min(150, result.Length)] : "default-project";
     }
 
-    private static (string? Branch, string? CommitSha, string? DefaultBranch) ReadGitHead(string startDir)
+    /// <summary>
+    /// Normalizes common git remote URLs (including SCP-style SSH) to browsable HTTPS URLs and strips embedded credentials.
+    /// </summary>
+    internal static string? SanitizeRepositoryUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+
+        // SCP-style git remote: git@github.com:org/repo.git
+        if (!trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            var at = trimmed.IndexOf('@', StringComparison.Ordinal);
+            var colon = at >= 0 ? trimmed.IndexOf(':', at + 1) : -1;
+            if (at >= 0 && colon > at + 1 && colon + 1 < trimmed.Length)
+            {
+                var host = trimmed[(at + 1)..colon];
+                var path = trimmed[(colon + 1)..].TrimStart('/');
+                if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+                {
+                    path = path[..^4];
+                }
+                return $"https://{host}/{path}";
+            }
+
+            return null;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (uri.Scheme is not ("http" or "https" or "ssh"))
+        {
+            return null;
+        }
+
+        var builder = new UriBuilder(uri)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty,
+        };
+
+        if (string.Equals(uri.Scheme, "ssh", StringComparison.OrdinalIgnoreCase))
+        {
+            builder.Scheme = "https";
+            builder.Port = -1;
+        }
+
+        var clean = builder.Uri.ToString().TrimEnd('/');
+        if (clean.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            clean = clean[..^4];
+        }
+
+        return clean;
+    }
+
+    internal static string? ParseOriginRemoteUrl(string gitConfigText)
+    {
+        var inOrigin = false;
+        using var reader = new StringReader(gitConfigText);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith(';'))
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                inOrigin = string.Equals(trimmed, "[remote \"origin\"]", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (inOrigin)
+            {
+                var eq = trimmed.IndexOf('=', StringComparison.Ordinal);
+                if (eq > 0 && string.Equals(trimmed[..eq].Trim(), "url", StringComparison.OrdinalIgnoreCase))
+                {
+                    return trimmed[(eq + 1)..].Trim();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static (string? Branch, string? CommitSha, string? DefaultBranch, string? RemoteUrl) ReadGitMetadata(string startDir)
     {
         try
         {
@@ -265,8 +392,27 @@ public sealed record PortalContext(
 
                 if (gitDir is null) continue;
 
+                // Resolve common git dir for linked worktrees (.git/commondir) so config & remotes are found too.
+                var commonGitDir = gitDir;
+                var commonDirFile = Path.Combine(gitDir, "commondir");
+                if (File.Exists(commonDirFile))
+                {
+                    var relCommon = File.ReadAllText(commonDirFile).Trim();
+                    if (!string.IsNullOrWhiteSpace(relCommon))
+                    {
+                        commonGitDir = Path.GetFullPath(relCommon, gitDir);
+                    }
+                }
+
+                string? remoteUrl = null;
+                var configPath = Path.Combine(commonGitDir, "config");
+                if (File.Exists(configPath))
+                {
+                    remoteUrl = ParseOriginRemoteUrl(File.ReadAllText(configPath));
+                }
+
                 string? defaultBranch = null;
-                var originHeadPath = Path.Combine(gitDir, "refs", "remotes", "origin", "HEAD");
+                var originHeadPath = Path.Combine(commonGitDir, "refs", "remotes", "origin", "HEAD");
                 if (File.Exists(originHeadPath))
                 {
                     var originHead = File.ReadAllText(originHeadPath).Trim();
@@ -278,7 +424,7 @@ public sealed record PortalContext(
                 }
 
                 var headPath = Path.Combine(gitDir, "HEAD");
-                if (!File.Exists(headPath)) return (null, null, defaultBranch);
+                if (!File.Exists(headPath)) return (null, null, defaultBranch, remoteUrl);
 
                 var head = File.ReadAllText(headPath).Trim();
                 if (head.StartsWith("ref:", StringComparison.OrdinalIgnoreCase))
@@ -287,12 +433,12 @@ public sealed record PortalContext(
                     var branch = refName.StartsWith("refs/heads/", StringComparison.Ordinal)
                         ? refName["refs/heads/".Length..]
                         : refName;
-                    var refFile = Path.Combine(gitDir, refName.Replace('/', Path.DirectorySeparatorChar));
+                    var refFile = Path.Combine(commonGitDir, refName.Replace('/', Path.DirectorySeparatorChar));
                     string? sha = File.Exists(refFile) ? File.ReadAllText(refFile).Trim() : null;
-                    return (branch, sha is { Length: >= 7 } ? sha : null, defaultBranch);
+                    return (branch, sha is { Length: >= 7 } ? sha : null, defaultBranch, remoteUrl);
                 }
 
-                return (null, head.Length >= 7 ? head : null, defaultBranch);
+                return (null, head.Length >= 7 ? head : null, defaultBranch, remoteUrl);
             }
         }
         catch
@@ -300,7 +446,7 @@ public sealed record PortalContext(
             // Best-effort git metadata discovery; never fail a scan.
         }
 
-        return (null, null, null);
+        return (null, null, null, null);
     }
 }
 
@@ -320,6 +466,7 @@ public sealed record PortalScanUploadResult(
     PropertyNameCaseInsensitive = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(PortalEffectivePolicy))]
+[JsonSerializable(typeof(PortalCachedPolicy))]
 [JsonSerializable(typeof(PortalScanUploadRequest))]
 [JsonSerializable(typeof(PortalScanUploadResponse))]
 internal partial class PortalJsonContext : JsonSerializerContext;
@@ -328,6 +475,8 @@ public static class PortalClient
 {
     private const string ApiKeyHeader = "X-Api-Key";
     private const string CacheNamespace = "portal-policy";
+    internal const int GzipThresholdBytes = 16 * 1024;
+    private const int MaxTransientRetries = 2;
 
     public static async Task<PortalPolicyFetchResult> FetchPolicyAsync(
         PortalContext context,
@@ -335,36 +484,51 @@ public static class PortalClient
         TimeSpan timeout,
         DiskCache? cache,
         Action<string> verbose,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         var cacheKey = $"{context.BaseUri}::{context.ProjectSlug}";
+        var cachedEntry = TryReadCachedPolicy(cache, cacheKey);
 
         try
         {
             var projectUri = new Uri(context.BaseUri, $"api/v1/policy?project={Uri.EscapeDataString(context.ProjectSlug)}");
-            var (status, body) = await GetWithApiKeyAsync(http, projectUri, context.ApiKey, timeout, ct).ConfigureAwait(false);
+            var (status, body, etag) = await GetWithApiKeyAsync(
+                http, projectUri, context.ApiKey, cachedEntry?.ETag, timeout, delay, ct).ConfigureAwait(false);
 
             // First-ever scan for a new project slug: fall back to global policy endpoint.
             if (status == HttpStatusCode.NotFound)
             {
                 verbose($"portal project \"{context.ProjectSlug}\" not found yet; fetching global policy");
                 var globalUri = new Uri(context.BaseUri, "api/v1/policy");
-                (status, body) = await GetWithApiKeyAsync(http, globalUri, context.ApiKey, timeout, ct).ConfigureAwait(false);
+                (status, body, etag) = await GetWithApiKeyAsync(
+                    http, globalUri, context.ApiKey, cachedEntry?.ETag, timeout, delay, ct).ConfigureAwait(false);
             }
 
-            if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            if (status == HttpStatusCode.NotModified && cachedEntry is not null)
+            {
+                verbose($"portal policy unchanged (HTTP 304 Not Modified; {cachedEntry.Policy.LicenseRules.Count} license rule(s), {cachedEntry.Policy.Suppressions.Count} active suppression(s))");
+                return new PortalPolicyFetchResult(cachedEntry.Policy, Degraded: false, FromCache: true, Warning: null);
+            }
+
+            if (status == HttpStatusCode.Unauthorized)
             {
                 return TryFallbackToCache(
-                    cache,
-                    cacheKey,
-                    $"portal policy sync failed (HTTP {(int)status} {status}); continuing in degraded fallback mode with local policy");
+                    cachedEntry,
+                    "portal authentication failed (HTTP 401 Unauthorized): check --api-key / TROMBA_API_KEY (key may be invalid or revoked); continuing in degraded fallback mode with local policy");
+            }
+
+            if (status == HttpStatusCode.Forbidden)
+            {
+                return TryFallbackToCache(
+                    cachedEntry,
+                    $"portal access denied (HTTP 403 Forbidden) for project \"{context.ProjectSlug}\": API key may be scoped to a different project; continuing in degraded fallback mode with local policy");
             }
 
             if ((int)status < 200 || (int)status >= 300)
             {
                 return TryFallbackToCache(
-                    cache,
-                    cacheKey,
+                    cachedEntry,
                     $"portal policy sync failed (HTTP {(int)status}); continuing in degraded fallback mode with local policy");
             }
 
@@ -372,12 +536,11 @@ public static class PortalClient
             if (policy is null)
             {
                 return TryFallbackToCache(
-                    cache,
-                    cacheKey,
+                    cachedEntry,
                     "portal returned an empty policy response; continuing in degraded fallback mode with local policy");
             }
 
-            cache?.Set(CacheNamespace, cacheKey, policy, PortalJsonContext.Default.PortalEffectivePolicy);
+            cache?.Set(CacheNamespace, cacheKey, new PortalCachedPolicy(etag, policy), PortalJsonContext.Default.PortalCachedPolicy);
             verbose($"fetched portal policy ({policy.LicenseRules.Count} license rule(s), {policy.Suppressions.Count} active suppression(s))");
             return new PortalPolicyFetchResult(policy, Degraded: false, FromCache: false, Warning: null);
         }
@@ -389,16 +552,136 @@ public static class PortalClient
         {
             var reason = ex is TaskCanceledException ? $"request timed out after {(int)timeout.TotalSeconds}s" : ex.Message;
             return TryFallbackToCache(
-                cache,
-                cacheKey,
+                cachedEntry,
                 $"portal unreachable at {context.BaseUri} ({reason}); continuing in degraded fallback mode with local policy");
+        }
+    }
+
+    public static async Task<PortalProbeResult> ProbeAsync(
+        PortalContext context,
+        HttpClient http,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        try
+        {
+            var healthUri = new Uri(context.BaseUri, "health");
+            using var healthReq = new HttpRequestMessage(HttpMethod.Get, healthUri);
+            using var healthCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            healthCts.CancelAfter(timeout);
+
+            using var healthResp = await http.SendAsync(healthReq, healthCts.Token).ConfigureAwait(false);
+            if (!healthResp.IsSuccessStatusCode)
+            {
+                return new PortalProbeResult(
+                    Configured: true,
+                    Healthy: false,
+                    Authenticated: false,
+                    ProjectExists: false,
+                    StatusCode: healthResp.StatusCode,
+                    LicenseRuleCount: 0,
+                    SuppressionCount: 0,
+                    Status: "warn",
+                    Summary: $"portal health check at {context.BaseUri} returned HTTP {(int)healthResp.StatusCode}",
+                    NextStep: "Verify the Tromba Portal service and database are healthy.");
+            }
+
+            var projectUri = new Uri(context.BaseUri, $"api/v1/policy?project={Uri.EscapeDataString(context.ProjectSlug)}");
+            var (status, body, _) = await GetWithApiKeyAsync(http, projectUri, context.ApiKey, null, timeout, null, ct).ConfigureAwait(false);
+            var projectExists = status == HttpStatusCode.OK;
+
+            if (status == HttpStatusCode.NotFound)
+            {
+                var globalUri = new Uri(context.BaseUri, "api/v1/policy");
+                (status, body, _) = await GetWithApiKeyAsync(http, globalUri, context.ApiKey, null, timeout, null, ct).ConfigureAwait(false);
+            }
+
+            if (status == HttpStatusCode.Unauthorized)
+            {
+                return new PortalProbeResult(
+                    Configured: true,
+                    Healthy: true,
+                    Authenticated: false,
+                    ProjectExists: false,
+                    StatusCode: status,
+                    LicenseRuleCount: 0,
+                    SuppressionCount: 0,
+                    Status: "error",
+                    Summary: $"portal reachable at {context.BaseUri}, but API key was rejected (HTTP 401 Unauthorized)",
+                    NextStep: "Verify TROMBA_API_KEY / --api-key is valid and not revoked.");
+            }
+
+            if (status == HttpStatusCode.Forbidden)
+            {
+                return new PortalProbeResult(
+                    Configured: true,
+                    Healthy: true,
+                    Authenticated: false,
+                    ProjectExists: false,
+                    StatusCode: status,
+                    LicenseRuleCount: 0,
+                    SuppressionCount: 0,
+                    Status: "error",
+                    Summary: $"portal reachable at {context.BaseUri}, but API key is forbidden for project \"{context.ProjectSlug}\" (HTTP 403)",
+                    NextStep: "Use a global API key or a key scoped to this project slug.");
+            }
+
+            if ((int)status < 200 || (int)status >= 300)
+            {
+                return new PortalProbeResult(
+                    Configured: true,
+                    Healthy: true,
+                    Authenticated: false,
+                    ProjectExists: false,
+                    StatusCode: status,
+                    LicenseRuleCount: 0,
+                    SuppressionCount: 0,
+                    Status: "warn",
+                    Summary: $"portal policy probe returned HTTP {(int)status}",
+                    NextStep: "Check Portal logs and API key configuration.");
+            }
+
+            var policy = JsonSerializer.Deserialize(body, PortalJsonContext.Default.PortalEffectivePolicy);
+            var ruleCount = policy?.LicenseRules.Count ?? 0;
+            var supCount = policy?.Suppressions.Count ?? 0;
+            var projectNote = projectExists
+                ? $"project \"{context.ProjectSlug}\" registered"
+                : $"project \"{context.ProjectSlug}\" will auto-register on first scan";
+
+            return new PortalProbeResult(
+                Configured: true,
+                Healthy: true,
+                Authenticated: true,
+                ProjectExists: projectExists,
+                StatusCode: status,
+                LicenseRuleCount: ruleCount,
+                SuppressionCount: supCount,
+                Status: "ok",
+                Summary: $"connected to {context.BaseUri} ({projectNote}; {ruleCount} license rule(s), {supCount} active suppression(s))");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or TimeoutException)
+        {
+            var reason = ex is TaskCanceledException ? $"timed out after {(int)timeout.TotalSeconds}s" : ex.Message;
+            return new PortalProbeResult(
+                Configured: true,
+                Healthy: false,
+                Authenticated: false,
+                ProjectExists: false,
+                StatusCode: null,
+                LicenseRuleCount: 0,
+                SuppressionCount: 0,
+                Status: "warn",
+                Summary: $"portal unreachable at {context.BaseUri} ({reason})",
+                NextStep: "Check TROMBA_PORTAL_URL, network/proxy access, and that the Portal is running.");
         }
     }
 
     public static void ApplyPolicy(ScanOptions opts, PortalEffectivePolicy policy)
     {
-        var approvedLicenses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         foreach (var rule in policy.LicenseRules)
         {
             var spdx = rule.SpdxId?.Trim();
@@ -414,7 +697,6 @@ public static class PortalClient
             }
             else if (string.Equals(rule.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
             {
-                approvedLicenses.Add(spdx);
                 if (!opts.DenyLicenses.Contains(spdx, StringComparer.OrdinalIgnoreCase)
                     && !opts.AllowLicenses.Contains(spdx, StringComparer.OrdinalIgnoreCase))
                 {
@@ -489,7 +771,9 @@ public static class PortalClient
         IReadOnlyList<SuppressedFinding>? suppressedFindings,
         LicenseSummary? licenses,
         IReadOnlyList<SuppressionRule>? configuredSuppressions,
-        DateTimeOffset scannedAt)
+        DateTimeOffset scannedAt,
+        PortalEffectivePolicy? effectivePolicy = null,
+        LicenseConfig? licenseConfig = null)
     {
         var licenseLookup = new Dictionary<(string Eco, string Name, string Ver), string>();
         if (licenses?.Packages is { Count: > 0 } licPkgs)
@@ -618,10 +902,55 @@ public static class PortalClient
             }
         }
 
-        List<PortalLocalSuppression>? localSuppressions = null;
+        // Surface Portal ReviewRequired license policies as Medium license findings for Auditor visibility.
+        if (effectivePolicy is not null && licenses?.Packages is { Count: > 0 } inventoryPkgs)
+        {
+            var reviewSpdx = effectivePolicy.LicenseRules
+                .Where(r => string.Equals(r.Decision, "ReviewRequired", StringComparison.OrdinalIgnoreCase)
+                            && !string.IsNullOrWhiteSpace(r.SpdxId))
+                .Select(r => r.SpdxId.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var suppressedLicenses = effectivePolicy.Suppressions
+                .Where(s => string.Equals(s.TargetType, "License", StringComparison.OrdinalIgnoreCase)
+                            && !string.IsNullOrWhiteSpace(s.TargetValue))
+                .Select(s => s.TargetValue.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (reviewSpdx.Count > 0)
+            {
+                foreach (var lp in inventoryPkgs)
+                {
+                    if (lp.Allowed || lp.PolicyExcluded) continue;
+                    var spdx = lp.License?.Trim();
+                    if (string.IsNullOrWhiteSpace(spdx) || !reviewSpdx.Contains(spdx)) continue;
+
+                    var eco = lp.Ecosystem.Trim().ToLowerInvariant();
+                    var name = lp.Name.Trim();
+                    var ver = lp.ResolvedVersion.Trim();
+                    var key = (eco, name, ver, spdx);
+                    if (findingMap.ContainsKey(key)) continue;
+
+                    findingMap[key] = new PortalScanFinding(
+                        Ecosystem: eco,
+                        PackageName: name,
+                        PackageVersion: ver,
+                        Type: "License",
+                        ExternalId: spdx,
+                        Severity: "Medium",
+                        FixedVersion: null,
+                        EpssScore: null,
+                        IsKev: false,
+                        IsSuppressed: suppressedLicenses.Contains(spdx));
+                }
+            }
+        }
+
+        var localSuppressionList = new List<PortalLocalSuppression>();
+        var localSuppressionSeen = new HashSet<(string Type, string Target)>();
+
         if (configuredSuppressions is { Count: > 0 })
         {
-            var list = new List<PortalLocalSuppression>();
             foreach (var r in configuredSuppressions)
             {
                 // Never echo portal-fetched suppressions back to the portal.
@@ -630,30 +959,77 @@ public static class PortalClient
                     continue;
                 }
 
-                var target = r.Id.Trim();
+                var rawId = r.Id.Trim();
+                var rawPkg = r.Package?.Trim();
                 var reason = r.Reason.Trim();
-                if (target.Length == 0 || target == "*" || reason.Length == 0) continue;
+                if (reason.Length == 0) continue;
 
-                if (!DateOnly.TryParseExact(r.Expires.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expDate))
+                if (!TryParseFutureExpiry(r.Expires, scannedAt, out var expiresAt))
                 {
                     continue;
                 }
 
-                var expiresAt = new DateTimeOffset(expDate.Year, expDate.Month, expDate.Day, 23, 59, 59, TimeSpan.Zero);
-                if (expiresAt <= scannedAt) continue;
+                string targetType;
+                string targetValue;
+                if (rawId == "*" && !string.IsNullOrWhiteSpace(rawPkg))
+                {
+                    targetType = "Package";
+                    targetValue = rawPkg;
+                }
+                else if (rawId.Length > 0 && rawId != "*")
+                {
+                    targetType = "Cve";
+                    targetValue = rawId;
+                }
+                else
+                {
+                    continue;
+                }
 
-                list.Add(new PortalLocalSuppression(
-                    TargetType: "Cve",
-                    TargetValue: target,
-                    ReasonType: MapKindToReason(r.Kind),
-                    Justification: reason,
-                    ExpiresAt: expiresAt,
-                    Author: string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim()));
+                if (localSuppressionSeen.Add((targetType, targetValue.ToLowerInvariant())))
+                {
+                    localSuppressionList.Add(new PortalLocalSuppression(
+                        TargetType: targetType,
+                        TargetValue: targetValue,
+                        ReasonType: MapKindToReason(r.Kind),
+                        Justification: reason,
+                        ExpiresAt: expiresAt,
+                        Author: string.IsNullOrWhiteSpace(r.Author) ? null : r.Author.Trim()));
+                }
             }
+        }
 
-            if (list.Count > 0)
+        if (licenseConfig?.Allow is { Count: > 0 } licAllows)
+        {
+            foreach (var allow in licAllows)
             {
-                localSuppressions = list;
+                if (string.Equals(allow.Author?.Trim(), "tromba-portal", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var pkg = allow.Package?.Trim();
+                if (string.IsNullOrWhiteSpace(pkg)) continue;
+
+                if (!TryParseFutureExpiry(allow.Expires, scannedAt, out var expiresAt))
+                {
+                    continue;
+                }
+
+                var reason = string.IsNullOrWhiteSpace(allow.Reason)
+                    ? "Local license exception from .tromba/config.yaml"
+                    : allow.Reason.Trim();
+
+                if (localSuppressionSeen.Add(("Package", pkg.ToLowerInvariant())))
+                {
+                    localSuppressionList.Add(new PortalLocalSuppression(
+                        TargetType: "Package",
+                        TargetValue: pkg,
+                        ReasonType: "Temporary",
+                        Justification: reason,
+                        ExpiresAt: expiresAt,
+                        Author: string.IsNullOrWhiteSpace(allow.Author) ? null : allow.Author.Trim()));
+                }
             }
         }
 
@@ -668,7 +1044,7 @@ public static class PortalClient
             ScannedAt: scannedAt,
             Packages: packages,
             Findings: findingMap.Values.ToList(),
-            LocalSuppressions: localSuppressions);
+            LocalSuppressions: localSuppressionList.Count > 0 ? localSuppressionList : null);
     }
 
     public static async Task<PortalScanUploadResult> PushScanAsync(
@@ -677,39 +1053,78 @@ public static class PortalClient
         HttpClient http,
         TimeSpan timeout,
         Action<string> verbose,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         try
         {
             var uri = new Uri(context.BaseUri, "api/v1/scans");
-            var json = JsonSerializer.Serialize(payload, PortalJsonContext.Default.PortalScanUploadRequest);
+            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, PortalJsonContext.Default.PortalScanUploadRequest);
+            var useGzip = jsonBytes.Length >= GzipThresholdBytes;
+            byte[] bodyBytes = useGzip ? CompressGzip(jsonBytes) : jsonBytes;
 
-            using var req = new HttpRequestMessage(HttpMethod.Post, uri)
+            HttpStatusCode lastStatus = 0;
+            string lastBody = string.Empty;
+
+            for (var attempt = 0; attempt <= MaxTransientRetries; attempt++)
             {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-            req.Headers.TryAddWithoutValidation(ApiKeyHeader, context.ApiKey);
-            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                using var content = new ByteArrayContent(bodyBytes);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+                if (useGzip)
+                {
+                    content.Headers.ContentEncoding.Add("gzip");
+                }
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(timeout);
+                using var req = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
+                req.Headers.TryAddWithoutValidation(ApiKeyHeader, context.ApiKey);
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var resp = await http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(timeout);
 
-            if (!resp.IsSuccessStatusCode)
-            {
-                return new PortalScanUploadResult(
-                    Response: null,
-                    Degraded: true,
-                    Warning: $"portal scan upload failed (HTTP {(int)resp.StatusCode} {resp.StatusCode}); continuing in degraded fallback mode (local scan results unaffected)");
+                try
+                {
+                    using var resp = await http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+                    lastStatus = resp.StatusCode;
+                    lastBody = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        var parsed = string.IsNullOrWhiteSpace(lastBody)
+                            ? null
+                            : JsonSerializer.Deserialize(lastBody, PortalJsonContext.Default.PortalScanUploadResponse);
+                        var compressNote = useGzip ? $", gzip {bodyBytes.Length / 1024}KB/{jsonBytes.Length / 1024}KB" : "";
+                        verbose($"uploaded scan to portal (project={context.ProjectSlug}, branch={context.Branch}, defaultBranch={context.DefaultBranch}, baselineUpdated={parsed?.DefaultBranchUpdated}, packages={payload.Packages.Count}, findings={payload.Findings.Count}, scanId={parsed?.ScanId}{compressNote})");
+                        return new PortalScanUploadResult(parsed, Degraded: false, Warning: null);
+                    }
+
+                    if (!IsTransientStatus(lastStatus) || attempt == MaxTransientRetries)
+                    {
+                        break;
+                    }
+                }
+                catch (HttpRequestException) when (attempt < MaxTransientRetries)
+                {
+                    // Retry transient socket/connection errors.
+                }
+
+                if (delay is not null)
+                {
+                    await delay(TimeSpan.FromMilliseconds(250 * (attempt + 1)), ct).ConfigureAwait(false);
+                }
             }
 
-            var parsed = string.IsNullOrWhiteSpace(body)
-                ? null
-                : JsonSerializer.Deserialize(body, PortalJsonContext.Default.PortalScanUploadResponse);
-            verbose($"uploaded scan to portal (project={context.ProjectSlug}, branch={context.Branch}, defaultBranch={context.DefaultBranch}, baselineUpdated={parsed?.DefaultBranchUpdated}, packages={payload.Packages.Count}, findings={payload.Findings.Count}, scanId={parsed?.ScanId})");
-            return new PortalScanUploadResult(parsed, Degraded: false, Warning: null);
+            var errorDetail = lastStatus switch
+            {
+                HttpStatusCode.Unauthorized => "portal scan upload rejected (HTTP 401 Unauthorized): check --api-key / TROMBA_API_KEY",
+                HttpStatusCode.Forbidden => $"portal scan upload denied (HTTP 403 Forbidden) for project \"{context.ProjectSlug}\": API key may be scoped to a different project",
+                _ => $"portal scan upload failed (HTTP {(int)lastStatus} {lastStatus})",
+            };
+
+            return new PortalScanUploadResult(
+                Response: null,
+                Degraded: true,
+                Warning: $"{errorDetail}; continuing in degraded fallback mode (local scan results unaffected)");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -725,31 +1140,81 @@ public static class PortalClient
         }
     }
 
-    private static async Task<(HttpStatusCode Status, string Body)> GetWithApiKeyAsync(
+    private static async Task<(HttpStatusCode Status, string Body, string? ETag)> GetWithApiKeyAsync(
         HttpClient http,
         Uri uri,
         string apiKey,
+        string? ifNoneMatch,
         TimeSpan timeout,
+        Func<TimeSpan, CancellationToken, Task>? delay,
         CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.TryAddWithoutValidation(ApiKeyHeader, apiKey);
-        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        for (var attempt = 0; attempt <= MaxTransientRetries; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.TryAddWithoutValidation(ApiKeyHeader, apiKey);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+            {
+                req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
 
-        using var resp = await http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
-        return (resp.StatusCode, body);
+            try
+            {
+                using var resp = await http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+                var body = resp.StatusCode == HttpStatusCode.NotModified
+                    ? string.Empty
+                    : await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                var etag = resp.Headers.ETag?.ToString();
+
+                if (!IsTransientStatus(resp.StatusCode) || attempt == MaxTransientRetries)
+                {
+                    return (resp.StatusCode, body, etag);
+                }
+            }
+            catch (HttpRequestException) when (attempt < MaxTransientRetries)
+            {
+                // Retry transient transport failure.
+            }
+
+            if (delay is not null)
+            {
+                await delay(TimeSpan.FromMilliseconds(250 * (attempt + 1)), ct).ConfigureAwait(false);
+            }
+        }
+
+        throw new HttpRequestException($"GET {uri} failed after retries");
     }
 
-    private static PortalPolicyFetchResult TryFallbackToCache(DiskCache? cache, string cacheKey, string baseWarning)
+    private static PortalCachedPolicy? TryReadCachedPolicy(DiskCache? cache, string cacheKey)
     {
-        if (cache is not null && cache.TryGet(CacheNamespace, cacheKey, PortalJsonContext.Default.PortalEffectivePolicy, out var cachedPolicy))
+        if (cache is null) return null;
+
+        if (cache.TryGet(CacheNamespace, cacheKey, PortalJsonContext.Default.PortalCachedPolicy, out var wrapped)
+            && wrapped?.Policy is not null)
+        {
+            return wrapped;
+        }
+
+        // Backwards compatibility with older cache entries written before ETag wrapping.
+        if (cache.TryGet(CacheNamespace, cacheKey, PortalJsonContext.Default.PortalEffectivePolicy, out var legacy)
+            && legacy is not null)
+        {
+            return new PortalCachedPolicy(null, legacy);
+        }
+
+        return null;
+    }
+
+    private static PortalPolicyFetchResult TryFallbackToCache(PortalCachedPolicy? cached, string baseWarning)
+    {
+        if (cached is not null)
         {
             return new PortalPolicyFetchResult(
-                cachedPolicy,
+                cached.Policy,
                 Degraded: true,
                 FromCache: true,
                 Warning: $"{baseWarning} (using cached portal policy)");
@@ -786,6 +1251,38 @@ public static class PortalClient
         b ??= new PortalReachability(ReachabilityStatuses.Unknown);
         return ReachabilityStatuses.Rank(b.Status) > ReachabilityStatuses.Rank(a.Status) ? b : a;
     }
+
+    private static bool TryParseFutureExpiry(string? rawDate, DateTimeOffset now, out DateTimeOffset expiresAt)
+    {
+        expiresAt = default;
+        if (string.IsNullOrWhiteSpace(rawDate)) return false;
+
+        if (!DateOnly.TryParseExact(rawDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expDate))
+        {
+            return false;
+        }
+
+        var candidate = new DateTimeOffset(expDate.Year, expDate.Month, expDate.Day, 23, 59, 59, TimeSpan.Zero);
+        if (candidate <= now) return false;
+        expiresAt = candidate;
+        return true;
+    }
+
+    private static byte[] CompressGzip(byte[] input)
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gz.Write(input, 0, input.Length);
+        }
+        return ms.ToArray();
+    }
+
+    private static bool IsTransientStatus(HttpStatusCode status) => status is
+        HttpStatusCode.TooManyRequests or
+        HttpStatusCode.BadGateway or
+        HttpStatusCode.ServiceUnavailable or
+        HttpStatusCode.GatewayTimeout;
 
     private static string SelectExternalId(FindingAdvisory advisory)
     {
