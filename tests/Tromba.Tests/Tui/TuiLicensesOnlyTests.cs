@@ -71,8 +71,10 @@ public sealed partial class TuiTests
         app.HandleKey(C('1'));
         Assert.Equal(ResultsTab.Licenses, app.Tab);
         app.HandleKey(C('e'));
+        Assert.Equal(TuiScreen.Export, app.Screen);
+        Assert.Equal(TuiApp.LicenseExportFormats, app.ActiveExportFormats);
+        app.HandleKey(K(ConsoleKey.Escape));
         Assert.Equal(TuiScreen.Results, app.Screen);
-        Assert.Contains("licenses --format", app.Toast, StringComparison.Ordinal);
     }
 
     [Fact]

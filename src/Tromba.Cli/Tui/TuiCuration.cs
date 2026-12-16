@@ -35,7 +35,7 @@ public sealed partial class TuiApp
         if (SelectedItem() is not LicenseInventoryItem item) return;
         if (!LicenseTiers.IsUnknownMarker(item.License))
         {
-            Toast = "This package has a license declaration. Review it in the repository config.";
+            OpenTierEditForItem(item);
             return;
         }
         _curateItem = item;
@@ -110,11 +110,14 @@ public sealed partial class TuiApp
             editor.AppendLicenseOverride(rule, catalog: true);
             if (Value(TierField) is { } tier)
             {
-                // A tier classifies the license id for every package that uses it; never remap a known one from here.
-                var current = LicenseTiers.Classify(rule.License, (previous.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase));
-                if (current != LicenseTiers.Unknown && current != tier)
-                    throw new ConfigException($"{rule.License} is already {current}. Change licenses.tiers in the catalog to remap it.");
-                if (current == LicenseTiers.Unknown) editor.Set(["tiers", rule.License], tier);
+                // A tier classifies the license id for every package that uses it; allow adding unknown or updating custom catalog tiers,
+                // while keeping built-in SPDX remaps guarded (use T on Licenses to explicitly remap a known SPDX license).
+                var customTiers = (previous.Tiers ?? []).ToDictionary(t => t.Key.Trim(), t => t.Value, StringComparer.OrdinalIgnoreCase);
+                var current = LicenseTiers.Classify(rule.License, customTiers);
+                var isCustomInCatalog = customTiers.ContainsKey(rule.License.Trim());
+                if (current != LicenseTiers.Unknown && current != tier && !isCustomInCatalog)
+                    throw new ConfigException($"{rule.License} is already {current}. Press T on Licenses or edit licenses.tiers to remap it.");
+                if (current == LicenseTiers.Unknown || isCustomInCatalog) editor.Set(["tiers", rule.License], tier);
             }
             var text = editor.ToString();
             var settings = File.Exists(anchor) ? File.ReadAllText(anchor) : "";

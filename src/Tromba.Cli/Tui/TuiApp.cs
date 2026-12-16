@@ -17,6 +17,7 @@ public enum TuiScreen
     Why,
     Suppress,
     Curate,
+    Tiers,
     Export,
     Actions,
     Advisories,
@@ -30,6 +31,8 @@ public enum ResultsTab
     Health,
     Diagnostics,
     Managed,
+    Feeds,
+    Decisions,
 }
 
 /// <summary>
@@ -48,6 +51,7 @@ public sealed partial class TuiApp
     public static readonly string[] ExportFormats = [ReportFormats.ActionMarkdown, ReportFormats.PrComment, ReportFormats.Html, InteractiveHtml, ReportFormats.Json, ReportFormats.Markdown, ReportFormats.Sarif, ReportFormats.Csv, ReportFormats.CycloneDx, ReportFormats.Table, ReportFormats.FeedsCsv];
 
     private readonly Func<ScanOptions, Action<ScanProgress>, CancellationToken, Task<ScanOutcome>> _scanner;
+    private readonly ScanDependencies _deps;
     private volatile ScanProgress? _progress;
     public ScanProgress? Progress => _progress;
     private readonly Func<DateTimeOffset> _clock;
@@ -61,15 +65,16 @@ public sealed partial class TuiApp
     private List<Finding> _active = [];
     private List<ManagedFinding> _activeManaged = [];
 
-    public TuiApp(ConfigForm form, Func<ScanOptions, CancellationToken, Task<ScanOutcome>> scanner, Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
-        : this(form, (options, _, ct) => scanner(options, ct), clock, color, initialError, initialWarnings) { }
+    public TuiApp(ConfigForm form, Func<ScanOptions, CancellationToken, Task<ScanOutcome>> scanner, Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null, ScanDependencies? deps = null)
+        : this(form, (options, _, ct) => scanner(options, ct), clock, color, initialError, initialWarnings, deps) { }
 
     internal TuiApp(ConfigForm form, Func<ScanOptions, Action<ScanProgress>, CancellationToken, Task<ScanOutcome>> scanner,
-        Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null)
+        Func<DateTimeOffset> clock, bool color, string? initialError = null, IEnumerable<string>? initialWarnings = null, ScanDependencies? deps = null)
     {
         Form = form;
         _scanner = scanner;
         _clock = clock;
+        _deps = deps ?? new ScanDependencies { Clock = clock };
         _theme = new Theme(color);
         _color = color;
         ConfigError = initialError;
@@ -95,8 +100,8 @@ public sealed partial class TuiApp
     public bool ToastError { get; private set; }
     public ScanOutcome? Outcome { get; private set; }
     public ScanOptions? LastOptions { get; private set; }
-    /// <summary>The scan in flight (tests await it, then call <see cref="Poll"/>).</summary>
-    public Task? PendingScan => _scanTask;
+    /// <summary>The operation in flight (tests await it, then call <see cref="Poll"/>).</summary>
+    public Task? PendingScan => _scanTask ?? (Task?)_feedTask ?? _auditTask;
     public int SpinnerFrame { get; private set; }
 
     // Results explorer state (client-side triage over all active findings; no re-query).
@@ -152,8 +157,13 @@ public sealed partial class TuiApp
 
     public static readonly string[] SuppressLabels = ["Advisory ID", "Package", "Reason", "Author (optional)", "Expires (YYYY-MM-DD)"];
 
-    /// <summary>Exit code after the UI closes: 0 before any scan, otherwise the last scan's 0/1/2.</summary>
-    public int ExitCode => HasScanned && Outcome is not null ? ExitCodes.Compute(Outcome.Report.AssessmentStatus, Outcome.Report.PolicyStatus) : ExitCodes.Ok;
+    /// <summary>Exit code after the UI closes: 0 before any run, otherwise the last run's 0/1/2.</summary>
+    public int ExitCode => !HasScanned ? ExitCodes.Ok : Mode switch
+    {
+        ResultMode.Feeds => FeedOutcome?.Report.ExitCode ?? ExitCodes.Ok,
+        ResultMode.Audit => AuditOutcome is { FailOnExpired: true, Report.HasExpired: true } ? ExitCodes.PolicyFailure : ExitCodes.Ok,
+        _ => Outcome is not null ? ExitCodes.Compute(Outcome.Report.AssessmentStatus, Outcome.Report.PolicyStatus) : ExitCodes.Ok,
+    };
 
     public List<Finding> ActiveFindings => _active;
 
@@ -161,7 +171,7 @@ public sealed partial class TuiApp
 
     public void StartScan()
     {
-        if (_scanTask is not null)
+        if (PendingScan is not null)
         {
             return;
         }
@@ -176,6 +186,18 @@ public sealed partial class TuiApp
             ConfigError = ex.Message;
             Screen = TuiScreen.Config;
             Dirty = true;
+            return;
+        }
+
+        if (_profile == Profile.Feeds)
+        {
+            StartFeedCheck(o);
+            return;
+        }
+
+        if (_profile == Profile.Audit)
+        {
+            StartDecisionAudit(o);
             return;
         }
 
@@ -211,12 +233,13 @@ public sealed partial class TuiApp
         }
     }
 
-    public TimeSpan ScanElapsed => _scanTask is null ? TimeSpan.Zero : _clock() - _scanStarted;
+    public TimeSpan ScanElapsed => PendingScan is null ? TimeSpan.Zero : _clock() - _scanStarted;
 
     /// <summary>Advance the spinner and absorb a finished scan. Call on every loop iteration.</summary>
     public void Poll()
     {
-        if (_scanTask is null)
+        var pending = PendingScan;
+        if (pending is null)
         {
             return;
         }
@@ -229,16 +252,31 @@ public sealed partial class TuiApp
             Dirty = true;
         }
 
-        if (!_scanTask.IsCompleted)
+        if (!pending.IsCompleted)
         {
             return;
         }
 
-        var task = _scanTask;
-        _scanTask = null;
         _scanCts?.Dispose();
         _scanCts = null;
         Dirty = true;
+
+        if (_feedTask is { } feedTask)
+        {
+            _feedTask = null;
+            CompleteFeedCheck(feedTask, now);
+            return;
+        }
+
+        if (_auditTask is { } auditTask)
+        {
+            _auditTask = null;
+            CompleteDecisionAudit(auditTask, now);
+            return;
+        }
+
+        var task = _scanTask!;
+        _scanTask = null;
         if (task.IsCanceled || (task.IsFaulted && task.Exception!.InnerExceptions.All(e => e is OperationCanceledException)))
         {
             Screen = TuiScreen.Config;
@@ -255,8 +293,11 @@ public sealed partial class TuiApp
 
         var outcome = task.Result;
         Outcome = outcome;
+        FeedOutcome = null;
+        AuditOutcome = null;
         HasScanned = true;
         LicensesOnlyResults = LastOptions!.LicensesOnly;
+        Mode = LicensesOnlyResults ? ResultMode.Licenses : ResultMode.Scan;
         if (outcome.FatalError is not null)
         {
             Screen = TuiScreen.Config;
@@ -381,7 +422,7 @@ public sealed partial class TuiApp
     }
 
     public List<CoverageItem> VisibleCoverage() =>
-        Outcome?.Report.Coverage.Items.Where(i => !CoverageGapsOnly || i.Status is CoverageStatuses.Unassessed or CoverageStatuses.Unsupported or CoverageStatuses.Failed).ToList() ?? [];
+        ActiveCoverage?.Items.Where(i => !CoverageGapsOnly || i.Status is CoverageStatuses.Unassessed or CoverageStatuses.Unsupported or CoverageStatuses.Failed).ToList() ?? [];
 
     public List<LicenseInventoryItem> VisibleLicenses()
     {
@@ -407,6 +448,8 @@ public sealed partial class TuiApp
         ResultsTab.Health => Outcome?.Report.Health?.Signals.Count ?? 0,
         ResultsTab.Licenses => VisibleLicenses().Count,
         ResultsTab.Managed => FilteredManaged.Count,
+        ResultsTab.Feeds => VisibleFeedItems().Count,
+        ResultsTab.Decisions => VisibleDecisions().Count,
         _ => GroupBy switch { "finding" => Filtered.Count, "project" => ProjectGroups.Count, _ => PackageGroups.Count },
     };
 
@@ -424,6 +467,8 @@ public sealed partial class TuiApp
             ResultsTab.Health => Outcome!.Report.Health!.Signals[Cursor],
             ResultsTab.Licenses => VisibleLicenses()[Cursor],
             ResultsTab.Managed => FilteredManaged[Cursor],
+            ResultsTab.Feeds => VisibleFeedItems()[Cursor],
+            ResultsTab.Decisions => VisibleDecisions()[Cursor],
             _ => GroupBy switch { "finding" => Filtered[Cursor], "project" => ProjectGroups[Cursor], _ => PackageGroups[Cursor] },
         };
     }
@@ -505,6 +550,7 @@ public sealed partial class TuiApp
             case TuiScreen.Detail: DetailKey(k); break;
             case TuiScreen.Why: WhyKey(k); break;
             case TuiScreen.Curate: CurateKey(k); break;
+            case TuiScreen.Tiers: TiersKey(k); break;
             case TuiScreen.Suppress: SuppressKey(k); break;
             case TuiScreen.Export: ExportKey(k); break;
             case TuiScreen.Actions or TuiScreen.Advisories: MenuKey(k); break;
@@ -560,6 +606,12 @@ public sealed partial class TuiApp
 
             if (IsSave(k))
             {
+                if (!CanSaveConfig)
+                {
+                    ConfigNotice = $"Saving .tromba/config.yaml is disabled in {ProfileNames[(int)_profile]} profile.";
+                    return;
+                }
+
                 ConfirmSave = true;
                 ConfigNotice = null;
                 return;
@@ -575,7 +627,7 @@ public sealed partial class TuiApp
         if (k.Key == ConsoleKey.F3)
         {
             _advanced = Compact;
-            Form.Cursor = _entryRow = 0;
+            Form.Cursor = _entryRow = _profileCursor = 0;
             return;
         }
         if (Compact && EntryKey(k)) return;
@@ -584,26 +636,54 @@ public sealed partial class TuiApp
         {
             case ConsoleKey.UpArrow:
             case ConsoleKey.Tab when (k.Modifiers & ConsoleModifiers.Shift) != 0:
-                Form.Cursor = (Form.Cursor - 1 + ConfigForm.Fields.Count) % ConfigForm.Fields.Count;
+                MoveConfigCursor(-1);
                 return;
             case ConsoleKey.DownArrow:
             case ConsoleKey.Tab:
-                Form.Cursor = (Form.Cursor + 1) % ConfigForm.Fields.Count;
+                MoveConfigCursor(+1);
                 return;
             case ConsoleKey.PageUp:
-                Form.Cursor = Math.Max(0, Form.Cursor - 10);
+                JumpConfigCursor(-10);
                 return;
             case ConsoleKey.PageDown:
-                Form.Cursor = Math.Min(ConfigForm.Fields.Count - 1, Form.Cursor + 10);
+                JumpConfigCursor(+10);
                 return;
             case ConsoleKey.Escape:
-                if (HasScanned && Outcome?.FatalError is null)
+                if (!Compact)
                 {
-                    Screen = TuiScreen.Results;
+                    _advanced = false;
+                    Form.Cursor = 0;
+                    _entryRow = 0;
+                    _profileCursor = 0;
                 }
 
                 return;
         }
+
+        var entry = FocusedConfigEntry();
+        if (entry.Id == "audit-scope")
+        {
+            if (k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.RightArrow)
+                AuditScope = AuditScopeChoices[(Array.IndexOf(AuditScopeChoices, AuditScope) + 1) % AuditScopeChoices.Length];
+            else if (k.Key == ConsoleKey.LeftArrow)
+                AuditScope = AuditScopeChoices[(Array.IndexOf(AuditScopeChoices, AuditScope) + AuditScopeChoices.Length - 1) % AuditScopeChoices.Length];
+            return;
+        }
+
+        if (entry.Id == "audit-fail-on-expired")
+        {
+            if (k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar or ConsoleKey.LeftArrow or ConsoleKey.RightArrow)
+                AuditFailOnExpired = !AuditFailOnExpired;
+            return;
+        }
+
+        if (entry.Kind == FieldKind.Button)
+        {
+            if (k.Key is ConsoleKey.Enter or ConsoleKey.Spacebar) StartScan();
+            return;
+        }
+
+        if (entry.FormIndex is { } fi) f = ConfigForm.Fields[fi];
 
         switch (f.Kind)
         {
@@ -683,17 +763,19 @@ public sealed partial class TuiApp
                 OpenDetail();
                 return;
             case ConsoleKey.Escape:
-                if (Toast is not null)
-                {
-                    Toast = null;
-                }
-
+                Toast = null;
+                _advanced = false;
+                Form.Cursor = 0;
+                _entryRow = 0;
+                _profileCursor = 0;
+                Screen = TuiScreen.Config;
                 return;
             case ConsoleKey.F1:
                 ShowHelp = true;
                 return;
             case ConsoleKey.F3:
                 _advanced = true;
+                _profileCursor = 0;
                 Screen = TuiScreen.Config;
                 return;
         }
@@ -707,33 +789,38 @@ public sealed partial class TuiApp
         switch (k.KeyChar)
         {
             case 'q': Quit = true; return;
-            case 'i':
+            case 'i' when Outcome is not null:
                 DetailItem = ViewReport().Metadata;
                 DetailScroll = 0;
                 Screen = TuiScreen.Detail;
                 return;
             case '?': ShowHelp = true; return;
+            case '1' when Mode == ResultMode.Feeds: SwitchTab(ResultsTab.Feeds); return;
+            case '1' when Mode == ResultMode.Audit: SwitchTab(ResultsTab.Decisions); return;
             case '1' when !LicensesOnlyResults: SwitchTab(ResultsTab.Findings); return;
             case '2': SwitchTab(ResultsTab.Coverage); return;
             case '3' when HasLicensesTab: SwitchTab(ResultsTab.Licenses); return;
             case '4' when Outcome?.Report.Health is not null: SwitchTab(ResultsTab.Health); return;
             case '5': SwitchTab(ResultsTab.Diagnostics); return;
             case '6' when HasManagedTab: SwitchTab(ResultsTab.Managed); return;
-            case 'b': ToggleBlockers(); return;
+            case 'b' when Mode == ResultMode.Scan: ToggleBlockers(); return;
             case '/': _editing = null; Searching = true; return;
-            case 'v': SeveritiesFilter = []; SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
-            case 'f': FixableOnly = !FixableOnly; if (FixableOnly) UnfixableOnly = false; break;
-            case 'u': UnfixableOnly = !UnfixableOnly; if (UnfixableOnly) FixableOnly = false; break;
-            case 'w': QuickWinsOnly = !QuickWinsOnly; break;
-            case 'p': ProdOnly = !ProdOnly; break;
-            case 't': ExcludeTestProjects = !ExcludeTestProjects; break;
-            case 'd': DirectOnly = !DirectOnly; break;
-            case 'k': KevOnly = !KevOnly; break;
+            case 'v' when Mode == ResultMode.Scan: SeveritiesFilter = []; SeverityIndex = (SeverityIndex + 1) % SeverityThresholds.Length; break;
+            case 'f' when Tab == ResultsTab.Feeds: FeedStatusIndex = (FeedStatusIndex + 1) % FeedStatusFilters.Length; Cursor = 0; Scroll = 0; ClampCursor(); return;
+            case 'f' when Tab == ResultsTab.Decisions: AuditFlagIndex = (AuditFlagIndex + 1) % AuditFlagFilters.Length; Cursor = 0; Scroll = 0; ClampCursor(); return;
+            case 'f' when Mode == ResultMode.Scan: FixableOnly = !FixableOnly; if (FixableOnly) UnfixableOnly = false; break;
+            case 'u' when Mode == ResultMode.Scan: UnfixableOnly = !UnfixableOnly; if (UnfixableOnly) FixableOnly = false; break;
+            case 'w' when Mode == ResultMode.Scan: QuickWinsOnly = !QuickWinsOnly; break;
+            case 'p' when Mode == ResultMode.Scan: ProdOnly = !ProdOnly; break;
+            case 't' when Mode == ResultMode.Scan: ExcludeTestProjects = !ExcludeTestProjects; break;
+            case 'T' when Tab == ResultsTab.Licenses && HasLicensesTab: OpenTiers(); return;
+            case 'd' when Mode == ResultMode.Scan: DirectOnly = !DirectOnly; break;
+            case 'k' when Mode == ResultMode.Scan: KevOnly = !KevOnly; break;
             case 'o' when Tab == ResultsTab.Licenses: OpenCuration(); return;
-            case 'o': ExcludeOptional = !ExcludeOptional; break;
+            case 'o' when Mode == ResultMode.Scan: ExcludeOptional = !ExcludeOptional; break;
             case 'n' when HasReachability: HideUnreachable = !HideUnreachable; break;
-            case 'g': GroupBy = GroupModes[(Array.IndexOf(GroupModes, GroupBy) + 1) % GroupModes.Length]; Cursor = 0; Scroll = 0; break;
-            case 's': Sort = SortModes[(Array.IndexOf(SortModes, Sort) + 1) % SortModes.Length]; break;
+            case 'g' when Mode == ResultMode.Scan: GroupBy = GroupModes[(Array.IndexOf(GroupModes, GroupBy) + 1) % GroupModes.Length]; Cursor = 0; Scroll = 0; break;
+            case 's' when Mode == ResultMode.Scan: Sort = SortModes[(Array.IndexOf(SortModes, Sort) + 1) % SortModes.Length]; break;
             case 'x': ResetTriage(); break;
             case 'a' when Tab == ResultsTab.Coverage: CoverageGapsOnly = !CoverageGapsOnly; Cursor = 0; Scroll = 0; ClampCursor(); return;
             case 'l' when Tab == ResultsTab.Licenses: LicenseTierIndex = (LicenseTierIndex + 1) % LicenseTierFilters.Length; Cursor = 0; Scroll = 0; ClampCursor(); return;
@@ -744,7 +831,8 @@ public sealed partial class TuiApp
             default: return;
         }
 
-        Recompute();
+        if (Mode == ResultMode.Scan) Recompute();
+        else ClampCursor();
     }
 
     private void ResetTriage()
@@ -753,6 +841,10 @@ public sealed partial class TuiApp
         SeveritiesFilter = [];
         MinEpss = 0;
         FixableOnly = UnfixableOnly = QuickWinsOnly = ProdOnly = ExcludeTestProjects = DirectOnly = KevOnly = ExcludeOptional = HideUnreachable = false;
+        FeedStatusIndex = 0;
+        AuditFlagIndex = 0;
+        LicenseTierIndex = 0;
+        CoverageGapsOnly = false;
         Search = "";
         Searching = false;
         BlockingOnly = false;
@@ -862,11 +954,17 @@ public sealed partial class TuiApp
         PackageGroup g => (g.Ecosystem, g.Name, g.ResolvedVersion),
         HealthSignal h => (h.Ecosystem, h.Package, h.ResolvedVersion),
         LicenseInventoryItem l => (l.Ecosystem, l.Name, l.ResolvedVersion),
+        Feeds.FeedItem fi => (fi.Ecosystem, fi.Name, fi.Version),
         _ => null,
     };
 
     private IReadOnlyList<ContextGraph> EffectiveGraphs()
     {
+        if (Mode == ResultMode.Feeds && FeedOutcome is { } fo)
+        {
+            return fo.Discovery.Graphs.Count > 0 ? fo.Discovery.Graphs : WhyAnalyzer.BuildGraphsFromOccurrences(fo.Discovery.Occurrences);
+        }
+
         if (Outcome is null)
         {
             return [];
@@ -1084,19 +1182,20 @@ public sealed partial class TuiApp
         SetToast($"Suppressed {rule.Id} ({rule.Package ?? "any package"}) until {rule.Expires}: {result.Suppressed.Count} finding(s) hidden; saved to {dest}", error: false);
     }
 
+    private ResultMode _lastExportMode = ResultMode.Scan;
+
     private void OpenExport(TuiScreen returnTo)
     {
-        if (LicensesOnlyResults)
-        {
-            // Vulnerability report formats would claim a clean scan; no advisories were queried.
-            SetToast($"Export license reports with: {ToolInfo.Name} licenses --format html|markdown|csv|json|notices", error: false);
-            return;
-        }
-
         _editing = null;
         _exportReturn = returnTo;
         _overwritePath = null;
         ExportError = null;
+        var formats = ActiveExportFormats;
+        if (ExportFormatIndex < 0 || ExportFormatIndex >= formats.Length || _lastExportMode != Mode)
+        {
+            ResetExportSelectionForMode();
+            _lastExportMode = Mode;
+        }
         Screen = TuiScreen.Export;
     }
 
@@ -1114,20 +1213,21 @@ public sealed partial class TuiApp
             return;
         }
 
+        var formats = ActiveExportFormats;
         switch (k.Key)
         {
             case ConsoleKey.Escape:
                 Screen = _exportReturn;
                 return;
-            case ConsoleKey.Tab:
+            case ConsoleKey.Tab when ExportSupportsScope:
                 ExportFull = !ExportFull;
                 return;
             case ConsoleKey.LeftArrow or ConsoleKey.RightArrow when _editing != "export":
             case ConsoleKey.UpArrow or ConsoleKey.DownArrow:
             {
                 var dir = k.Key is ConsoleKey.LeftArrow or ConsoleKey.UpArrow ? -1 : 1;
-                var previous = ExportFormats[ExportFormatIndex];
-                ExportFormatIndex = (ExportFormatIndex + dir + ExportFormats.Length) % ExportFormats.Length;
+                var previous = formats[ExportFormatIndex];
+                ExportFormatIndex = (ExportFormatIndex + dir + formats.Length) % formats.Length;
                 UpdateExportExtension(previous);
                 return;
             }
@@ -1161,12 +1261,13 @@ public sealed partial class TuiApp
 
         // An unedited default name follows the report type. Otherwise strip only a report extension, preferring the
         // previous format's, so dotted stems such as release.2026 or audit.cdx survive.
-        var format = ExportFormats[ExportFormatIndex];
-        var ext = string.Equals(name, DefaultExportName(previous), StringComparison.OrdinalIgnoreCase) ? name
-            : ExportFormats.Select(ExportExtension).OrderByDescending(e => e.Length).Prepend(ExportExtension(previous))
+        var formats = ActiveExportFormats;
+        var format = formats[ExportFormatIndex];
+        var ext = string.Equals(name, DefaultExportNameForMode(previous), StringComparison.OrdinalIgnoreCase) ? name
+            : formats.Select(ExportExtensionForMode).OrderByDescending(e => e.Length).Prepend(ExportExtensionForMode(previous))
                 .FirstOrDefault(e => name.Length > e.Length && name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
         var stem = ext is null ? path : path[..^ext.Length];
-        ExportPath = stem + (ext == name ? DefaultExportName(format) : ExportExtension(format));
+        ExportPath = stem + (ext == name ? DefaultExportNameForMode(format) : ExportExtensionForMode(format));
         if (_editing == "export" && (_caret > stem.Length || _caret >= path.Length))
             _caret = ExportPath.Length;
     }
@@ -1185,8 +1286,8 @@ public sealed partial class TuiApp
             return;
         }
 
-        var choice = ExportFormats[ExportFormatIndex];
-        var fmt = choice == InteractiveHtml ? ReportFormats.Html : choice;
+        var formats = ActiveExportFormats;
+        var choice = formats[ExportFormatIndex];
         try
         {
             var full = Path.GetFullPath(path);
@@ -1196,7 +1297,6 @@ public sealed partial class TuiApp
                 return;
             }
 
-            var settings = new RenderSettings { HtmlInteractive = choice == InteractiveHtml, GroupBy = GroupBy, Sort = Sort, View = "compact", FailOn = LastOptions?.FailOn ?? "high", MaxWidth = 140, Manifests = FileManifestLocator.ForTarget(Outcome!.Report.Metadata.TargetPath) };
             if (File.Exists(full) && _overwritePath != full)
             {
                 _overwritePath = full;
@@ -1204,12 +1304,12 @@ public sealed partial class TuiApp
                 return;
             }
 
-            var report = ExportFull ? Outcome.FullReport() : ViewReport();
-            AtomicFile.Write(full, ReportFormats.Render(report, fmt, settings, Outcome.Occurrences));
+            var (bytes, message) = RenderExportForMode(choice);
+            AtomicFile.Write(full, bytes);
             _overwritePath = null;
             ExportError = null;
             Screen = _exportReturn;
-            SetToast($"Exported {report.Findings.Count} finding(s) as {choice} to {full}", error: false);
+            SetToast($"{message} to {full}", error: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

@@ -69,7 +69,8 @@ public static class TuiRunner
             deps.Clock,
             color,
             error,
-            warnings);
+            warnings,
+            deps);
         if (autoRun && error is null)
         {
             app.StartScan();

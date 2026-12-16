@@ -34,10 +34,16 @@ public sealed partial class TuiApp
             TuiScreen.Actions => "Actions",
             TuiScreen.Advisories => "Choose an advisory",
             TuiScreen.Scanning => "Scanning",
-            TuiScreen.Results => "Results",
+            TuiScreen.Results => Mode switch
+            {
+                ResultMode.Feeds => "Results · Private feeds",
+                ResultMode.Audit => "Results · Decision audit",
+                _ => "Results",
+            },
             TuiScreen.Detail => "Detail",
             TuiScreen.Why => "Why (dependency paths)",
             TuiScreen.Curate => "Review license override",
+            TuiScreen.Tiers => "License tiers",
             TuiScreen.Suppress => "Suppress finding",
             _ => "Export report",
         };
@@ -63,6 +69,7 @@ public sealed partial class TuiApp
                 case TuiScreen.Why: RenderWhy(body, width, bodyHeight); break;
                 case TuiScreen.Actions or TuiScreen.Advisories: RenderMenu(body, width, bodyHeight); break;
                 case TuiScreen.Curate: status = RenderCurate(body, width, bodyHeight); break;
+                case TuiScreen.Tiers: status = RenderTiers(body, width, bodyHeight); break;
                 case TuiScreen.Suppress: RenderSuppress(body, width, bodyHeight); break;
                 case TuiScreen.Export: RenderExport(body, width); break;
             }
@@ -100,23 +107,28 @@ public sealed partial class TuiApp
         return Screen switch
         {
             TuiScreen.Actions or TuiScreen.Advisories => " ↑↓ Select   Enter Choose   Esc Back",
-            TuiScreen.Config when Compact => " ↑↓ Field   ←→ Profile   Enter Scan   F3 Options   F1 Help   Ctrl+C Quit",
-            TuiScreen.Config => " F3 Compact  ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5/Ctrl+R: run scan  Ctrl+S/F2: save config  F1: help" + (HasScanned ? "  Esc: results" : "") + "  Ctrl+C: quit",
-            TuiScreen.Scanning => " Esc: cancel scan   Ctrl+C: quit",
+            TuiScreen.Config when Compact => " ↑↓ Field   ←→ Profile   Enter Run   F3 Options   F1 Help   Ctrl+C Quit",
+            TuiScreen.Config => " F3 Compact  ↑↓/Tab: field  Space/←→: toggle/cycle  Enter/F5: run" + (CanSaveConfig ? "  Ctrl+S/F2: save config" : "") + "  F1: help  Esc: profile  Ctrl+C: quit",
+            TuiScreen.Scanning => " Esc: cancel   Ctrl+C: quit",
             TuiScreen.Results when Searching => " type to search  Enter: keep  Esc: clear  ↑↓: move",
             TuiScreen.Curate when _preview is not null => width < 49
                 ? "Enter Save  Esc Edit" : "Enter Save and rescan   Esc Edit   Up/Down Scroll",
             TuiScreen.Curate => " Tab Field   Enter Preview / Confirm   Esc Back",
-            TuiScreen.Results when Tab == ResultsTab.Licenses => " o Curate   l Tier   Enter Detail   / Search   Tab Tabs   ? Help   q",
-            TuiScreen.Results => " Space Actions  Enter Detail  b Blockers  / Search  F3 Options  ? Help  q",
+            TuiScreen.Tiers when _tierPreview is not null => " Enter Save and rescan   Esc Edit",
+            TuiScreen.Tiers when _tierEditing => " Tab Field   ←→ Tier   Enter Preview   Esc Back",
+            TuiScreen.Tiers => " ↑↓ Select   Enter Edit   a Add   Esc Back",
+            TuiScreen.Results when Tab == ResultsTab.Licenses => " o Curate   T Tiers   l Filter   e Export   / Search   Esc Profile   q",
+            TuiScreen.Results when Tab == ResultsTab.Feeds => " f Status   Enter Detail   y Paths   e Export   / Search   Esc Profile   q",
+            TuiScreen.Results when Tab == ResultsTab.Decisions => " f Flag   Enter Detail   e Export   / Search   Esc Profile   q",
+            TuiScreen.Results => " Space Actions  Enter Detail  b Blockers  e Export  F3 Options  Esc Profile  q",
             TuiScreen.Detail when DetailItem is FixPreview { Steps.Count: > 0 } => " v Verification   PgUp/PgDn Scroll   Home Top   Esc Results",
             TuiScreen.Detail when DetailItem is Panel or FixPreview => " ↑↓/PgUp/PgDn Scroll   Esc Results",
-            TuiScreen.Detail when DetailItem is LicenseInventoryItem or HealthSignal => " Space Actions   y Paths   e Export   Esc Back",
-            TuiScreen.Detail when DetailItem is ManagedFinding or CoverageItem => " Space Actions   e Export   Esc Back",
+            TuiScreen.Detail when DetailItem is LicenseInventoryItem or HealthSignal or Feeds.FeedItem => " Space Actions   y Paths   e Export   Esc Back",
+            TuiScreen.Detail when DetailItem is ManagedFinding or CoverageItem or Engine.DecisionEntry => " Space Actions   e Export   Esc Back",
             TuiScreen.Detail => " ↑↓ Scroll   Space Actions   y Paths   s Suppress   e Export   Esc Back",
             TuiScreen.Why => " ↑↓/PgUp/PgDn Scroll  m Tree/paths  a Versions  e Export  Esc Back  ? Help",
             TuiScreen.Suppress => " ↑↓/Tab: field  Enter: next/save  Ctrl+S/F2: save  Esc: cancel",
-            _ => " Tab Scope   ↑↓ Format   Type path   Enter Export   Esc Cancel",
+            _ => (ExportSupportsScope ? " Tab Scope  " : " ") + "↑↓ Format   Type path   Enter Export   Esc Cancel",
         };
     }
 
@@ -128,23 +140,24 @@ public sealed partial class TuiApp
         "  F3                   compact/advanced configuration; from results: change options and re-run",
         "  ↑/↓, Tab/Shift+Tab   move between fields          Space, ←/→   toggle a checkbox or cycle a choice",
         "  typing / Backspace   edit text (Ctrl+U clears)     Enter        run scan (toggles on checkbox/choice)",
-        "  F5 or Ctrl+R         run scan from any field       Ctrl+S / F2  save to the repository config (asks first)",
-        "  Esc                  back to the last results",
+        "  F5 or Ctrl+R         run from any field           Ctrl+S / F2  save to .tromba/config.yaml (scan profiles only)",
+        "  Esc                  back to the initial profile screen",
         "",
         _theme.Accent("Results"),
         "  ↑/↓ PgUp/PgDn Home/End  move                       Enter        inspect the selected row",
         "  Space                actions for this row, including dependency paths and fix preview",
         "  * after a fix        published version needs feed review",
         "  b                    show all blocking findings (clears search and filters)",
-        "  Tab, 1-5             findings, coverage, licenses, health and diagnostics",
+        "  Tab, 1-6             switch tabs (findings/feeds/decisions, coverage, licenses, health, diagnostics, managed)",
         "  v                    severity threshold: ALL, LOW+, MED+, HIGH+, CRITICAL",
-        "  f u w                fixable only, unfixable only, quick wins only",
+        "  f u w                fixable/unfixable/quick-wins (or status/flag filter in feeds/audit)",
         "  p t d k o            prod only, exclude test projects, direct only, KEV only, exclude optional",
+        "  o / T (Licenses)     curate override (or edit tier on declared license) · T: manage license tiers",
         "  n                    hide statically unreachable findings (after a scan with reachability)",
         "  g / s                group (package, finding, project) / sort (cvss, epss, count, package, severity, reachability)",
-        "  /                    live search (package, version, advisory id/alias, summary, project); x resets all",
+        "  /                    live search; x resets all filters",
         "  a / l                coverage: gaps only   ·   licenses: cycle tier filter",
-        "  e  r  c  q           export, re-run scan, re-configure, quit",
+        "  e  r  c  Esc  q      export supported reports, re-run, options, back to profile screen, quit",
         "  i                    assessment details, policy rules and provider freshness",
         "  y                    why: show all dependency paths introducing the selected package",
         "",
@@ -176,31 +189,69 @@ public sealed partial class TuiApp
             RenderEntry(body, width);
             return;
         }
-        var source = Form.LoadedConfigPath is { } p ? $"Repository config: {S(p)}" : "Repository config: none found (saving creates .tromba/config.yaml in the target)";
+        var source = !CanSaveConfig
+            ? $"Profile: {ProfileNames[(int)_profile]} · run-only options (saving to .tromba/config.yaml disabled)"
+            : Form.LoadedConfigPath is { } p
+                ? $"Repository config: {S(p)}"
+                : "Repository config: none found (saving creates .tromba/config.yaml in the target)";
         body.Add(_theme.Dim(source));
 
-        var rows = new List<(string Text, int FieldIndex)>();
+        var entries = VisibleConfigEntries();
+        var focusedIndex = UsesFilteredConfig
+            ? Math.Clamp(_profileCursor, 0, entries.Count - 1)
+            : Math.Clamp(Form.Cursor, 0, entries.Count - 1);
+        var rows = new List<(string Text, int EntryIndex)>();
         var section = "";
-        for (var i = 0; i < ConfigForm.Fields.Count; i++)
+        for (var i = 0; i < entries.Count; i++)
         {
-            var f = ConfigForm.Fields[i];
-            if (f.Section != section && f.Section.Length > 0)
+            var e = entries[i];
+            if (e.Section != section && e.Section.Length > 0)
             {
-                section = f.Section;
+                section = e.Section;
                 rows.Add((_theme.Accent("── " + section + " "), -1));
             }
-            else if (f.Kind == FieldKind.Button)
+            else if (e.Kind == FieldKind.Button)
             {
                 rows.Add(("", -1));
             }
 
-            rows.Add((FieldLine(f, i == Form.Cursor, width), i));
+            rows.Add((ProfileEntryLine(e, i == focusedIndex, width), i));
         }
 
         var available = Math.Max(3, bodyHeight - body.Count);
-        var cursorRow = rows.FindIndex(r => r.FieldIndex == Form.Cursor);
+        var cursorRow = rows.FindIndex(r => r.EntryIndex == focusedIndex);
         var start = Math.Clamp(cursorRow - (available / 2), 0, Math.Max(0, rows.Count - available));
         body.AddRange(rows.Skip(start).Take(available).Select(r => r.Text));
+    }
+
+    private string ProfileEntryLine(ProfileConfigEntry e, bool focused, int width)
+    {
+        if (e.Kind == FieldKind.Button)
+        {
+            return focused ? "  " + _theme.Reverse(e.Label) : "  " + _theme.Bold(e.Label);
+        }
+
+        if (e.FormIndex is { } fi)
+        {
+            return FieldLine(ConfigForm.Fields[fi], focused, width);
+        }
+
+        var labelWidth = Math.Min(24, width / 2);
+        var value = e.Id switch
+        {
+            "audit-scope" => $"‹ {S(AuditScope)} ›",
+            "audit-fail-on-expired" => AuditFailOnExpired ? "[x]" : "[ ]",
+            _ => "",
+        };
+        var label = Pad((e.Label + " ").PadRight(labelWidth, '.'), labelWidth);
+        var line = $"  {label} {value}";
+        if (focused)
+        {
+            line = _theme.Reverse(Ansi.Fit(line, Math.Min(width - 2, Math.Max(40, Ansi.VisibleLength(line) + 1))));
+            if (e.Hint.Length > 0) line += "  " + _theme.Dim(e.Hint);
+        }
+
+        return line;
     }
 
     private string FieldLine(ConfigField f, bool focused, int width)
@@ -262,6 +313,18 @@ public sealed partial class TuiApp
 
     private void RenderResults(List<string> body, int width, int bodyHeight)
     {
+        if (Mode == ResultMode.Feeds)
+        {
+            RenderFeedResults(body, width, bodyHeight);
+            return;
+        }
+
+        if (Mode == ResultMode.Audit)
+        {
+            RenderAuditResults(body, width, bodyHeight);
+            return;
+        }
+
         var r = Outcome!.Report;
         var m = FilteredMetrics;
         var c = r.Coverage;
@@ -382,6 +445,87 @@ public sealed partial class TuiApp
         {
             body.Add(rowIndex++ == Cursor ? Selection(Ansi.Strip(row)[2..], width) : row);
         }
+    }
+
+    private void RenderFeedResults(List<string> body, int width, int bodyHeight)
+    {
+        var res = FeedOutcome!;
+        var feeds = res.Report;
+        var c = res.Discovery.Coverage;
+        var status = feeds.ExitCode switch { 0 => "available", 1 => "missing", _ => "unknown" };
+        body.Add($" Private feeds   Status {StatusText(status, status.ToUpperInvariant())}   [e] Export approval requests");
+        var statusRows = body.Count;
+        body.Add($" Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})   {feeds.Available} available   {feeds.Missing} missing   {feeds.Unknown} unknown   {feeds.Issues.Count} incomplete");
+        string Tab_(ResultsTab t, string label) => Tab == t ? _theme.Reverse($" {label} ") : $" {label} ";
+        body.Add(Tab_(ResultsTab.Feeds, $"1 Feeds ({feeds.Packages.Count})") + Tab_(ResultsTab.Coverage, "2 Coverage") + Tab_(ResultsTab.Diagnostics, "5 Diagnostics"));
+        var search = Searching ? _theme.Accent("/" + EditorText("search", Search, true, 38)) : Search.Length > 0 ? _theme.Accent($"search \"{S(Search)}\"") : "";
+        var chip = Tab == ResultsTab.Coverage ? (CoverageGapsOnly ? "gaps only" : "all items") : $"status {FeedStatusFilters[FeedStatusIndex]}";
+        if (Tab is ResultsTab.Feeds or ResultsTab.Coverage)
+            body.Add(" " + (search.Length > 0 ? search + "  " : "") + _theme.Dim(chip));
+        var header = Tab switch
+        {
+            ResultsTab.Coverage => $"   {"STATUS",-11} {"ECO",-5} {"PROJECT",-48} REASON",
+            ResultsTab.Diagnostics => "   DIAGNOSTIC          DETAILS",
+            _ when width < 100 => "   STATUS    ECO   PACKAGE",
+            _ => $"   {"STATUS",-10} {"ECO",-6} {"PACKAGE",-44} {"PROJECTS",-9} REASON",
+        };
+        body.Add(_theme.Bold(header));
+        if (body.Count >= bodyHeight) body.RemoveRange(statusRows, body.Count - bodyHeight + 1);
+        _viewportRows = Math.Max(1, bodyHeight - body.Count);
+        ClampCursor();
+        var rows = RowTexts(width);
+        if (RowCount == 0)
+        {
+            body.Add(_theme.Dim(Tab == ResultsTab.Feeds && feeds.Packages.Count == 0
+                ? "   No packages checked. Check TROMBA_NUGET_FEED / TROMBA_NPM_FEED and diagnostics [5]."
+                : "   Nothing matches the current filters (x resets)."));
+            return;
+        }
+
+        var rowIndex = Scroll;
+        foreach (var row in rows.Skip(Scroll).Take(_viewportRows))
+            body.Add(rowIndex++ == Cursor ? Selection(Ansi.Strip(row)[2..], width) : row);
+    }
+
+    private void RenderAuditResults(List<string> body, int width, int bodyHeight)
+    {
+        var res = AuditOutcome!;
+        var report = res.Report;
+        var c = res.Coverage;
+        var flagged = report.Entries.Count(e => e.Flags.Count > 0);
+        var verdict = res.FailOnExpired && report.HasExpired ? _theme.Error("FAIL (expired)") : _theme.Ok("OK");
+        body.Add($" Decision audit ({S(report.Scope)})   Status {verdict}   [e] Export report");
+        var statusRows = body.Count;
+        body.Add($" Decisions {report.Entries.Count}   Flagged {flagged}   Coverage {c.Assessed}/{ReportText.Eligible(c)} ({Pct(c.CoveragePercent)})   Config {S(report.ConfigPath ?? "none")}");
+        string Tab_(ResultsTab t, string label) => Tab == t ? _theme.Reverse($" {label} ") : $" {label} ";
+        body.Add(Tab_(ResultsTab.Decisions, $"1 Decisions ({report.Entries.Count})") + Tab_(ResultsTab.Coverage, "2 Coverage") + Tab_(ResultsTab.Diagnostics, "5 Diagnostics"));
+        var search = Searching ? _theme.Accent("/" + EditorText("search", Search, true, 38)) : Search.Length > 0 ? _theme.Accent($"search \"{S(Search)}\"") : "";
+        var chip = Tab == ResultsTab.Coverage ? (CoverageGapsOnly ? "gaps only" : "all items") : $"flag {AuditFlagFilters[AuditFlagIndex]}";
+        if (Tab is ResultsTab.Decisions or ResultsTab.Coverage)
+            body.Add(" " + (search.Length > 0 ? search + "  " : "") + _theme.Dim(chip));
+        var header = Tab switch
+        {
+            ResultsTab.Coverage => $"   {"STATUS",-11} {"ECO",-5} {"PROJECT",-48} REASON",
+            ResultsTab.Diagnostics => "   DIAGNOSTIC          DETAILS",
+            _ when width < 108 => "   FLAGS      KIND              RULE",
+            _ => $"   {"FLAGS",-16} {"KIND",-18} {"RULE",-34} {"MATCHES",-8} DECISION",
+        };
+        body.Add(_theme.Bold(header));
+        if (body.Count >= bodyHeight) body.RemoveRange(statusRows, body.Count - bodyHeight + 1);
+        _viewportRows = Math.Max(1, bodyHeight - body.Count);
+        ClampCursor();
+        var rows = RowTexts(width);
+        if (RowCount == 0)
+        {
+            body.Add(_theme.Dim(Tab == ResultsTab.Decisions && report.Entries.Count == 0
+                ? "   No recorded decisions found in project settings."
+                : "   Nothing matches the current filters (x resets)."));
+            return;
+        }
+
+        var rowIndex = Scroll;
+        foreach (var row in rows.Skip(Scroll).Take(_viewportRows))
+            body.Add(rowIndex++ == Cursor ? Selection(Ansi.Strip(row)[2..], width) : row);
     }
 
     private string FilterChips()
@@ -508,6 +652,29 @@ public sealed partial class TuiApp
                 {
                     var tier = LicenseTier(l.Tier, 16);
                     return $"   {tier} {Ansi.Fit(S(l.License), width < 108 ? 15 : 22)} {Ansi.Fit(S($"{l.Name}@{l.ResolvedVersion}"), 44)} {(l.Projects?.Count ?? 0)}{(l.Allowed ? "  (allowed)" : "")}";
+                });
+            case ResultsTab.Feeds:
+                return VisibleFeedItems().Select(fi =>
+                {
+                    var st = StatusText(fi.Status, S(fi.Status).PadRight(width < 100 ? 9 : 10));
+                    var pkg = $"{fi.Name}@{fi.Version}";
+                    return width < 100
+                        ? $"   {st} {S(fi.Ecosystem),-5} {S(pkg)}"
+                        : $"   {st} {S(fi.Ecosystem),-6} {Ansi.Fit(S(pkg), 44)} {fi.Locations.Count,-9} {S(fi.Reason)}";
+                });
+            case ResultsTab.Decisions:
+                return VisibleDecisions().Select(d =>
+                {
+                    var flagLabel = d.Flags.Count == 0 ? "ok" : string.Join(",", d.Flags);
+                    var flagStyled = d.Flags.Contains(Engine.DecisionAudit.Expired) || d.Flags.Contains(Engine.DecisionAudit.ReviewOverdue)
+                        ? _theme.Error(Ansi.Fit(flagLabel, width < 108 ? 10 : 16))
+                        : d.Flags.Count > 0
+                            ? _theme.Warn(Ansi.Fit(flagLabel, width < 108 ? 10 : 16))
+                            : _theme.Ok(Ansi.Fit("ok", width < 108 ? 10 : 16));
+                    var matches = d.Matches?.ToString(CultureInfo.InvariantCulture) ?? "-";
+                    return width < 108
+                        ? $"   {flagStyled} {Ansi.Fit(S(d.Kind), 17)} {S(d.Rule)}"
+                        : $"   {flagStyled} {Ansi.Fit(S(d.Kind), 18)} {Ansi.Fit(S(d.Rule), 34)} {matches,-8} {S(d.Decision)}";
                 });
         }
 
@@ -706,6 +873,37 @@ public sealed partial class TuiApp
                 if (ci.Reason is not null) raw.Add($"Reason: {S(ci.Reason)}");
                 if (ci.Instructions is not null) raw.Add(_theme.Accent("How to fix: ") + S(ci.Instructions));
                 break;
+            case Feeds.FeedItem fi:
+                raw.Add(_theme.Bold($"{S(fi.Name)} {S(fi.Version)}") + $"  ({S(fi.Ecosystem)})");
+                raw.Add("Status: " + StatusText(fi.Status, S(fi.Status)) + $"   Reason: {S(fi.Reason)}");
+                if (fi.Status == "missing") raw.Add(_theme.Warn("Package version not found in configured private feeds. Press e to export an approval request report."));
+                if (fi.Status == "unknown") raw.Add(_theme.Warn("Feed check could not confirm availability. Verify feed URLs, credentials and connectivity."));
+                raw.Add("");
+                raw.Add(_theme.Accent("Locations:"));
+                foreach (var loc in fi.Locations)
+                {
+                    raw.Add($"  {S(loc.Project)} ({S(loc.Context)}) {S(loc.Relationship)} · {S(loc.Inventory)}");
+                    if (loc.Path is { Count: > 0 } p) raw.Add($"    via {string.Join(" -> ", p.Select(S))}");
+                }
+                raw.Add("");
+                raw.Add(_theme.Dim("Press y for full dependency path tree · e to export approval requests."));
+                break;
+            case Engine.DecisionEntry de:
+                raw.Add(_theme.Bold($"[{S(de.Kind)}] {S(de.Rule)}"));
+                raw.Add($"Decision: {S(de.Decision)}");
+                raw.Add("Flags: " + (de.Flags.Count == 0
+                    ? _theme.Ok("none")
+                    : de.Flags.Contains(Engine.DecisionAudit.Expired) || de.Flags.Contains(Engine.DecisionAudit.ReviewOverdue)
+                        ? _theme.Error(string.Join(", ", de.Flags))
+                        : _theme.Warn(string.Join(", ", de.Flags))));
+                raw.Add("Matches in inventory: " + (de.Matches?.ToString(CultureInfo.InvariantCulture) ?? "not checked"));
+                if (de.Reason is not null) raw.Add($"Reason: {S(de.Reason)}");
+                if (de.Author is not null) raw.Add($"Author: {S(de.Author)}");
+                if (de.Reference is not null) raw.Add($"Reference: {S(de.Reference)}");
+                if (de.ReviewBy is not null) raw.Add($"Review by: {S(de.ReviewBy)}");
+                if (de.Expires is not null) raw.Add($"Expires: {S(de.Expires)}");
+                if (de.Source is not null) raw.Add($"Source: {S(de.Source)}");
+                break;
             default:
                 raw.Add("Nothing selected.");
                 break;
@@ -896,11 +1094,26 @@ public sealed partial class TuiApp
 
     private void RenderExport(List<string> body, int width)
     {
-        var scope = ExportFull ? $"Full assessment ({_active.Count})" : $"Current view ({Filtered.Count})";
-        body.Add("  Scope   " + _theme.Reverse(scope) + "   Tab to switch");
-        var format = ExportFormats[ExportFormatIndex];
-        body.Add("  Format  " + _theme.Accent(format) + "  " + ExportExtension(format) +
-            _theme.Dim($"   {ExportFormatIndex + 1}/{ExportFormats.Length}"));
+        var formats = ActiveExportFormats;
+        var idx = Math.Clamp(ExportFormatIndex, 0, formats.Length - 1);
+        var format = formats[idx];
+        if (ExportSupportsScope)
+        {
+            var scope = Mode == ResultMode.Licenses
+                ? (ExportFull ? $"Full license inventory ({Outcome?.Report.Licenses?.TotalPackages ?? 0})" : $"Current view ({VisibleLicenses().Count})")
+                : (ExportFull ? $"Full assessment ({_active.Count})" : $"Current view ({Filtered.Count})");
+            body.Add("  Scope   " + _theme.Reverse(scope) + "   Tab to switch");
+        }
+        else
+        {
+            var label = Mode == ResultMode.Feeds
+                ? $"Private feed check ({FeedOutcome?.Report.Packages.Count ?? 0} packages)"
+                : $"Decision audit ({AuditOutcome?.Report.Entries.Count ?? 0} decisions)";
+            body.Add("  Report  " + _theme.Bold(label));
+        }
+
+        body.Add("  Format  " + _theme.Accent(format) + "  " + ExportExtensionForMode(format) +
+            _theme.Dim($"   {idx + 1}/{formats.Length}"));
         body.Add("  Path    " + EditorText("export", ExportPath, true, width - 11));
         if (ExportError is not null)
         {
@@ -912,10 +1125,33 @@ public sealed partial class TuiApp
             else body.Add(_theme.Error("  " + S(ExportError)));
         }
         body.Add("");
-        var filters = ViewPredicates();
-        body.Add("  Filters " + (ExportFull || filters.Count == 0 ? "none" : S(string.Join(", ", filters))));
-        if (Outcome!.Report.Metadata.PolicyDecision is { } gate)
-            body.Add($"  Policy  {gate.Status} · {gate.Scope} · {gate.InputFindings} findings evaluated");
+        if (Mode == ResultMode.Scan)
+        {
+            var filters = ViewPredicates();
+            body.Add("  Filters " + (ExportFull || filters.Count == 0 ? "none" : S(string.Join(", ", filters))));
+            if (Outcome?.Report.Metadata.PolicyDecision is { } gate)
+                body.Add($"  Policy  {gate.Status} · {gate.Scope} · {gate.InputFindings} findings evaluated");
+        }
+        else if (Mode == ResultMode.Licenses)
+        {
+            var lic = Outcome?.Report.Licenses;
+            body.Add($"  Summary {lic?.TotalPackages ?? 0} packages · {lic?.ByTier.Unknown ?? 0} unresolved · {lic?.PolicyViolations?.Count ?? 0} violation(s)");
+            if (format == LicenseNotices)
+                body.Add(_theme.Dim("  Generates THIRD-PARTY-NOTICES with deduplicated license texts and upstream NOTICE excerpts."));
+        }
+        else if (Mode == ResultMode.Feeds)
+        {
+            var fr = FeedOutcome!.Report;
+            body.Add($"  Summary {fr.Available} available · {fr.Missing} missing · {fr.Unknown} unknown");
+            if (format == FeedRequestsMarkdown)
+                body.Add(_theme.Dim("  Generates a package approval request report in Markdown for missing feed packages."));
+        }
+        else if (Mode == ResultMode.Audit)
+        {
+            var ar = AuditOutcome!.Report;
+            body.Add($"  Summary {ar.Entries.Count} decisions · scope {S(ar.Scope)} · config {S(ar.ConfigPath ?? "none")}");
+        }
+
         body.Add(_theme.Dim("  Relative paths use the current directory. Files are written atomically."));
     }
 }

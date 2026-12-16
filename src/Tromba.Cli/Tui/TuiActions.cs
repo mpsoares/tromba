@@ -20,6 +20,10 @@ public sealed partial class TuiApp
 
     private List<ResultsTab> AvailableTabs()
     {
+        if (Mode == ResultMode.Feeds)
+            return [ResultsTab.Feeds, ResultsTab.Coverage, ResultsTab.Diagnostics];
+        if (Mode == ResultMode.Audit)
+            return [ResultsTab.Decisions, ResultsTab.Coverage, ResultsTab.Diagnostics];
         var tabs = LicensesOnlyResults ? new List<ResultsTab> { ResultsTab.Coverage } : [ResultsTab.Findings, ResultsTab.Coverage];
         if (HasLicensesTab) tabs.Add(ResultsTab.Licenses);
         if (Outcome?.Report.Health is not null) tabs.Add(ResultsTab.Health);
@@ -139,12 +143,27 @@ public sealed partial class TuiApp
             _menu.Add(new("Choose an advisory", () => ChooseAdvisory(item)));
         if (item is Finding || item is PackageGroup { Findings.Count: 1 })
             _menu.Add(new("Suppress advisory…", () => { Inspect(item); OpenSuppress(); }));
-        _menu.Add(new(BlockingOnly ? "Show all findings" : "Find all blocking findings", () =>
+        if (item is LicenseInventoryItem licItem)
         {
-            Screen = TuiScreen.Results;
-            ToggleBlockers();
-        }));
-        _menu.Add(new("Policy and sources", () => Inspect(ViewReport().Metadata)));
+            if (LicenseTiers.IsUnknownMarker(licItem.License))
+                _menu.Add(new("Curate license override…", OpenCuration));
+            else
+                _menu.Add(new("Classify / edit license tier…", () => OpenTierEditForItem(licItem)));
+            _menu.Add(new("Manage license tiers (T)…", OpenTiers));
+        }
+        else if (Tab == ResultsTab.Licenses && HasLicensesTab)
+        {
+            _menu.Add(new("Manage license tiers (T)…", OpenTiers));
+        }
+        if (Mode == ResultMode.Scan)
+        {
+            _menu.Add(new(BlockingOnly ? "Show all findings" : "Find all blocking findings", () =>
+            {
+                Screen = TuiScreen.Results;
+                ToggleBlockers();
+            }));
+            _menu.Add(new("Policy and sources", () => Inspect(ViewReport().Metadata)));
+        }
         _menu.Add(new("Diagnostics", () => { Screen = TuiScreen.Results; SwitchTab(ResultsTab.Diagnostics); }));
         _menu.Add(new("Export report…", () => OpenExport(_menuReturn)));
         Screen = TuiScreen.Actions;
@@ -185,6 +204,9 @@ public sealed partial class TuiApp
             ManagedFinding mf => $"trivy/{mf.Category} · {mf.RuleId} · {mf.Target}",
             PackageGroup g => $"{g.Name}@{g.ResolvedVersion} · {g.AdvisoryCount} advisories",
             ProjectGroup g => g.ProjectPath,
+            Feeds.FeedItem fi => $"{fi.Ecosystem} {fi.Name}@{fi.Version} · {fi.Status}",
+            DecisionEntry de => $"[{de.Kind}] {de.Rule}",
+            LicenseInventoryItem li => $"{li.Ecosystem}:{li.Name}@{li.ResolvedVersion} · {li.License}",
             _ => Tab.ToString(),
         };
         body.Add(_theme.Bold(" " + S(title)));

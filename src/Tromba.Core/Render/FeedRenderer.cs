@@ -4,7 +4,7 @@ using static Tromba.Render.ReportText;
 
 namespace Tromba.Render;
 
-internal static class FeedRenderer
+public static class FeedRenderer
 {
     internal static string Section(FeedReport report)
     {
@@ -25,7 +25,7 @@ internal static class FeedRenderer
         return b.Append(HtmlUi.End).ToString();
     }
 
-    internal static string Csv(FeedReport? report)
+    public static string Csv(FeedReport? report)
     {
         var b = new StringBuilder("ecosystem,package,version,status,reason,project,inventory,context,relationship,path,published_fix,feed_fix,fix_status\r\n");
         if (report is null) return b.Append(",,,not-checked,enable --check-feeds,,,,,,,,\r\n").ToString();
