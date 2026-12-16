@@ -391,7 +391,7 @@ public sealed class LicenseCurationTests
             """);
         var result = await TestSupport.RunCli("licenses", dir, "--suggest-overrides");
         var yaml = result.Stdout;
-        Assert.Contains("# covers 2: @acme/a 2.3.1, @acme/b 2.3.4", yaml, StringComparison.Ordinal);
+        Assert.Contains("# covers 2:\n#     #   @acme/a 2.3.1\n#     #   @acme/b 2.3.4\n", yaml, StringComparison.Ordinal);
         Assert.Contains("package: npm:@acme/*\n#       version: 2.3.*", yaml, StringComparison.Ordinal);
         Assert.Contains("package: npm:@acme/c\n#       version: 3.0.0", yaml, StringComparison.Ordinal);
         Assert.Contains("package: npm:@acme/d\n#       version: 2.3.0", yaml, StringComparison.Ordinal);
@@ -400,5 +400,22 @@ public sealed class LicenseCurationTests
         var active = string.Join('\n', yaml.Split('\n').Skip(1).Select(l => l.StartsWith("# ", StringComparison.Ordinal) ? l[2..] : l)
             .Where(l => !l.TrimStart().StartsWith('#'))).Replace("<", "x").Replace(">", "x");
         foreach (var rule in RepoConfig.Parse(active).Licenses.Overrides) rule.Validate(0);
+    }
+    [Fact]
+    public async Task Suggestions_collapse_a_NuGet_vendor_family_and_list_every_covered_package()
+    {
+        var dir = TestSupport.NewTempDir();
+        var names = Enumerable.Range(1, 12).Select(i => $"Acme.Widgets.Part{i:D2}").ToList();
+        File.WriteAllText(Path.Combine(dir, "Demo.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        File.WriteAllText(Path.Combine(dir, "packages.lock.json"), "{\"version\":1,\"dependencies\":{\"net10.0\":{"
+            + string.Join(',', names.Select(n => $"\"{n}\":{{\"type\":\"Direct\",\"requested\":\"[26.1.5, )\",\"resolved\":\"26.1.5\",\"contentHash\":\"t\"}}")) + "}}}");
+        var path = Path.Combine(dir, "suggested-overrides.yaml");
+        await TestSupport.RunCli("licenses", dir, "--suggest-overrides", "--output", path);
+        var yaml = File.ReadAllText(path);
+        Assert.Contains("# covers 12:\n", yaml, StringComparison.Ordinal);
+        foreach (var n in names) Assert.Contains($"#     #   {n} 26.1.5\n", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("more", yaml, StringComparison.Ordinal);
+        Assert.Contains("package: NuGet:Acme.Widgets.*\n#       version: 26.1.*", yaml, StringComparison.Ordinal);
+        Assert.Equal(1, yaml.Split("- package:").Length - 1);
     }
 }
