@@ -29,15 +29,50 @@ public static class ReachabilityAnalyzer
 
     public static void Apply(IReadOnlyList<Finding> findings, ReachabilityInput input, CancellationToken ct)
     {
-        var nuget = new Dictionary<(string, string), NuGetProjectAnalysis>();
-        var npm = new Dictionary<(string, string), NpmProjectAnalysis>();
         var occByProject = input.Occurrences
             .GroupBy(o => (o.Ecosystem, o.ProjectPath, o.InventoryPath))
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var total = findings.SelectMany(f => f.Locations.Select(l => (f.Package.Ecosystem, l.ProjectPath, Ctx: f.Package.Ecosystem == Ecosystems.NuGet ? BaseTfm(l.Context) : l.Context)))
-            .Where(k => k.Ecosystem is Ecosystems.NuGet or Ecosystems.Npm).Distinct().Count();
+        // One analysis per (project, TFM) for NuGet and (project, context) for npm; the first location seen supplies the inputs.
+        var gate = new object();
+        void Verbose(string m)
+        {
+            lock (gate) input.Verbose(m);
+        }
+
+        var jobs = new Dictionary<(string Eco, string Project, string Ctx), Func<object>>();
+        foreach (var f in findings)
+        {
+            foreach (var loc in f.Locations)
+            {
+                var occs = occByProject.GetValueOrDefault((f.Package.Ecosystem, loc.ProjectPath, loc.InventoryPath)) ?? [];
+                if (f.Package.Ecosystem == Ecosystems.NuGet)
+                {
+                    var tfm = BaseTfm(loc.Context);
+                    jobs.TryAdd((Ecosystems.NuGet, loc.ProjectPath, tfm), () =>
+                    {
+                        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        var a = NuGetProjectAnalysis.Run(input.RootDir, loc.ProjectPath, tfm, occs.Where(o => BaseTfm(o.Context) == tfm).ToList(), Verbose, ct);
+                        Verbose($"reachability: {loc.ProjectPath} ({tfm}) analyzed in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds:F1}s");
+                        return a;
+                    });
+                }
+                else if (f.Package.Ecosystem == Ecosystems.Npm)
+                {
+                    jobs.TryAdd((Ecosystems.Npm, loc.ProjectPath, loc.Context), () => NpmProjectAnalysis.Run(input.RootDir, loc.ProjectPath, loc.Context, occs, Verbose, ct));
+                }
+            }
+        }
+
+        // Analyses are independent (each opens its own assemblies), so large repos run them in parallel.
+        var results = new System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), object>();
         var started = 0;
+        Parallel.ForEach(jobs, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Environment.ProcessorCount }, job =>
+        {
+            input.Progress?.Invoke(Interlocked.Increment(ref started), jobs.Count, job.Key.Project);
+            results[job.Key] = job.Value();
+        });
+
         foreach (var f in findings)
         {
             ct.ThrowIfCancellationRequested();
@@ -45,30 +80,13 @@ public static class ReachabilityAnalyzer
             var builtIn = BuiltInSymbolsFor(f);
             foreach (var loc in f.Locations)
             {
-                var occs = occByProject.GetValueOrDefault((f.Package.Ecosystem, loc.ProjectPath, loc.InventoryPath)) ?? [];
                 if (f.Package.Ecosystem == Ecosystems.NuGet)
                 {
-                    var key = (loc.ProjectPath, BaseTfm(loc.Context));
-                    if (!nuget.TryGetValue(key, out var a))
-                    {
-                        input.Progress?.Invoke(++started, total, loc.ProjectPath);
-                        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        nuget[key] = a = NuGetProjectAnalysis.Run(input.RootDir, loc.ProjectPath, key.Item2, occs.Where(o => BaseTfm(o.Context) == key.Item2).ToList(), input.Verbose, ct);
-                        input.Verbose($"reachability: {loc.ProjectPath} ({key.Item2}) analyzed in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds:F1}s");
-                    }
-
-                    loc.Reachability = a.Verdict(f.Package.Name, symbols, builtIn);
+                    loc.Reachability = ((NuGetProjectAnalysis)results[(Ecosystems.NuGet, loc.ProjectPath, BaseTfm(loc.Context))]).Verdict(f.Package.Name, symbols, builtIn);
                 }
                 else if (f.Package.Ecosystem == Ecosystems.Npm)
                 {
-                    var key = (loc.ProjectPath, loc.Context);
-                    if (!npm.TryGetValue(key, out var a))
-                    {
-                        input.Progress?.Invoke(++started, total, loc.ProjectPath);
-                        npm[key] = a = NpmProjectAnalysis.Run(input.RootDir, loc.ProjectPath, loc.Context, occs, input.Verbose, ct);
-                    }
-
-                    loc.Reachability = a.Verdict(f.Package.Name, loc.LocalAlias, loc.IsDev == true, symbols);
+                    loc.Reachability = ((NpmProjectAnalysis)results[(Ecosystems.Npm, loc.ProjectPath, loc.Context)]).Verdict(f.Package.Name, loc.LocalAlias, loc.IsDev == true, symbols);
                 }
                 else
                 {
