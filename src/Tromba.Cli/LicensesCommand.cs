@@ -669,8 +669,10 @@ internal static class LicensesCommand
             foreach (var rule in group)
             {
                 if (rule.Members.Count > 1)
-                    Comment($"    # covers {rule.Members.Count}: " + string.Join(", ", rule.Members.Take(10).Select(p => $"{p.Name} {p.ResolvedVersion}"))
-                        + (rule.Members.Count > 10 ? $", +{rule.Members.Count - 10} more" : ""));
+                {
+                    Comment($"    # covers {rule.Members.Count}:");
+                    foreach (var p in rule.Members) Comment($"    #   {p.Name} {p.ResolvedVersion}");
+                }
                 Comment($"    - package: {YamlParser.FormatScalar(rule.Package)}");
                 Comment($"      version: {YamlParser.FormatScalar(rule.Version)}");
                 Comment("      license: <verified-id>");
