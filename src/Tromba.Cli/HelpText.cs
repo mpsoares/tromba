@@ -21,6 +21,9 @@ internal static class HelpText
                                              see 'tromba why --help')
           tromba licenses [target] [options] third-party license compliance audit & attribution notices
                                              (table, html, markdown, csv, json, notices; see 'tromba licenses --help')
+          tromba audit [target] [--licenses | --suppressions] [--fail-on-expired]
+                                             report recorded risk decisions with expired, undated and stale rules
+                                             (offline; see 'tromba audit --help')
           tromba doctor [target] [--trivy] [--network] [--json]
                                              check repo, config, inventories, baseline, cache, Trivy & optional network
                                              reachability without running a scan (see 'tromba doctor --help')

@@ -98,6 +98,7 @@ tromba init
 | Fully offline | `tromba scan . --source local:C:\advisories` (OSV JSON file or directory) |
 | Searchable findings and suppression register from one scan | `tromba scan . --html-interactive --format html --output findings.html --emit suppressions-html=suppressions.html` |
 | [Review missing licenses](docs/licenses.md#curating-missing-licenses) | `tromba licenses . --suggest-overrides --output suggested-overrides.yaml` |
+| [Audit recorded decisions](docs/configuration.md#auditing-recorded-decisions) (expired, undated, stale rules) | `tromba audit . --format html --output decisions.html` |
 | Searchable license inventory | `tromba licenses . --format html --html-interactive --output licenses.html` |
 | HTML remediation plan | `tromba scan . --format html --output tromba.html` |
 | JSON + SARIF + PR comment from one scan | `tromba scan . --format json --output tromba.json --emit sarif=tromba.sarif --emit pr-comment=comment.md` |
