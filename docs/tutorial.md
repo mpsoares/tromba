@@ -180,7 +180,7 @@ Wire it into your pipeline:
 - **GitHub Actions**: workflow with SARIF upload and job summary in the [README](../README.md#github-actions).
 - **Azure DevOps**: the [steps template](azure-devops.md) installs, restores, caches, scans, publishes SARIF, keeps one PR comment thread up to date and optionally sets a PR status.
 
-Add exploit intelligence to the gate when you are ready: `--enrich all --fail-on-kev` fails on anything in the CISA Known Exploited Vulnerabilities catalog regardless of severity, and `--sort epss` orders the backlog by exploit likelihood.
+Add exploit intelligence to the gate when you are ready: `--enrich all --fail-on-kev` fails on anything in the CISA Known Exploited Vulnerabilities catalog regardless of severity, and `--sort epss` orders the backlog by exploit likelihood. To also block findings with at least a 10% probability of exploitation in the next 30 days, add `--fail-on-epss 0.10`. See [Fail on EPSS](configuration.md#fail-on-epss) for the TUI field, YAML settings and examples.
 
 ## 5. Fix
 

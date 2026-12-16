@@ -35,7 +35,7 @@ Tromba validates the file strictly and reports errors with line numbers. Support
 | `filters.sort` | `cvss` \| `severity` \| `package` \| `count` \| `epss` \| `reachability` | `--sort` |
 | `policy.fail_on` | `low` \| `medium` \| `high` \| `critical` \| `none` | `--fail-on` |
 | `policy.fail_on_unknown`, `fail_on_fixable_only`, `fail_on_kev`, `ignore_dev_in_policy`, `fail_on_unassessed`, `filter_affects_policy`, `fail_on_new_only` | bool | same-named flags |
-| `policy.fail_on_epss` | 0.0–1.0 | `--fail-on-epss` |
+| [`policy.fail_on_epss`](#fail-on-epss) | 0–1, `0` disables the gate | `--fail-on-epss` |
 | `policy.min_coverage` | 0–100 | `--min-coverage` |
 | `suppressions` | list, see below | — |
 | `licenses` | map, see below | `--licenses`, `--fail-on-license`, `--deny-license`, `--allow-license` |
@@ -44,6 +44,52 @@ Tromba validates the file strictly and reports errors with line numbers. Support
 | `integrations.trivy` | `required`, `suppressions` (never enables execution or sets binary paths) | `--trivy` (opt-in only) |
 
 Filters change what is displayed. They affect the policy only with `filter_affects_policy` / `--filter-affects-policy`.
+
+## Fail on EPSS
+
+[FIRST’s Exploit Prediction Scoring System (EPSS)](https://www.first.org/epss/) estimates the probability that a published CVE will be exploited in the wild over the next 30 days. The estimate applies to the CVE globally. It does not predict whether your particular deployment will be attacked.
+
+In the TUI’s **Fail on EPSS (0-1)** field, enter `0.10` for **10%**. The CLI and YAML use the same decimal scale. Tromba compares the **probability score** to the threshold. The EPSS percentile ranks the CVE against other CVEs and plays no role in this gate.
+
+| Value | When the EPSS gate blocks a finding |
+| --- | --- |
+| `0` (default) | Never. The gate is disabled. |
+| `0.01` | At least 1% |
+| `0.10` | At least 10% |
+| `0.50` | At least 50% |
+| `1` | Only at 100% |
+
+A positive threshold automatically enables EPSS enrichment. A finding without an EPSS score cannot trigger this gate. Other policy rules still apply.
+
+### Combining severity, KEV and EPSS
+
+CVSS measures severity. CISA’s Known Exploited Vulnerabilities (KEV) catalog identifies vulnerabilities with evidence of exploitation. EPSS estimates future exploitation likelihood. To combine all three signals, add these settings to `.tromba.yaml` or merge them into your existing policy.
+
+~~~yaml
+sources: [osv]
+enrich: [kev, epss]
+policy:
+  fail_on: high
+  fail_on_kev: true
+  fail_on_epss: 0.10
+~~~
+
+Equivalent CLI command with the default configuration
+
+~~~sh
+tromba scan . --no-tui --source osv --enrich all --fail-on high --fail-on-kev --fail-on-epss 0.10
+~~~
+
+Any one of the three gates can trigger exit code `1` for a finding in policy scope. For example, assuming no other rules apply, the policy above produces these results.
+
+| Severity | In KEV | EPSS | Result |
+| --- | --- | --- | --- |
+| Critical | No | 0.3% | Block on severity |
+| Medium | Yes | 2% | Block on KEV |
+| Medium | No | 10% | Block on EPSS, including an exact match |
+| Medium | No | 9% | Pass |
+
+The 10% threshold is an example. Before enforcing it in CI, run `tromba scan . --no-tui --sort epss` to review the scores in your backlog. Use `--min-epss 0.10` to filter the displayed findings. That filter affects policy only with `--filter-affects-policy`.
 
 ## Suppressions
 
