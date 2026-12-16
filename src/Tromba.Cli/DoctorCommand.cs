@@ -729,8 +729,8 @@ internal static class DoctorCommand
             if (dir is null)
             {
                 return new DoctorCheck("cache", "cache", "info",
-                    "CLI cache not configured and per-user default directory could not be resolved",
-                    NextStep: "Pass --cache-dir <dir> or set TROMBA_CACHE_DIR to enable CLI caching.");
+                    "per-user cache directory could not be resolved; scans run uncached",
+                    NextStep: "Pass --cache-dir <dir> or set TROMBA_CACHE_DIR to enable caching.");
             }
         }
 
@@ -763,16 +763,14 @@ internal static class DoctorCommand
                 NextStep: "Ensure the cache path is a readable/writable directory (not a file).");
         }
 
-        var origin = explicitSource ?? "default per-user (CLI opt-in)";
+        var origin = explicitSource ?? "per-user default, shared by all repositories";
         if (!info.Exists)
         {
             return new DoctorCheck(
                 "cache",
                 "cache",
-                explicitSource is not null ? "ok" : "info",
-                explicitSource is not null
-                    ? $"ready ({origin}): \"{info.Dir}\" (will be created on first cached scan)"
-                    : $"CLI cache is opt-in; default per-user dir \"{info.Dir}\" does not exist yet");
+                "ok",
+                $"ready ({origin}): \"{info.Dir}\" (will be created on first cached scan)");
         }
 
         var statsSummary = $"{info.ValidEntries} valid, {info.ExpiredEntries} expired, {info.CorruptEntries} corrupt ({FormatSize(info.TotalBytes)}) in \"{info.Dir}\" ({origin})";

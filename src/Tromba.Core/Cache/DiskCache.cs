@@ -116,21 +116,29 @@ public sealed class DiskCache
     public static string ResolveDefaultDir(string? target, Func<string, string?>? env = null)
     {
         var dir = DefaultUserDir(env) ?? throw new IOException("could not resolve the per-user cache directory");
-        if (!string.IsNullOrWhiteSpace(target))
+        if (InsideTarget(dir, target))
         {
-            var t = Path.GetFullPath(target);
-            if (File.Exists(t))
-            {
-                t = Path.GetDirectoryName(t) ?? t;
-            }
-
-            if (IsWithin(Path.GetFullPath(dir), t))
-            {
-                throw new CacheInsideTargetException($"auto-resolved cache directory \"{dir}\" resides inside scanned target");
-            }
+            throw new CacheInsideTargetException($"auto-resolved cache directory \"{dir}\" resides inside scanned target");
         }
 
         return dir;
+    }
+
+    /// <summary>True when <paramref name="dir"/> lies inside <paramref name="target"/> (a file target counts as its directory).</summary>
+    public static bool InsideTarget(string dir, string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return false;
+        }
+
+        var t = Path.GetFullPath(target);
+        if (File.Exists(t))
+        {
+            t = Path.GetDirectoryName(t) ?? t;
+        }
+
+        return IsWithin(Path.GetFullPath(dir), t);
     }
 
     public static bool IsWithin(string child, string parent)

@@ -116,16 +116,16 @@ Violations show the rule (`deny-license` or `fail-on-tier`), the matched license
 
 ## Disk cache
 
-The CLI caches nothing unless enabled; the interactive UI uses the per-user cache by default.
+The CLI and the interactive UI use one per-user cache by default, shared by every repository you scan: a package version looked up in one repository is a cache hit in the next. Cache keys hold only the source, ecosystem, package name and version, never the repository path or config.
 
 | Setting | Effect |
 | --- | --- |
-| `--cache-dir <path>` / `TROMBA_CACHE_DIR` / config `cache_dir` | enable the cache in that directory (precedence in that order) |
+| `--cache-dir <path>` / `TROMBA_CACHE_DIR` / config `cache_dir` | use that directory instead of the per-user default (precedence in that order) |
 | `--no-cache` / `TROMBA_NO_CACHE=1` | disable unconditionally |
 | `--cache-ttl <duration>` / config `cache_ttl` | entry lifetime (default `6h`) |
 | `tromba cache info` / `tromba cache clean [--expired-only]` | inspect / clear (`--cache-dir` or the per-user default) |
 
-Per-user default: `%LOCALAPPDATA%\tromba\cache` on Windows, `$XDG_CACHE_HOME/tromba/cache` or `~/.cache/tromba/cache` on Linux. A cache directory inside the scanned target is refused.
+Per-user default: `%LOCALAPPDATA%\tromba\cache` on Windows, `$XDG_CACHE_HOME/tromba/cache` or `~/.cache/tromba/cache` on Linux. A cache directory inside the scanned target is refused; when the per-user default lies inside the target, the scan runs uncached. A relative config `cache_dir` resolves against the config file, so it gives that repository its own cache; leave it unset to share. Concurrent scans can share the directory: writes are atomic and unreadable entries count as misses.
 
 Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, registry metadata for health checks. Never cached: `local:` sources, credentials or request headers, failed or partial responses. The cache prunes itself (expired entries; oldest entries above 100 MiB or 10,000 files), at most once a day.
 
@@ -134,7 +134,7 @@ Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, r
 | Variable | Use |
 | --- | --- |
 | `GITHUB_TOKEN` | optional token for `--source ghsa` (higher rate limits); sent only to the GitHub API origin |
-| `TROMBA_CACHE_DIR` | enable the disk cache in this directory |
+| `TROMBA_CACHE_DIR` | use this cache directory instead of the per-user default |
 | `TROMBA_NO_CACHE` | `1` disables caching |
 | `TROMBA_ADO_TOKEN` | Azure DevOps PAT for `tromba ado pr-comment` (wins over `SYSTEM_ACCESSTOKEN`) |
 | `SYSTEM_ACCESSTOKEN` | Azure Pipelines job token for `tromba ado pr-comment` |

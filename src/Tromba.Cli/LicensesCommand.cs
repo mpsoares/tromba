@@ -48,7 +48,7 @@ internal static class LicensesCommand
           --direct-only               Direct dependencies only
           --fetch-metadata            Query nuget.org / registry.npmjs.org (cached) to fill missing license/author/URL
                                       metadata (e.g. pnpm/Yarn without node_modules, unrestored NuGet)
-          --cache-dir <path>          Enable disk cache for --fetch-metadata (or TROMBA_CACHE_DIR)
+          --cache-dir <path>          Cache dir for --fetch-metadata (default: per-user cache)
           --no-cache                  Disable disk cache unconditionally (or TROMBA_NO_CACHE=1)
           --cache-ttl <duration>      Cache entry TTL, e.g. 6h (default), 30m
           --allow-restore             Run 'dotnet restore' for .csproj files missing project.assets.json
@@ -483,6 +483,11 @@ internal static class LicensesCommand
 
         if (fetchMetadata && scoped.Count > 0)
         {
+            if (!noCache && string.IsNullOrWhiteSpace(cacheDir) && deps.DefaultCacheDir?.Invoke() is { Length: > 0 } defaultCache && !DiskCache.InsideTarget(defaultCache, target))
+            {
+                cacheDir = defaultCache;
+            }
+
             DiskCache? cache = !noCache && !string.IsNullOrWhiteSpace(cacheDir)
                 ? new DiskCache(Path.GetFullPath(cacheDir), cacheTtl, deps.Clock)
                 : null;
