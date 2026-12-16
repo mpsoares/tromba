@@ -54,7 +54,29 @@ public interface IRegistryMetadataSource
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(PackageMetadata))]
 [JsonSerializable(typeof(VersionMetadata))]
+[JsonSerializable(typeof(NpmPackument))]
 internal sealed partial class RegistryJsonContext : JsonSerializerContext;
+
+/// <summary>The packument fields the health and license checks read; everything else (readmes, dependency maps) is skipped while streaming.</summary>
+internal sealed class NpmPackument
+{
+    [JsonPropertyName("dist-tags")]
+    public Dictionary<string, JsonElement>? DistTags { get; set; }
+    public Dictionary<string, NpmVersionFields?>? Versions { get; set; }
+    public Dictionary<string, JsonElement>? Time { get; set; }
+}
+
+internal sealed class NpmVersionFields
+{
+    public JsonElement? Deprecated { get; set; }
+    public JsonElement? License { get; set; }
+    public JsonElement? Licenses { get; set; }
+    public JsonElement? Author { get; set; }
+    public JsonElement? Contributors { get; set; }
+    public JsonElement? Maintainers { get; set; }
+    public JsonElement? Homepage { get; set; }
+    public JsonElement? Repository { get; set; }
+}
 
 /// <summary>
 /// NuGet V3 registration (<c>registration5-gz-semver2</c>: listed flag, deprecation, publish dates; out-of-line pages followed
@@ -69,6 +91,8 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
     public const string DefaultNpmBase = "https://registry.npmjs.org/";
     private const int MaxConcurrency = 8;
     private const int MaxPages = 64;
+    /// <summary>Packuments are streamed, not buffered, so they get a far higher bound than other responses (vite is ~40 MB).</summary>
+    internal const long NpmPackumentMaxBytes = 512L * 1024 * 1024;
 
     private static readonly KeyValuePair<string, string>[] Headers = [new("Accept", "application/json")];
 
@@ -382,40 +406,58 @@ public sealed class RegistryMetadataClient(AdvisoryHttp http, Action<string>? ve
     {
         // Scoped names keep '@' and encode the slash (registry convention).
         var path = name.StartsWith('@') ? "@" + Uri.EscapeDataString(name[1..]) : Uri.EscapeDataString(name);
-        var body = await GetOrNullAsync(_npm + path, ct).ConfigureAwait(false);
-        if (body is null)
+        NpmPackument? doc;
+        try
+        {
+            doc = await http.GetStreamAsync(_npm + path, Headers, NpmPackumentMaxBytes, async (stream, token) =>
+            {
+                try
+                {
+                    return await JsonSerializer.DeserializeAsync(stream, RegistryJsonContext.Default.NpmPackument, token).ConfigureAwait(false);
+                }
+                catch (JsonException ex)
+                {
+                    throw new AdvisoryHttpException($"malformed npm packument: {ex.Message}", ex);
+                }
+            }, ct).ConfigureAwait(false);
+        }
+        catch (AdvisoryHttpException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
         {
             return new PackageMetadata { Found = false };
         }
 
         var meta = new PackageMetadata();
-        using var doc = Tromba.Enrichment.KevEnricher.Parse(body, "malformed npm packument");
-        var root = doc.RootElement;
-        if (root.TryGetProperty("dist-tags", out var tags) && tags.ValueKind == JsonValueKind.Object)
+        if (doc is null)
         {
-            meta.LatestVersion = JsonUtil.Str(tags, "latest") is { Length: > 0 } lv ? lv : null;
+            return meta;
         }
 
-        foreach (var v in JsonUtil.ObjectProps(root, "versions"))
+        if (doc.DistTags is { } tags && tags.TryGetValue("latest", out var lt) && lt.ValueKind == JsonValueKind.String && lt.GetString() is { Length: > 0 } lv)
         {
-            meta.Versions[v.Name] = v.Value.ValueKind == JsonValueKind.Object ? ParseNpmVersionElement(v.Value) : new VersionMetadata();
+            meta.LatestVersion = lv;
+        }
+
+        foreach (var (v, fields) in doc.Versions ?? [])
+        {
+            meta.Versions[v] = fields is null ? new VersionMetadata()
+                : ParseNpmVersionElement(JsonSerializer.SerializeToElement(fields, RegistryJsonContext.Default.NpmVersionFields));
         }
 
         DateTimeOffset? latest = null;
-        foreach (var t in JsonUtil.ObjectProps(root, "time"))
+        foreach (var t in doc.Time ?? [])
         {
-            if (t.Name is "created" or "modified")
+            if (t.Key is "created" or "modified")
             {
                 continue;
             }
 
-            if (t.Name == "unpublished")
+            if (t.Key == "unpublished")
             {
                 meta.HasUnpublished = true;
                 continue;
             }
 
-            if (!meta.Versions.ContainsKey(t.Name))
+            if (!meta.Versions.ContainsKey(t.Key))
             {
                 meta.HasUnpublished = true;
                 continue;
