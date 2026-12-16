@@ -157,7 +157,6 @@ public sealed partial class TuiTests
     {
         var app = await Scanned(TestSupport.Mixed, "--source", Src, "--enrich", "none");
         var code = app.Outcome!.Report.OperationalErrors.First().Code;
-        app.HandleKey(K(ConsoleKey.Escape));
         app.HandleKey(C('5'));
         Assert.Equal(ResultsTab.Diagnostics, app.Tab);
         app.HandleKey(K(ConsoleKey.Enter));
