@@ -176,7 +176,7 @@ public sealed partial class TuiApp
             RenderEntry(body, width);
             return;
         }
-        var source = Form.LoadedConfigPath is { } p ? $"Repository config: {S(p)}" : "Repository config: none found (saving creates .tromba.yaml in the target)";
+        var source = Form.LoadedConfigPath is { } p ? $"Repository config: {S(p)}" : "Repository config: none found (saving creates .tromba/config.yaml in the target)";
         body.Add(_theme.Dim(source));
 
         var rows = new List<(string Text, int FieldIndex)>();
@@ -836,7 +836,7 @@ public sealed partial class TuiApp
         if (!string.IsNullOrEmpty(mf.Guidance)) raw.Add(_theme.Accent("Guidance: ") + S(mf.Guidance));
         raw.Add("");
         raw.Add(_theme.Dim("Package-only actions (dependency paths, fix preview, native suppress) do not apply to managed findings."));
-        raw.Add(_theme.Dim("To suppress this finding, add an entry under integrations.trivy.suppressions in .tromba.yaml."));
+        raw.Add(_theme.Dim("To suppress this finding, add an entry under trivy.suppressions in suppressions.yaml."));
     }
 
     private static void Wrap(string line, int width, List<string> output) =>

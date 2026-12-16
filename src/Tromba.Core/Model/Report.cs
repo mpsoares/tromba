@@ -144,7 +144,10 @@ public sealed class EffectiveOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnUnassessed { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public double MinCoverage { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FilterAffectsPolicy { get; init; }
-    public string? Baseline { get; init; }
+    public string? Baseline { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool AutomaticBaseline { get; set; }
+    public string? SuppressionsFile { get; init; }
+    public string? LicenseCatalog { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool FailOnNewOnly { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Licenses { get; init; }
     public List<string>? FailOnLicense { get; init; }

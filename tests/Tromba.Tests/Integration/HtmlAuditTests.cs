@@ -40,7 +40,7 @@ public sealed class HtmlAuditTests
     private static string ConfiguredRepo()
     {
         var repo = TestSupport.CopyToTemp(TestSupport.Mixed);
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: CVE-2021-23337
                 package: npm:lodash
@@ -84,7 +84,7 @@ public sealed class HtmlAuditTests
         var empty = TestSupport.NewTempDir();
         var report = await Scan(empty, "--format", "suppressions-html");
         Assert.Contains("No suppression rules configured", report.Stdout, StringComparison.Ordinal);
-        File.Copy(Path.Combine(ConfiguredRepo(), ".tromba.yaml"), Path.Combine(empty, ".tromba.yaml"));
+        File.Copy(TestSupport.ProjectFile(ConfiguredRepo(), "suppressions.yaml"), TestSupport.ProjectFile(empty, "suppressions.yaml"));
         var failed = await Scan(empty, "--format", "suppressions-html");
         Assert.Contains("Incomplete assessment", failed.Stdout, StringComparison.Ordinal);
         Assert.Contains("Unmatched rules (2)", failed.Stdout, StringComparison.Ordinal);
@@ -173,16 +173,18 @@ public sealed class HtmlAuditTests
     public async Task Suppression_expiry_is_evaluated_after_midnight_like_the_license_exception()
     {
         var repo = TestSupport.CopyToTemp(TestSupport.Mixed);
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
+            licenses:
+              allow:
+                - package: npm:lodash
+                  expires: "2026-01-01"
+            """);
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: CVE-2021-23337
                 package: npm:lodash
                 reason: "Accepted"
                 expires: "2026-01-01"
-            licenses:
-              allow:
-                - package: npm:lodash
-                  expires: "2026-01-01"
             """);
         var calls = 0;
         var deps = new ScanDependencies

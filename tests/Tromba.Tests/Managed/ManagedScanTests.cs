@@ -677,7 +677,7 @@ public sealed class ManagedScanTests
 
         // 6. integrations.trivy.required without --trivy -> exit 2 with ZERO managed invocations; fix & licenses still work without invoking Trivy!
         var reqRepo = CleanRepo();
-        File.WriteAllText(Path.Combine(reqRepo, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(reqRepo), """
             integrations:
               trivy:
                 required: [secrets]
@@ -1029,43 +1029,41 @@ public sealed class ManagedScanTests
         var trustedBin = Path.Combine(trustedDir, OperatingSystem.IsWindows() ? "trivy.exe" : "trivy");
         var cwd = TestSupport.NewTempDir();
 
-        // Reject raw secret material / unknown keys in integrations.trivy.suppressions.
-        Assert.Throws<ConfigException>(() => RepoConfig.ParseFile("""
-            integrations:
-              trivy:
-                suppressions:
-                  - category: secrets
-                    rule: aws-access-key-id
-                    target: app.env
-                    match: AKIA_FORBIDDEN
-                    reason: nope
-                    expires: 2026-12-31
-            """, Path.Combine(repo, "tromba.yaml")).Validate());
+        // Reject raw secret material / unknown keys in trivy.suppressions.
+        Assert.Throws<ConfigException>(() => RepoConfig.ParseSuppressions("""
+            trivy:
+              suppressions:
+                - category: secrets
+                  rule: aws-access-key-id
+                  target: app.env
+                  match: AKIA_FORBIDDEN
+                  reason: nope
+                  expires: 2026-12-31
+            """).Validate());
 
         // Fixed clock is 2026-01-02T03:04:05Z.
         // Native suppression for CVE-2021-23337 must NEVER suppress the container finding with the same CVE ID!
         // Managed suppression expiring TODAY (2026-01-02) stays active; expiring YESTERDAY (2026-01-01) expires and warns.
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: CVE-2021-23337
                 package: npm:lodash
                 reason: native-only exception
                 expires: 2026-12-31
-            integrations:
-              trivy:
-                suppressions:
-                  - category: iac
-                    rule: DS-0002
-                    target: Dockerfile
-                    kind: risk-accepted
-                    reason: expires today inclusive
-                    author: sec@example.com
-                    expires: 2026-01-02
-                  - category: iac
-                    rule: DS-0017
-                    target: Dockerfile
-                    reason: expired yesterday
-                    expires: 2026-01-01
+            trivy:
+              suppressions:
+                - category: iac
+                  rule: DS-0002
+                  target: Dockerfile
+                  kind: risk-accepted
+                  reason: expires today inclusive
+                  author: sec@example.com
+                  expires: 2026-01-02
+                - category: iac
+                  rule: DS-0017
+                  target: Dockerfile
+                  reason: expired yesterday
+                  expires: 2026-01-01
             """);
 
         var iacPayload = Utf8("""
@@ -1299,15 +1297,14 @@ public sealed class ManagedScanTests
         }
 
         // 6) Newly suppressing DS-0002 counts it as suppressed, NOT resolved!
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
-            integrations:
-              trivy:
-                suppressions:
-                  - category: iac
-                    rule: DS-0002
-                    target: Dockerfile
-                    reason: accepted for now
-                    expires: 2026-12-31
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
+            trivy:
+              suppressions:
+                - category: iac
+                  rule: DS-0002
+                  target: Dockerfile
+                  reason: accepted for now
+                  expires: 2026-12-31
             """);
         var cmpSup = await RunWith(ManagedDeps(scanner),
             "scan", repo, "--no-tui", "--source", Src, "--enrich", "none",
@@ -1360,17 +1357,16 @@ public sealed class ManagedScanTests
         const string Canary = "CANARY_M07_SECRET_TOKEN_999";
         var repo = CleanRepo();
         File.WriteAllText(Path.Combine(repo, "Dockerfile"), "FROM ubuntu:latest\n");
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
-            integrations:
-              trivy:
-                suppressions:
-                  - category: iac
-                    rule: DS-0099
-                    target: Dockerfile
-                    kind: risk-accepted
-                    reason: accepted test rule
-                    author: sec@example.com
-                    expires: 2026-12-31
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
+            trivy:
+              suppressions:
+                - category: iac
+                  rule: DS-0099
+                  target: Dockerfile
+                  kind: risk-accepted
+                  reason: accepted test rule
+                  author: sec@example.com
+                  expires: 2026-12-31
             """);
 
         var trustedDir = TestSupport.NewTempDir();
@@ -1651,7 +1647,7 @@ public sealed class ManagedScanTests
         const string Canary = "CANARY_TUI_SECRET_888";
         var repo = TestSupport.NewTempDir();
         File.WriteAllText(Path.Combine(repo, "Dockerfile"), "FROM ubuntu:latest\n");
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             integrations:
               trivy:
                 required: [secrets]
@@ -1742,7 +1738,7 @@ public sealed class ManagedScanTests
 
         Assert.False(app.OpenWhy(app.DetailItem, Tromba.Cli.Tui.TuiScreen.Detail));
         Assert.False(app.OpenSuppress());
-        Assert.Contains("integrations.trivy.suppressions", app.Toast);
+        Assert.Contains("trivy.suppressions", app.Toast);
 
         // Export from TUI writes JSON with managed evidence and NEVER rescans!
         var exportFile = Path.Combine(TestSupport.NewTempDir(), "tui-export.json");

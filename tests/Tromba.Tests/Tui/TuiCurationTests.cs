@@ -11,7 +11,7 @@ public sealed partial class TuiTests
     public async Task Preview_reloads_policy_and_respects_explicit_flags(bool explicitDeny)
     {
         var dir = LicenseCurationTests.Fixture();
-        var path = Path.Combine(dir, ".tromba.yaml");
+        var path = TestSupport.ProjectFile(dir);
         string[] flags = explicitDeny ? ["--deny-license", "ISC"] : [];
         var app = await Scanned([dir, "--source", Src, "--enrich", "none", "--licenses", .. flags]);
         Type(app, "3/other");
@@ -40,7 +40,7 @@ public sealed partial class TuiTests
     public async Task Override_confirmation_keeps_mode_verdict_and_actions_on_resize(bool always, bool color)
     {
         var dir = LicenseCurationTests.Fixture();
-        var path = Path.Combine(dir, ".tromba.yaml");
+        var path = TestSupport.ProjectFile(dir);
         if (always)
         {
             var inventory = Path.Combine(dir, "package-lock.json");
@@ -95,7 +95,7 @@ public sealed partial class TuiTests
     public async Task Curating_previews_exact_version_before_saving_and_rescans()
     {
         var dir = LicenseCurationTests.Fixture();
-        var path = Path.Combine(dir, ".tromba.yaml");
+        var path = TestSupport.ProjectFile(dir);
         var original = File.ReadAllText(path);
         var app = await Scanned(dir, "--source", Src, "--enrich", "none", "--licenses");
         app.HandleKey(C('3'));
@@ -122,7 +122,7 @@ public sealed partial class TuiTests
         Assert.Equal(TuiScreen.Scanning, app.Screen);
         await app.PendingScan!;
         app.Poll();
-        var rule = Assert.Single(RepoConfig.LoadFile(path).Licenses.Overrides, r => r.Catalog is null);
+        var rule = Assert.Single(RepoConfig.LoadFile(path).Licenses.Overrides, r => r.Catalog == "shared.yaml" && r.Package == "npm:other");
         Assert.Equal("1.0.0", rule.Version);
         Assert.Equal("npm:other", rule.Package);
         Assert.Equal("verified: #42", rule.Reason);

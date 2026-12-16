@@ -39,8 +39,9 @@ internal static class DoctorCommand
 
         OPTIONS
           [target]                Repository directory or supported manifest file (default: current directory)
-          --config <file>         Explicit repository config file (default: auto-discover tromba.yaml / .tromba.yaml)
-          --baseline <file>       Baseline JSON report to validate (default: from config if set)
+          --config <file>         Explicit repository config file (default: auto-discover .tromba/config.yaml)
+          --no-config             Ignore project settings and companion files
+          --baseline <file>       Baseline JSON report to validate (default: config path or .tromba/baseline.json)
           --cache-dir <dir>       Cache directory to inspect (default: TROMBA_CACHE_DIR, config, or per-user default)
           --trivy                 Probe managed Trivy binary resolution and version compatibility
                                   (by itself without target/other flags, outputs the focused Trivy compatibility report)
@@ -54,7 +55,7 @@ internal static class DoctorCommand
 
         CHECKS
           target                  Target path exists and is a directory or supported manifest
-          config                  Load and validate tromba.yaml / .tromba.yaml, license overrides, and expiry dates
+          config                  Load and validate .tromba/config.yaml, license overrides, and expiry dates
           inventories             Read-only manifest/lockfile discovery and coverage (never runs dotnet restore)
           baseline                Validate baseline completeness, scope, and managed comparability (when configured)
           cache                   Verify cache directory safety (outside target) and inspect entries read-only
@@ -94,6 +95,7 @@ internal static class DoctorCommand
         bool network = false;
         bool json = false;
         bool noColor = false;
+        bool noConfig = false;
         string? target = null;
         string? trivyPath = null;
         string? configPath = null;
@@ -113,6 +115,9 @@ internal static class DoctorCommand
                 case "-h" or "--help":
                     await stdout.WriteAsync(Help).ConfigureAwait(false);
                     return ExitCodes.Ok;
+                case "--no-config":
+                    noConfig = true;
+                    break;
                 case "--feeds":
                     if (eq > 0) return await Usage(stderr, "--feeds takes no value");
                     checkFeeds = true;
@@ -212,6 +217,7 @@ internal static class DoctorCommand
         var useColor = stdoutIsTerminal && !noColor && string.IsNullOrEmpty(deps.GetEnvironmentVariable("NO_COLOR"));
 
         // Preserve exact backwards-compatible output shape for `tromba doctor --trivy [--trivy-path ...] [--json]`.
+        if (noConfig && configPath is not null) return await Usage(stderr, "--config and --no-config cannot be combined").ConfigureAwait(false);
         var trivyOnlyMode = checkTrivy && !checkFeeds && target is null && !network && configPath is null && baselinePath is null && cacheDir is null && timeoutSeconds is null;
         if (trivyOnlyMode)
         {
@@ -221,6 +227,7 @@ internal static class DoctorCommand
         return await RunFullAsync(
             targetArg: target ?? ".",
             configPath: configPath,
+            noConfig: noConfig,
             baselinePath: baselinePath,
             cacheDir: cacheDir,
             explicitTrivy: checkTrivy,
@@ -265,6 +272,7 @@ internal static class DoctorCommand
     private static async Task<int> RunFullAsync(
         string targetArg,
         string? configPath,
+        bool noConfig,
         string? baselinePath,
         string? cacheDir,
         bool explicitTrivy,
@@ -295,6 +303,7 @@ internal static class DoctorCommand
             CacheDir = cacheDir,
             TrivyPath = trivyPath,
         };
+        if (noConfig) opts.ExplicitFlags.Add("--no-config");
         if (baselinePath is not null) opts.ExplicitFlags.Add("--baseline");
         if (cacheDir is not null) opts.ExplicitFlags.Add("--cache-dir");
         if (timeoutSeconds is { } explicitTimeout)
@@ -307,6 +316,7 @@ internal static class DoctorCommand
         checks.Add(CheckConfig(opts, deps.Clock()));
 
         // 3. Inventories check (read-only discovery; NEVER runs dotnet restore)
+        CoverageSummary? currentCoverage = null;
         bool hasNuGet = false;
         bool hasNpm = false;
         bool hasUnassessedNuGet = false;
@@ -325,6 +335,7 @@ internal static class DoctorCommand
                     CancellationToken = budget.Token,
                     Restore = null,
                 });
+                currentCoverage = disc.Coverage;
                 hasNuGet = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.NuGet);
                 hasNpm = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.Npm);
                 hasUnassessedNuGet = disc.Coverage.Items.Any(i => i.Ecosystem == Ecosystems.NuGet && i.Status == CoverageStatuses.Unassessed);
@@ -356,7 +367,7 @@ internal static class DoctorCommand
         // 4. Baseline check (only when configured or --fail-on-new-only is set)
         if (opts.Baseline is not null || opts.FailOnNewOnly)
         {
-            checks.Add(CheckBaseline(opts, targetValid ? fullTarget : targetArg));
+            checks.Add(CheckBaseline(opts, targetValid ? fullTarget : targetArg, currentCoverage));
         }
 
         // 5. Cache check (read-only; never creates directories)
@@ -472,14 +483,17 @@ internal static class DoctorCommand
     {
         var notices = new List<string>();
         string? loadedPath = null;
+        var companions = new List<string>();
         try
         {
-            var located = RepoConfig.Locate(opts.Target, opts.ConfigPath);
-            notices.AddRange(located.Warnings);
+            var located = RepoConfig.Locate(opts.Target, opts.ConfigPath, opts.ExplicitFlags.Contains("--no-config"));
             if (located.Path is not null)
             {
                 loadedPath = Path.GetFullPath(located.Path);
-                var cfg = RepoConfig.LoadFile(located.Path);
+                var cfg = located.Load();
+                if (cfg.SuppressionsFile is { } rules) companions.Add("suppressions=" + RepoConfig.Companion(located.Path, rules));
+                if (cfg.Licenses.OverridesFile is { } catalog) companions.Add("licenses=" + RepoConfig.Companion(located.Path, catalog));
+                if (!cfg.HasConfigFile) loadedPath = Path.GetDirectoryName(loadedPath);
                 notices.AddRange(ConfigMerger.Apply(opts, cfg, located.Path));
             }
             else
@@ -563,6 +577,7 @@ internal static class DoctorCommand
             $"sources={string.Join(',', opts.Sources)}",
             $"fail-on={opts.FailOn}",
         };
+        parts.AddRange(companions);
         if (opts.Enrichments.Count > 0) parts.Add($"enrich={string.Join(',', opts.Enrichments)}");
         if (opts.Health.Count > 0) parts.Add($"health={string.Join(',', opts.Health)}");
         if (opts.Licenses) parts.Add("licenses=on");
@@ -598,7 +613,7 @@ internal static class DoctorCommand
         }
 
         return new DoctorCheck("config", "configuration", "info",
-            $"no {RepoConfig.FileName} or {RepoConfig.DotFileName} found (using defaults: {string.Join(", ", parts)})",
+            $"no {RepoConfig.FileName} found (using defaults: {string.Join(", ", parts)})",
             NextStep: $"Run '{ToolInfo.Name} init' to create a repository configuration if needed.");
     }
 
@@ -663,19 +678,22 @@ internal static class DoctorCommand
             NextStep: hints.Count > 0 ? string.Join("; ", hints) + "." : "Inspect failed/unsupported manifests above.");
     }
 
-    private static DoctorCheck CheckBaseline(ScanOptions opts, string fullTarget)
+    private static DoctorCheck CheckBaseline(ScanOptions opts, string fullTarget, CoverageSummary? currentCoverage)
     {
         if (opts.Baseline is null)
         {
             return new DoctorCheck("baseline", "policy", "error",
                 "fail_on_new_only is enabled without a baseline file",
-                NextStep: "Pass --baseline <report.json> or set 'baseline:' in tromba.yaml.");
+                NextStep: "Pass --baseline <report.json> or set 'baseline:' in .tromba/config.yaml.");
         }
 
         BaselineData data;
         try
         {
-            data = Baseline.LoadFull(opts.Baseline);
+            data = Baseline.LoadForScan(opts.Baseline, opts.AutomaticBaseline, out var scope);
+            if (scope is not null && (currentCoverage is null || !scope.Matches(fullTarget, currentCoverage)))
+                return new DoctorCheck("baseline", "policy", opts.FailOnNewOnly ? "error" : "warn",
+                    $"Automatic baseline '{opts.Baseline}' cannot be compared against this target and project scope.");
         }
         catch (BaselineException ex)
         {
@@ -704,7 +722,7 @@ internal static class DoctorCommand
         var managedCount = data.ManagedRuns?.Count ?? 0;
         var extra = managedCount > 0 ? $", {managedCount} managed run(s)" : "";
         return new DoctorCheck("baseline", "policy", "ok",
-            $"valid complete full baseline \"{opts.Baseline}\" ({data.Findings.Count} native finding(s){extra})");
+            $"valid complete full {(opts.AutomaticBaseline ? "automatic " : "")}baseline \"{opts.Baseline}\" ({data.Findings.Count} native finding(s){extra})");
     }
 
     private static DoctorCheck CheckCache(ScanOptions opts, string? targetDir, ScanDependencies deps)

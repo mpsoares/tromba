@@ -12,7 +12,7 @@ public sealed partial class TuiApp
     private LicenseInventoryItem? _curateItem;
     private string? _curateError;
     private int _curateScroll;
-    private sealed record Preview(string Text, string Mode, string Verdict, string Impact);
+    private sealed record Preview(string Settings, string Text, string Mode, string Verdict, string Impact);
     private Preview? _preview;
 
     private void OpenCuration()
@@ -70,7 +70,7 @@ public sealed partial class TuiApp
     private void PreviewOrSave()
     {
         var item = _curateItem!;
-        var path = SuppressionPath();
+        var path = CatalogPath();
         string? Value(int i) => _curateValues[i].Trim() is { Length: > 0 } v ? v : null;
         try
         {
@@ -79,13 +79,15 @@ public sealed partial class TuiApp
                 Value(2), Value(3), Value(4), Value(5));
             if (item.Name.IndexOfAny(['*', '?']) >= 0 || item.ResolvedVersion.Contains('*', StringComparison.Ordinal))
                 throw new ConfigException("Select an exact package and version.");
-            var editor = YamlEditor.Load(path);
-            var previous = RepoConfig.ParseFile(editor.ToString(), path).Licenses;
-            var text = editor.AppendLicenseOverride(rule).ToString();
-            // Rebuild from explicit UI/CLI choices each time. LastOptions already includes the old config.
-            var config = RepoConfig.ParseFile(text, path);
+            var anchor = ProjectAnchor();
+            var previous = ReloadForEdit(path, true).Licenses;
+            var editor = YamlEditor.LoadCompanion(path, "licenses");
+            var text = editor.AppendLicenseOverride(rule, catalog: true).ToString();
+            var settings = File.Exists(anchor) ? File.ReadAllText(anchor) : "";
+            var config = RepoConfig.ParseFile(settings, anchor, skipCatalog: true);
+            config.ApplyCatalog(text, previous.OverridesFile ?? RepoConfig.CatalogName);
             var opts = ProfileOptions();
-            ConfigMerger.Apply(opts, config, path);
+            ConfigMerger.Apply(opts, config, anchor);
             if (!opts.Licenses) throw new ConfigException("License scanning is disabled. Rescan before curating.");
             // Replay the detected license with the active CLI policy, without mutating live occurrences.
             var single = new PackageOccurrence
@@ -107,7 +109,7 @@ public sealed partial class TuiApp
                 ?? (updated.Allowed ? "excepted" : updated.PolicyExcluded ? "excluded" :
                     opts.FailOnLicense.Count + opts.DenyLicenses.Count == 0 ? "informational" : "compliant");
             var projects = item.Projects?.Count ?? 0;
-            var preview = new Preview(text, rule.When, violation is null ? verdict : "BLOCK",
+            var preview = new Preview(settings, text, rule.When, violation is null ? verdict : "BLOCK",
                 $"1 package in {projects} {(projects == 1 ? "project" : "projects")} | {updated.Tier} | {(before ? "violation" : "no violation")} -> {verdict}");
             if (_preview is null)
             {
@@ -117,7 +119,7 @@ public sealed partial class TuiApp
                 return;
             }
             if (_preview != preview) throw new ConfigException("Config or policy changed. Preview again before saving.");
-            editor.Save(path);
+            editor.SaveCatalog(path);
             _preview = null;
             StartScan();
         }
@@ -141,7 +143,7 @@ public sealed partial class TuiApp
             Wrap(_theme.Bold(package), width, lines);
             Wrap("License: " + S(_curateValues[0]), width, lines);
             Wrap(S(preview.Impact), width, lines);
-            Wrap("Config: " + S(SuppressionPath()), width, lines);
+            Wrap("Catalog: " + S(CatalogPath()), width, lines);
             for (var i = 1; i < CurateFields.Length; ++i)
                 if (!string.IsNullOrWhiteSpace(_curateValues[i]))
                     Wrap(CurateFields[i] + ": " + S(_curateValues[i]), width, lines);
@@ -154,7 +156,7 @@ public sealed partial class TuiApp
         }
 
         body.Add(_theme.Bold("  " + package));
-        body.Add("  Config: " + PathTail(SuppressionPath(), width - 10));
+        body.Add("  Catalog: " + PathTail(CatalogPath(), width - 10));
         if (bodyHeight >= 9) body.Add(item.License.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
             ? "  Exact version only. License ID and reason required."
             : "  Verified override (always). Also provide author and reference.");

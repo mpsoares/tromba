@@ -78,8 +78,8 @@ public sealed partial class TuiApp
         try
         {
             var o = ProfileOptions();
-            var located = RepoConfig.Locate(o.Target, o.ConfigPath);
-            if (located.Path is { } path) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
+            var located = RepoConfig.Locate(o.Target, o.ConfigPath, o.ExplicitFlags.Contains("--no-config"));
+            if (located.Path is { } path) ConfigMerger.Apply(o, located.Load(), path);
             if (o.RequiredTrivy.Count == 0)
             {
                 SetToast("No required Trivy categories configured; press F3 to choose manually.", error: false);
@@ -131,8 +131,8 @@ public sealed partial class TuiApp
         try
         {
             var o = ProfileOptions();
-            var located = RepoConfig.Locate(o.Target, o.ConfigPath);
-            if (located.Path is { } path) ConfigMerger.Apply(o, RepoConfig.LoadFile(path), path);
+            var located = RepoConfig.Locate(o.Target, o.ConfigPath, o.ExplicitFlags.Contains("--no-config"));
+            if (located.Path is { } path) ConfigMerger.Apply(o, located.Load(), path);
             var network = o.Sources.Where(s => !s.StartsWith("local:", StringComparison.OrdinalIgnoreCase)).Concat(o.Enrichments).ToList();
             if (o.Health.Any(HealthKinds.NeedsRegistry)) network.Add("package registries");
             if (o.CheckFeeds) network.Add("private feeds");

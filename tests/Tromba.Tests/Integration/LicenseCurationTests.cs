@@ -61,7 +61,7 @@ public sealed class LicenseCurationTests
     public void Local_tiers_and_rules_win_ties_but_a_pinned_catalog_rule_beats_a_glob()
     {
         var dir = Fixture();
-        var path = Path.Combine(dir, ".tromba.yaml");
+        var path = TestSupport.ProjectFile(dir);
         var cfg = RepoConfig.ParseFile("""
             licenses:
               overrides_file: shared.yaml
@@ -84,7 +84,7 @@ public sealed class LicenseCurationTests
     [Fact]
     public void Appending_creates_a_new_config_and_preserves_a_block_sequence()
     {
-        var path = Path.Combine(TestSupport.NewTempDir(), ".tromba.yaml");
+        var path = TestSupport.ProjectFile(TestSupport.NewTempDir());
         var first = YamlEditor.Load(path).AppendLicenseOverride(Rule).Save(path);
         Assert.Equal(Rule, Assert.Single(first.Licenses.Overrides));
         var second = YamlEditor.Load(path).AppendLicenseOverride(Rule with { Package = "npm:@vendor/*" }).Save(path);
@@ -138,7 +138,7 @@ public sealed class LicenseCurationTests
     [InlineData("missing.yaml")]
     public void Rejects_unsafe_or_missing_catalogs(string file)
     {
-        var path = Path.Combine(TestSupport.NewTempDir(), ".tromba.yaml");
+        var path = TestSupport.ProjectFile(TestSupport.NewTempDir());
         Assert.Throws<ConfigException>(() => RepoConfig.ParseFile($"licenses:\n  overrides_file: '{file}'", path));
     }
 
@@ -149,8 +149,8 @@ public sealed class LicenseCurationTests
             Rule with { Version = "24.*.*" }, Rule with { ReviewBy = "2026-02-31" }, Rule with { Package = "npm:*" } })
             Assert.Throws<ConfigException>(() => rule.Validate(0));
         var dir = TestSupport.NewTempDir();
-        File.WriteAllText(Path.Combine(dir, "shared.yaml"), "allow_licenses: [MIT]\n");
-        Assert.Throws<ConfigException>(() => RepoConfig.ParseFile("licenses:\n  overrides_file: shared.yaml", Path.Combine(dir, ".tromba.yaml")));
+        File.WriteAllText(TestSupport.ProjectFile(dir, "shared.yaml"), "allow_licenses: [MIT]\n");
+        Assert.Throws<ConfigException>(() => RepoConfig.ParseFile("licenses:\n  overrides_file: shared.yaml", TestSupport.ProjectFile(dir)));
     }
 
     [Theory]
@@ -202,7 +202,7 @@ public sealed class LicenseCurationTests
                 {"version":1,"dependencies":{"net10.0":{"{{name}}":{"type":"Direct","requested":"[24.1.3, )","resolved":"24.1.3","contentHash":"test"} } } }
                 """);
         }
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(dir), """
             licenses:
               fail_on: [proprietary]
               tiers:
@@ -239,7 +239,7 @@ public sealed class LicenseCurationTests
             File.WriteAllText(Path.Combine(module, "LICENSE"), id + " license body");
             File.WriteAllText(Path.Combine(module, "NOTICE"), id + " upstream notice");
         }
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), "licenses:\n  fail_on: [strong-copyleft]\n");
+        File.WriteAllText(TestSupport.ProjectFile(dir), "licenses:\n  fail_on: [strong-copyleft]\n");
         var result = await TestSupport.RunCli("licenses", dir, "--format", "notices", "--include-license-texts",
             "--emit", "json=" + Path.Combine(dir, "report.json"));
         Assert.Equal(1, result.ExitCode);
@@ -295,7 +295,7 @@ public sealed class LicenseCurationTests
               "node_modules/@vendor/widget":{"version":"1.2.3","license":"GPL-3.0-only"},
               "node_modules/other":{"version":"1.0.0"}}}
             """);
-        File.WriteAllText(Path.Combine(dir, ".tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(dir), """
             # keep me
             licenses:
               enabled: true
@@ -303,7 +303,7 @@ public sealed class LicenseCurationTests
               allow_licenses: [LicenseRef-Vendor]
               overrides_file: shared.yaml
             """);
-        File.WriteAllText(Path.Combine(dir, "shared.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(dir, "shared.yaml"), """
             tiers:
               LicenseRef-Vendor: proprietary
             overrides:
@@ -370,7 +370,7 @@ public sealed class LicenseCurationTests
         Assert.Contains("npm:other", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("@vendor", yaml, StringComparison.Ordinal);
         Assert.Empty(RepoConfig.Parse(yaml).Licenses.Overrides);
-        var denied = await TestSupport.RunCli("licenses", dir, "--suggest-overrides", "--output", Path.Combine(dir, "shared.yaml"));
+        var denied = await TestSupport.RunCli("licenses", dir, "--suggest-overrides", "--output", TestSupport.ProjectFile(dir, "shared.yaml"));
         Assert.Contains("cannot overwrite", denied.Stderr, StringComparison.Ordinal);
     }
 

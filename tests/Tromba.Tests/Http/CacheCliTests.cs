@@ -199,12 +199,12 @@ public sealed class CacheCliTests
     public async Task Config_cache_dir_resolves_against_config_and_ttl_is_validated()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "cache_dir: ../tromba-cache\ncache_ttl: 30m\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "cache_dir: ../tromba-cache\ncache_ttl: 30m\n");
         var r = await Run(NetworkSourceCliTests.FakeOsv(), null, "scan", repo, "--source", "osv", "--format", "json", "--fail-on", "none");
         Assert.Equal(0, r.ExitCode);
         Assert.DoesNotContain("not implemented", r.Stderr, StringComparison.Ordinal);
         var eff = JsonDocument.Parse(r.Stdout).RootElement.GetProperty("metadata").GetProperty("effectiveOptions");
-        var expected = Path.GetFullPath(Path.Combine(repo, "..", "tromba-cache"));
+        var expected = Path.GetFullPath(Path.Combine(repo, "tromba-cache"));
         Assert.Equal(expected, eff.GetProperty("cacheDir").GetString());
         Assert.Equal("30m0s", eff.GetProperty("cacheTtl").GetString());
         Assert.True(EntryCount(expected) > 0);

@@ -30,7 +30,10 @@ public static class ConfigTemplate
             # exclude_packages:
             #   - "npm:example-pkg"
 
-            # baseline: ./tromba-baseline.json
+            # Optional siblings: licenses.yaml, suppressions.yaml, baseline.json.
+            # Custom paths are relative to this file.
+            # baseline: approved.json
+            # suppressions_file: reviewed.yaml
 
             # filters:
             #   min_severity: high
@@ -46,6 +49,7 @@ public static class ConfigTemplate
               ignore_dev_in_policy: false
 
             # licenses:
+            #   overrides_file: catalog.yaml
             #   enabled: false
             #   fail_on:
             #     - strong-copyleft
@@ -64,13 +68,6 @@ public static class ConfigTemplate
             #   symbols: reachability-symbols.json   # advisory id -> ["Ns.Type.Method", ...]
             #   hide_unreachable: false
             #   ignore_unreachable_in_policy: false   # --fail-on-kev still fails on unreachable KEV findings
-
-            # suppressions:
-            #   - id: CVE-2026-0000
-            #     package: Example.Package
-            #     reason: "Mitigated by WAF; upgrade tracked in SEC-123"
-            #     author: "team@example.com"
-            #     expires: "{{sampleExpiry}}"
 
             """;
     }

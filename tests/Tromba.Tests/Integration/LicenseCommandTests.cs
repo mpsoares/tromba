@@ -249,8 +249,8 @@ public sealed class LicenseCommandTests
         Assert.Contains("3 third-party packages", prod.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("dev-tool", prod.Stdout, StringComparison.Ordinal);
 
-        // Repository .tromba.yaml license exception exempts dev-tool and appears in HTML Approved Exceptions table
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), """
+        // Repository .tromba/config.yaml license exception exempts dev-tool and appears in HTML Approved Exceptions table
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             licenses:
               fail_on: [strong-copyleft]
               allow:

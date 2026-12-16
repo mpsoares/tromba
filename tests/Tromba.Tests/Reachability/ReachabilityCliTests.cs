@@ -325,13 +325,13 @@ public sealed class ReachabilityCliTests
     public async Task Config_keys_enable_reachability()
     {
         var (repo, src) = NuGetRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "reachability:\n  enabled: true\n  hide_unreachable: true\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "reachability:\n  enabled: true\n  hide_unreachable: true\n");
         var r = await TestSupport.RunCli("scan", repo, "--source", src, "--format", "json", "--fail-on", "none");
         var root = Root(r.Stdout);
         Assert.Equal(4, root.GetProperty("findings").GetArrayLength());
         Assert.True(root.GetProperty("metadata").GetProperty("effectiveOptions").GetProperty("hideUnreachable").GetBoolean());
 
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "reachability:\n  enable: true\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "reachability:\n  enable: true\n");
         var bad = await TestSupport.RunCli("scan", repo, "--source", src, "--format", "json");
         Assert.Equal(2, bad.ExitCode);
     }

@@ -28,7 +28,7 @@
       <div class="card"><div class="ico">⌨</div><h3>Terminal UI for triage</h3><p>Compact setup profiles, blocking-finding view (<code>b</code>), contextual actions (<code>Space</code>) for dependency paths and read-only fix previews, diagnostics tab and scoped exports (current view or full assessment).</p></div>
       <div class="card"><div class="ico">⇪</div><h3><code>tromba fix</code></h3><p>Plans upgrades as a diff, applies them to the files that declare each package, rebuilds, re-scans and rolls back if anything breaks or if a replacement version still has advisories.</p></div>
       <div class="card"><div class="ico">▦</div><h3>Organization dashboard</h3><p><code>tromba org</code> scans a folder of checkouts into one page: risk-ordered repositories, trends across runs, preserved baselines across failed scans and vulnerable packages shared across repositories.</p></div>
-      <div class="card"><div class="ico">⚖</div><h3>License audits &amp; curation</h3><p>Dedicated <code>tromba licenses</code> compliance reports (interactive HTML, CSV, <code>THIRD-PARTY-NOTICES</code>), proprietary tier, <code>--suggest-overrides</code> and reviewed <code>.tromba.yaml</code> catalogs with full audit evidence.</p></div>
+      <div class="card"><div class="ico">⚖</div><h3>License audits &amp; curation</h3><p>Dedicated <code>tromba licenses</code> compliance reports (interactive HTML, CSV, <code>THIRD-PARTY-NOTICES</code>), proprietary tier, <code>--suggest-overrides</code> and reviewed <code>.tromba/licenses.yaml</code> catalogs with full audit evidence.</p></div>
       <div class="card"><div class="ico">✚</div><h3>Supply-chain signals</h3><p>Malicious packages, deprecated, unlisted and abandoned versions, and typosquat-like names that advisories miss.</p></div>
       <div class="card"><div class="ico">↯</div><h3>Static reachability</h3><p>IL call graph for .NET, import graph for npm: see whether vulnerable code is reachable from your code before you spend the afternoon on it.</p></div>
       <div class="card"><div class="ico">⊡</div><h3>Private feed approval</h3><p>Opt-in <code>tromba feeds check</code> and <code>--check-feeds</code> confirm every resolved NuGet and npm version exists on your Azure Artifacts feed or view before you push. Missing versions fail the gate, fixes are limited to approved versions, and <code>feeds requests</code> drafts the approval list.</p></div>
@@ -49,7 +49,7 @@
         <p><code>tromba</code> on a terminal opens a compact setup screen with scan profiles and detected manifests (<code>F3</code> opens all options); results open in a keyboard-driven explorer with policy blockers, contextual actions and scoped exports.</p>
         <ul>
           <li><b>Focus blockers</b> with <code>b</code>, inspect policy and provider evidence with <code>i</code>, or open <b>Diagnostics</b> on tab <code>5</code>.</li>
-          <li><b>Act in context</b> with <code>Space</code>: trace every dependency path (<code>y</code>), preview the read-only fix diff or add a suppression straight into <code>.tromba.yaml</code>.</li>
+          <li><b>Act in context</b> with <code>Space</code>: trace every dependency path (<code>y</code>), preview the read-only fix diff or add a suppression straight into <code>.tromba/suppressions.yaml</code>.</li>
           <li><b>Curate licenses</b> on tab <code>3</code> with <code>o</code>, review managed Trivy findings on tab <code>6</code>, and export either the current view or full assessment with <code>e</code>.</li>
         </ul>
         <a class="more" href="docs/tutorial.html#2-triage-in-the-terminal-ui">Walk through the UI →</a>
@@ -100,7 +100,7 @@
         <h3>License compliance &amp; suppression registers</h3>
         <p>Keep auditors happy with dedicated offline HTML, CSV and <code>THIRD-PARTY-NOTICES</code> reports from <code>tromba licenses</code>, plus a whole-scan <code>suppressions-html</code> register tracking applied, due-soon, expired and unmatched rules with owners and expiry dates.</p>
         <ul>
-          <li><b>Curate missing metadata</b> with <code>--suggest-overrides</code>, reviewed <code>.tromba.yaml</code> catalogs and the opt-in <code>proprietary</code> tier.</li>
+          <li><b>Curate missing metadata</b> with <code>--suggest-overrides</code>, reviewed <code>.tromba/licenses.yaml</code> catalogs and the opt-in <code>proprietary</code> tier.</li>
           <li><b>Keep audit trails intact</b>: reports preserve detected vs. curated licenses, reviewer evidence and upstream <code>LICENSE</code>/<code>NOTICE</code> texts.</li>
         </ul>
         <p><a class="more" href="samples/licenses.html">Sample license audit →</a> · <a class="more" href="samples/suppressions.html">Sample suppression register →</a> · <a class="more" href="docs/licenses.html">License guide →</a></p>
@@ -149,7 +149,7 @@
 <pre><code>scoop bucket add tromba https://github.com/mpsoares/tromba &amp;&amp; scoop install tromba/tromba</code></pre></div>
       <div class="card"><h3>Restore and scan</h3><p>Tromba reads <code>project.assets.json</code> and lockfiles. Run it at the repository root.</p>
 <pre><code>dotnet restore &amp;&amp; tromba scan .</code></pre></div>
-      <div class="card"><h3>Commit a config</h3><p>A commented starter <code>.tromba.yaml</code> with policy, suppressions and license rules.</p>
+      <div class="card"><h3>Commit a config</h3><p>A commented starter <code>.tromba/config.yaml</code> with scan settings and policy.</p>
 <pre><code>tromba init</code></pre></div>
     </div>
     <p style="margin-top:28px"><a class="more" href="docs/index.html#install">All install options, checksums and attestations →</a></p>

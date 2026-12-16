@@ -28,10 +28,92 @@ public sealed class Slice4CliTests
     }
 
     [Fact]
+    public async Task Automatic_baseline_compares_only_the_original_scope_and_never_activates_new_only()
+    {
+        var repo = CleanRepo();
+        Task<TestSupport.CliResult> Scan(params string[] args) =>
+            TestSupport.RunCli(["scan", repo, "--source", Src, "--format", "json", "--fail-on", "high", .. args]);
+        var first = await Scan();
+        Assert.Equal(1, first.ExitCode);
+        Assert.False(Directory.Exists(Path.Combine(repo, ".tromba")));
+        var path = TestSupport.ProjectFile(repo, "baseline.json");
+        File.WriteAllText(path, first.Stdout);
+        var compared = await Scan();
+        Assert.True(compared.ExitCode == 1, compared.Stderr);
+        var report = Root(compared.Stdout);
+        Assert.True(report.TryGetProperty("baselineSummary", out _), compared.Stderr);
+        Assert.True(report.GetProperty("metadata").GetProperty("effectiveOptions").GetProperty("automaticBaseline").GetBoolean());
+        Assert.Equal(0, (await Scan("--fail-on-new-only")).ExitCode);
+        Assert.Equal(first.Stdout, File.ReadAllText(path));
+        foreach (var flag in new[] { "--no-config", "--no-baseline" })
+            Assert.False(Root((await Scan(flag)).Stdout).TryGetProperty("baselineSummary", out _));
+
+        var mismatch = JsonNode.Parse(first.Stdout)!;
+        mismatch["coverage"]!["items"]![0]!["projectPath"] = "other.csproj";
+        File.WriteAllText(path, mismatch.ToJsonString());
+        var skipped = await Scan();
+        Assert.Contains("Skipped comparison", skipped.Stderr, StringComparison.Ordinal);
+        Assert.False(Root(skipped.Stdout).TryGetProperty("baselineSummary", out _));
+        Assert.Equal(2, (await Scan("--fail-on-new-only")).ExitCode);
+        File.WriteAllText(path, "{}");
+        Assert.Equal(2, (await Scan()).ExitCode);
+        var explicitFile = Path.Combine(repo, "trusted.json");
+        File.WriteAllText(explicitFile, first.Stdout);
+        Assert.Equal(0, (await Scan("--baseline", explicitFile, "--fail-on-new-only")).ExitCode);
+    }
+
+    [Fact]
+    public async Task Standalone_reviewed_catalog_loads_and_suggestions_cannot_become_trusted()
+    {
+        var repo = LicenseCurationTests.Fixture();
+        File.Delete(TestSupport.ProjectFile(repo));
+        var catalog = TestSupport.ProjectFile(repo, "licenses.yaml");
+        var suggested = TestSupport.ProjectFile(repo, "licenses.suggested.yaml");
+        File.Move(TestSupport.ProjectFile(repo, "shared.yaml"), suggested);
+        Task<TestSupport.CliResult> Run(params string[] args) =>
+            TestSupport.RunCli(["licenses", repo, "--format", "json", .. args]);
+        Assert.DoesNotContain("LicenseRef-Vendor", (await Run()).Stdout, StringComparison.Ordinal);
+        var denied = await TestSupport.RunCli("licenses", repo, "--suggest-overrides", "--output", catalog);
+        Assert.Equal(2, denied.ExitCode);
+        Assert.False(File.Exists(catalog));
+        File.Copy(suggested, catalog);
+        Assert.Contains("LicenseRef-Vendor", (await Run()).Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("LicenseRef-Vendor", (await Run("--no-license-overrides")).Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("LicenseRef-Vendor", (await Run("--no-config")).Stdout, StringComparison.Ordinal);
+        File.WriteAllText(catalog, "policy: {}");
+        Assert.Equal(2, (await Run()).ExitCode);
+    }
+
+    [Fact]
+    public async Task Custom_suppressions_replace_convention_and_do_not_mix_with_config()
+    {
+        var repo = CleanRepo();
+        var config = TestSupport.ProjectFile(repo);
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), "invalid: true");
+        File.WriteAllText(config, "suppressions_file: reviewed.yaml");
+        var rules = TestSupport.ProjectFile(repo, "reviewed.yaml");
+        File.WriteAllText(rules, """
+            suppressions:
+              - id: CVE-2021-23337
+                package: npm:lodash
+                reason: verified
+                expires: 2099-01-01
+            """);
+        Task<TestSupport.CliResult> Scan() => TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json");
+        Assert.Single(Root((await Scan()).Stdout).GetProperty("suppressedFindings").EnumerateArray());
+        File.Delete(rules);
+        Assert.Equal(2, (await Scan()).ExitCode);
+        File.WriteAllText(config, "suppressions_file: ../other.yaml");
+        Assert.Equal(2, (await Scan()).ExitCode);
+        File.WriteAllText(config, "suppressions: []");
+        Assert.Contains("suppressions.yaml", (await Scan()).Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Discovered_config_applies_and_cli_flags_override()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), $"""
+        File.WriteAllText(TestSupport.ProjectFile(repo), $"""
             sources: ["local:{TestSupport.Advisories.Replace('\\', '/')}"]
             filters:
               min_severity: high
@@ -44,7 +126,7 @@ public sealed class Slice4CliTests
         var root = Root(r.Stdout);
         Assert.Equal(["GHSA-ghhp-997w-qr28", "GHSA-67hx-6x53-jw92", "GHSA-5crp-9r3c-p9vr", "GHSA-35jh-r3h4-6jhm"], Ids(root));
         var eff = root.GetProperty("metadata").GetProperty("effectiveOptions");
-        Assert.Equal(Path.Combine(repo, "tromba.yaml"), eff.GetProperty("configPath").GetString());
+        Assert.Equal(TestSupport.ProjectFile(repo), eff.GetProperty("configPath").GetString());
         AssertSchemaValid(r.Stdout);
 
         var over = await TestSupport.RunCli("scan", repo, "--format", "json", "--min-severity", "critical", "--fail-on", "high");
@@ -56,7 +138,7 @@ public sealed class Slice4CliTests
     public async Task Invalid_config_is_a_config_error_with_exit_2()
     {
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, ".tromba.yaml"), "policy:\n  fail_on: sometimes\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "policy:\n  fail_on: sometimes\n");
         var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json");
         Assert.Equal(2, r.ExitCode);
         Assert.Equal("", r.Stdout);
@@ -72,7 +154,7 @@ public sealed class Slice4CliTests
     {
         // TestSupport.FixedNow is 2026-01-02.
         var repo = CleanRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), """
             suppressions:
               - id: cve-2021-23337
                 package: npm:lodash
@@ -217,7 +299,7 @@ public sealed class Slice4CliTests
         var repo = CleanRepo();
         var r = await TestSupport.RunCli("init", repo);
         Assert.Equal(0, r.ExitCode);
-        var path = Path.Combine(repo, ".tromba.yaml");
+        var path = TestSupport.ProjectFile(repo);
         Assert.Contains("Created", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("detected ecosystem: all", r.Stdout, StringComparison.Ordinal);
         var text = File.ReadAllText(path);
@@ -344,7 +426,7 @@ public sealed class Slice4CliTests
         Assert.Equal(["Bar.Url", "Corp.Lib", "b-gpl", "d-none"], viol);
         Assert.Equal(["strong-copyleft", "unknown"], root.GetProperty("metadata").GetProperty("effectiveOptions").GetProperty("failOnLicense").EnumerateArray().Select(e => e.GetString()));
 
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             policy:
               ignore_dev_in_policy: true
             licenses:
@@ -414,7 +496,7 @@ public sealed class Slice4CliTests
     public async Task License_policy_config_combines_deny_allow_tiers_and_expiring_exceptions()
     {
         var repo = LicenseRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        File.WriteAllText(TestSupport.ProjectFile(repo), PolicyYaml);
         var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "json");
         Assert.Equal(1, r.ExitCode);
         AssertSchemaValid(r.Stdout);
@@ -450,7 +532,7 @@ public sealed class Slice4CliTests
     public async Task CycloneDx_carries_license_tier_and_policy_status()
     {
         var repo = LicenseRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        File.WriteAllText(TestSupport.ProjectFile(repo), PolicyYaml);
         var r = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "cyclonedx-json");
         Assert.Equal(1, r.ExitCode);
         var comps = Root(r.Stdout).GetProperty("components").EnumerateArray().ToDictionary(
@@ -488,7 +570,7 @@ public sealed class Slice4CliTests
     public async Task License_policy_config_is_validated(string yaml, string expected)
     {
         var repo = LicenseRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), yaml);
+        File.WriteAllText(TestSupport.ProjectFile(repo), yaml);
         var r = await TestSupport.RunCli("scan", repo, "--source", Src);
         Assert.Equal(2, r.ExitCode);
         Assert.Contains(expected, r.Stderr, StringComparison.Ordinal);
@@ -498,7 +580,7 @@ public sealed class Slice4CliTests
     public async Task Sarif_and_pr_comment_report_license_violations()
     {
         var repo = LicenseRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), PolicyYaml);
+        File.WriteAllText(TestSupport.ProjectFile(repo), PolicyYaml);
         var sarif = await TestSupport.RunCli("scan", repo, "--source", Src, "--format", "sarif");
         Assert.Equal(1, sarif.ExitCode);
         var run = Root(sarif.Stdout).GetProperty("runs")[0];

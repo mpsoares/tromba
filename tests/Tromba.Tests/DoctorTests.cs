@@ -170,10 +170,24 @@ public sealed class DoctorTests
     }
 
     [Fact]
+    public async Task Doctor_lists_companion_files_without_config_yaml()
+    {
+        var repo = CreateCleanNpmRepo();
+        File.WriteAllText(TestSupport.ProjectFile(repo, "licenses.yaml"), "overrides: []\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo, "suppressions.yaml"), "suppressions: []\n");
+        var result = await RunWith(OfflineDeps(), "doctor", repo, "--json");
+        Assert.Equal(ExitCodes.Ok, result.ExitCode);
+        Assert.Contains("licenses.yaml", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("suppressions.yaml", result.Stdout, StringComparison.Ordinal);
+        var disabled = await RunWith(OfflineDeps(), "doctor", repo, "--no-config", "--json");
+        Assert.DoesNotContain("licenses.yaml", disabled.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Doctor_config_reports_errors_and_warns_on_expired_rules()
     {
         var badRepo = CreateCleanNpmRepo();
-        File.WriteAllText(Path.Combine(badRepo, "tromba.yaml"), "unknown_key: true\n");
+        File.WriteAllText(TestSupport.ProjectFile(badRepo), "unknown_key: true\n");
         var bad = await RunWith(OfflineDeps(), "doctor", badRepo, "--json");
         Assert.Equal(ExitCodes.OperationalError, bad.ExitCode);
         using (var doc = JsonDocument.Parse(bad.Stdout))
@@ -182,24 +196,25 @@ public sealed class DoctorTests
         }
 
         var expiredRepo = CreateCleanNpmRepo();
-        File.WriteAllText(Path.Combine(expiredRepo, "tromba.yaml"), """
-            suppressions:
-              - id: GHSA-1111-2222-3333
-                reason: temporary waiver
-                expires: "2025-01-01"
+        File.WriteAllText(TestSupport.ProjectFile(expiredRepo), """
             licenses:
               allow:
                 - package: npm:left-pad
                   reason: legacy
                   expires: "2025-06-01"
-            integrations:
-              trivy:
-                suppressions:
-                  - category: iac
-                    rule: DS-0002
-                    target: Dockerfile
-                    reason: old exception
-                    expires: "2025-12-31"
+            """);
+        File.WriteAllText(TestSupport.ProjectFile(expiredRepo, "suppressions.yaml"), """
+            suppressions:
+              - id: GHSA-1111-2222-3333
+                reason: temporary waiver
+                expires: "2025-01-01"
+            trivy:
+              suppressions:
+                - category: iac
+                  rule: DS-0002
+                  target: Dockerfile
+                  reason: old exception
+                  expires: "2025-12-31"
             """);
         var exp = await RunWith(OfflineDeps(), "doctor", expiredRepo, "--json");
         Assert.Equal(ExitCodes.Ok, exp.ExitCode);
@@ -265,7 +280,7 @@ public sealed class DoctorTests
             new FakeManagedRunner((_, _) => new ManagedProcessResult(false, false, false, false, false, 0, Encoding.UTF8.GetBytes(TrivyVersionJson), "", TimeSpan.FromMilliseconds(1))),
             fileExists: p => p == trustedBin,
             controlledWorkingDir: TestSupport.NewTempDir());
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             policy:
               fail_on_new_only: true
             integrations:
@@ -329,7 +344,7 @@ public sealed class DoctorTests
         }
 
         // GHSA configured without GITHUB_TOKEN -> warn
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), "sources: [ghsa]\n");
+        File.WriteAllText(TestSupport.ProjectFile(repo), "sources: [ghsa]\n");
         var noTok = await RunWith(OfflineDeps(), "doctor", repo, "--json");
         Assert.Equal(ExitCodes.Ok, noTok.ExitCode);
         using var doc = JsonDocument.Parse(noTok.Stdout);
@@ -342,7 +357,7 @@ public sealed class DoctorTests
     public async Task Doctor_required_trivy_fails_when_missing_and_passes_when_compatible()
     {
         var repo = CreateCleanNpmRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             integrations:
               trivy:
                 required: [secrets]
@@ -378,7 +393,7 @@ public sealed class DoctorTests
     public async Task Doctor_network_probes_configured_endpoints_only_and_classifies_statuses()
     {
         var repo = CreateCleanNpmRepo();
-        File.WriteAllText(Path.Combine(repo, "tromba.yaml"), """
+        File.WriteAllText(TestSupport.ProjectFile(repo), """
             sources: [osv, ghsa]
             enrich: [kev, epss]
             health:
@@ -438,7 +453,7 @@ public sealed class DoctorTests
 
         // 4. Local-only source with --network -> zero HTTP calls, info status
         var localRepo = CreateCleanNpmRepo();
-        File.WriteAllText(Path.Combine(localRepo, "tromba.yaml"), $"sources: [local:{TestSupport.Advisories.Replace('\\', '/')}]\n");
+        File.WriteAllText(TestSupport.ProjectFile(localRepo), $"sources: [local:{TestSupport.Advisories.Replace('\\', '/')}]\n");
         var local = await RunWith(OfflineDeps(), "doctor", localRepo, "--network", "--json");
         Assert.Equal(ExitCodes.Ok, local.ExitCode);
         using (var doc = JsonDocument.Parse(local.Stdout))

@@ -82,7 +82,8 @@ rm -rf "$SAMPLES" && mkdir -p "$SAMPLES"
 echo "== suppression register"
 cp -r "$SHOP" "$WORK/repos-suppressed"
 SOON_DATE="$(date -u -d '+14 days' '+%Y-%m-%d' 2>/dev/null || python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=14)).strftime("%Y-%m-%d"))')"
-cat > "$WORK/repos-suppressed/.tromba.yaml" <<YAML
+mkdir -p "$WORK/repos-suppressed/.tromba"
+cat > "$WORK/repos-suppressed/.tromba/suppressions.yaml" <<YAML
 suppressions:
   - id: CVE-2023-28155
     package: npm:request

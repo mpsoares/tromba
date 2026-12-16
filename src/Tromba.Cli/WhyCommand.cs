@@ -32,7 +32,8 @@ internal static class WhyCommand
           --exclude-test-projects      Skip test projects
           --allow-restore              Run 'dotnet restore' for projects missing project.assets.json
           --timeout <seconds>          Timeout for --allow-restore (default 30)
-          --config <file>              Explicit tromba.yaml / .tromba.yaml
+          --config <file>              Use a specific configuration file
+          --no-config                 Ignore project settings
           --max-paths <n>              Max paths per project/context (default 50; 0 = up to 500)
           --format tree|paths|json     Output format (default: tree)
           --json                       Shorthand for --format json
@@ -59,6 +60,7 @@ internal static class WhyCommand
         string? rawQuery = null;
         string? target = null;
         string? ecosystem = null;
+        bool noConfig = false;
         string? configPath = null;
         var excludePaths = new List<string>();
         bool prodOnly = false, excludeTests = false, allowRestore = false, noColor = false, verbose = false;
@@ -163,6 +165,7 @@ internal static class WhyCommand
                     break;
                 }
 
+                case "--no-config": noConfig = true; break;
                 case "--config":
                 {
                     var v = Value();
@@ -209,18 +212,14 @@ internal static class WhyCommand
         var effectiveTimeout = timeout ?? 30;
         var effectiveExcludePaths = new List<string>(excludePaths);
 
-        // Inherit discovery defaults from tromba.yaml / .tromba.yaml when present; CLI flags win.
+        // Inherit discovery defaults from .tromba/config.yaml when present; CLI flags win.
         try
         {
-            var located = RepoConfig.Locate(target, configPath);
-            foreach (var w in located.Warnings)
-            {
-                await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(w)}").ConfigureAwait(false);
-            }
+            var located = RepoConfig.Locate(target, configPath, noConfig);
 
             if (located.Path is not null)
             {
-                var cfg = RepoConfig.LoadFile(located.Path);
+                var cfg = located.Load();
                 if (ecosystem is null && cfg.Ecosystem is not null) effectiveEco = cfg.Ecosystem;
                 if (!allowRestore && cfg.AllowRestore == true) effectiveAllowRestore = true;
                 if (timeout is null && cfg.Timeout is { } ctSec) effectiveTimeout = ctSec;

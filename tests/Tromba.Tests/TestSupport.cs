@@ -6,6 +6,9 @@ namespace Tromba.Tests;
 
 internal static class TestSupport
 {
+    internal static string ProjectFile(string root, string name = "config.yaml") =>
+        Path.Combine(Directory.CreateDirectory(Path.Combine(root, ".tromba")).FullName, name);
+
     public static readonly DateTimeOffset FixedNow = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
     public static string FixturesDir => Path.Combine(AppContext.BaseDirectory, "Fixtures");

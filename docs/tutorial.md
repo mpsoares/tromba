@@ -22,7 +22,7 @@ Before your first scan (or whenever you hit missing coverage, config errors, or 
 tromba doctor .
 ```
 
-`tromba doctor` checks target manifests, restore coverage, `.tromba.yaml` validity and expired suppressions, baseline comparability, cache safety, environment variables (names only, never secret values), toolchains, optional Trivy availability, HTTPS reachability of the configured endpoints, and whether a newer tromba release is available (with the upgrade command for your install). Unreachable endpoints are warnings, so it also works offline. See [Preflight checks](configuration.md#preflight-checks-tromba-doctor) for full details.
+`tromba doctor` checks target manifests, restore coverage, `.tromba/config.yaml` validity and expired suppressions, baseline comparability, cache safety, environment variables (names only, never secret values), toolchains, optional Trivy availability, HTTPS reachability of the configured endpoints, and whether a newer tromba release is available (with the upgrade command for your install). Unreachable endpoints are warnings, so it also works offline. See [Preflight checks](configuration.md#preflight-checks-tromba-doctor) for full details.
 
 ## 1. First scan
 
@@ -121,7 +121,7 @@ Press `y` (from either the results table or detail view) to inspect the full dep
 
 ![Search](../site/assets/screens/tui-search.png)
 
-With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft, proprietary and unknown tiers (`l` cycles the tier filter; `o` curates a missing license straight into `.tromba.yaml`):
+With `--licenses`, tab `3` lists every package's license, classified into permissive, weak-copyleft, strong-copyleft, proprietary and unknown tiers (`l` cycles the tier filter; `o` curates a missing license straight into `.tromba/licenses.yaml`):
 
 ![Licenses tab](../site/assets/screens/tui-licenses.png)
 
@@ -135,7 +135,7 @@ Press `Space` and choose **Suppress advisory** or press `s` in the detail view. 
 tromba init
 ```
 
-This writes a commented `.tromba.yaml` at the target. Repository config is searched from the scan target upward to the repository root, and CLI flags override it, so the same file drives developers' machines, the UI and CI. A typical policy:
+This writes a commented `.tromba/config.yaml` at the target. Repository config is searched from the scan target upward to the repository root, and CLI flags override it, so the same file drives developers' machines, the UI and CI. A typical policy:
 
 ```yaml
 sources: [osv]
@@ -146,6 +146,11 @@ policy:
   fail_on_kev: true
 licenses:
   fail_on: [strong-copyleft, unknown]
+```
+
+Save exceptions separately in `.tromba/suppressions.yaml`.
+
+```yaml
 suppressions:
   - id: CVE-2023-28155
     package: npm:request
@@ -245,7 +250,7 @@ tromba scan . --no-tui --trivy secrets,iac --format html --html-interactive --ou
 tromba scan . --no-tui --trivy containers --image-tar app.tar --format json --output container-report.json
 ```
 
-Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories and time-bounded managed suppressions under `integrations.trivy` in `.tromba.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration) and the [Tromba vs Trivy comparison](trivy.md).
+Secret values and raw code snippets are stripped at the adapter boundary and never written to reports or errors. Configure required categories under `integrations.trivy` in `.tromba/config.yaml` and time-bounded managed suppressions under `trivy.suppressions` in `.tromba/suppressions.yaml`; see [Managed Trivy integration](configuration.md#managed-trivy-integration) and the [Tromba vs Trivy comparison](trivy.md).
 
 ## 8. Optional: check approved versions on a private feed
 

@@ -301,9 +301,9 @@ public sealed partial class TuiTests
         var screen = Frame(app, 40, 12);
         Assert.Contains("Enter/y: save", screen, StringComparison.Ordinal);
         Assert.Contains("Esc/n: cancel", screen, StringComparison.Ordinal);
-        Assert.Contains("tromba.yaml", screen, StringComparison.Ordinal);
+        Assert.Contains("config.yaml", screen, StringComparison.Ordinal);
         app.HandleKey(K(ConsoleKey.Escape));
-        Assert.False(File.Exists(Path.Combine(repo, ".tromba.yaml")));
+        Assert.False(File.Exists(TestSupport.ProjectFile(repo)));
     }
 
     [Fact]

@@ -53,7 +53,9 @@ internal static class LicensesCommand
           --cache-ttl <duration>      Cache entry TTL, e.g. 6h (default), 30m
           --allow-restore             Run 'dotnet restore' for .csproj files missing project.assets.json
           --timeout <seconds>         Per HTTP request / restore timeout (default 30)
-          --config <file>             Explicit tromba.yaml / .tromba.yaml
+          --config <file>             Use a specific configuration file
+          --no-config                 Ignore project settings and companion files
+          --no-license-overrides      Skip the catalog and inline metadata overrides
 
         POLICY
           --fail-on-license <tiers>   Comma-separated tiers that fail the gate:
@@ -71,6 +73,7 @@ internal static class LicensesCommand
 
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, bool stdoutIsTerminal, ScanDependencies deps, CancellationToken ct)
     {
+        bool noConfig = false, skipCatalog = false;
         string? target = null, ecosystem = null, configPath = null, output = null, cacheDir = null;
         var emits = new List<(string Format, string Path)>();
         var excludePaths = new List<string>();
@@ -293,6 +296,8 @@ internal static class LicensesCommand
                     break;
                 }
 
+                case "--no-config": noConfig = true; break;
+                case "--no-license-overrides": skipCatalog = true; break;
                 case "--config":
                 {
                     var v = Value();
@@ -366,16 +371,13 @@ internal static class LicensesCommand
 
         try
         {
-            var located = RepoConfig.Locate(target, configPath);
-            foreach (var w in located.Warnings)
-            {
-                await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(w)}").ConfigureAwait(false);
-            }
+            var located = RepoConfig.Locate(target, configPath, noConfig);
 
             if (located.Path is not null)
             {
                 loadedConfig = located.Path;
-                var cfg = RepoConfig.LoadFile(located.Path);
+                var cfg = located.Load(skipCatalog);
+                if (skipCatalog) cfg.Licenses.Overrides.Clear();
                 licenseCfg = cfg.Licenses;
                 if (ecosystem is null && cfg.Ecosystem is not null) effectiveEco = cfg.Ecosystem;
                 if (!allowRestore && cfg.AllowRestore == true) effectiveAllowRestore = true;
@@ -558,14 +560,18 @@ internal static class LicensesCommand
             AllowLicenses = allowLicenses,
         };
 
-        if (suggest && loadedConfig is not null)
+        if (suggest)
         {
-            var catalog = licenseCfg?.OverridesFile is { } file ? Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(loadedConfig))!) : null;
+            var catalog = loadedConfig is not null && licenseCfg?.OverridesFile is { } file ? RepoConfig.Companion(loadedConfig, file) : null;
             foreach (var dest in emits.Select(e => e.Path).Append(output))
             {
                 if (dest is null) continue;
                 var full = Path.GetFullPath(dest);
-                if (full.Equals(Path.GetFullPath(loadedConfig), StringComparison.OrdinalIgnoreCase) || full.Equals(catalog, StringComparison.OrdinalIgnoreCase))
+                if ((loadedConfig is not null && full.Equals(Path.GetFullPath(loadedConfig), StringComparison.OrdinalIgnoreCase))
+                    || full.Equals(catalog, StringComparison.OrdinalIgnoreCase)
+                    || (Path.GetFileName(Path.GetDirectoryName(full))?.Equals(".tromba", StringComparison.OrdinalIgnoreCase) == true
+                        && new[] { "config.yaml", RepoConfig.CatalogName, RepoConfig.SuppressionName, RepoConfig.BaselineName }
+                            .Contains(Path.GetFileName(full), StringComparer.OrdinalIgnoreCase)))
                     return await Usage(stderr, "suggestions cannot overwrite the config or license catalog").ConfigureAwait(false);
             }
         }

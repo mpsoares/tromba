@@ -88,7 +88,8 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
     run scan . --source "$src" --format "$fmt" --fail-on high --no-color --view detailed --show-coverage all
   done
   run scan . --source "$src" --format json --output "$out/report.json" --emit sarif="$out/report.sarif" --emit html="$out/report.html"
-  printf 'suppressions:\n  - id: CVE-2021-23337\n    reason: parity\n    expires: "2099-01-01"\n' > "$out/audit.yaml"
+  printf 'suppressions:\n  - id: CVE-2021-23337\n    reason: parity\n    expires: "2099-01-01"\n' > "$out/suppressions.yaml"
+  printf 'suppressions_file: suppressions.yaml\n' > "$out/audit.yaml"
   run scan . --source "$src" --config "$out/audit.yaml" --format suppressions-html --html-interactive --emit html="$out/interactive.html"
   run licenses web --format html --html-interactive
   printf 'licenses:\n  overrides_file: catalog.yaml\n  fail_on: [proprietary]\n' > "$out/curation.yaml"
@@ -103,8 +104,8 @@ run_all() { # <cmd> <dest>: fixed work/out paths so absolute paths in outputs ma
   run scan . --source "$src" --group-by package --sort severity --min-severity medium --prod-only --no-color
   run scan . --source "$src" --ecosystem nuget --exclude-package 'npm:*' --format json --fail-on-unknown
   run scan . --source "$src" --deny-license MIT --format json
-  run init . -o "$out/tromba.yaml"
-  run scan . --source "$src" --config "$out/tromba.yaml" --format json
+  run init . -o "$out/config.yaml"
+  run scan . --source "$src" --config "$out/config.yaml" --format json
   run cache info --cache-dir "$out/cache" --format json
   run fix . --source "$src" --json
   run fix . --source "$src" --max-upgrade major

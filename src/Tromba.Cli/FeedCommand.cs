@@ -15,7 +15,7 @@ internal static class FeedCommand
           tromba feeds requests [target] [--format markdown] [--baseline <before.json> | --include-fixes] [--source <local:path|osv|ghsa>] [--enrich kev]
           Common: [--exclude-path <glob>] [--config <path> | --no-config]
 
-        exclude_paths from tromba.yaml / .tromba.yaml apply, as in scan.
+        exclude_paths from .tromba/config.yaml apply, as in scan.
 
         Set TROMBA_NUGET_FEED (one or two comma-separated URLs) and/or TROMBA_NPM_FEED.
         Provide corresponding TROMBA_NUGET_TOKEN and TROMBA_NPM_TOKEN through the environment.
@@ -72,8 +72,7 @@ internal static class FeedCommand
             if (!noConfig)
             {
                 var located = RepoConfig.Locate(target ?? ".", configPath);
-                foreach (var w in located.Warnings) await stderr.WriteLineAsync($"warning: {TerminalText.Sanitize(w)}");
-                if (located.Path is not null) config = RepoConfig.LoadFile(located.Path);
+                if (located.Path is not null) config = located.Load();
                 if (config?.ExcludePaths is { } configured) excludePaths.AddRange(configured);
             }
             var exclusions = excludePaths.Distinct(StringComparer.Ordinal).ToList();
