@@ -90,6 +90,7 @@ public sealed partial class TuiTests
         Assert.Contains("covers 2 unresolved packages", form, StringComparison.Ordinal);
         Type(app, "MIT");
         app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.Tab)); // past Tier
         Type(app, "vendor terms reviewed");
         app.HandleKey(K(ConsoleKey.Enter));
         Assert.Contains("2 packages", Frame(app, 120, 30), StringComparison.Ordinal);
@@ -120,10 +121,60 @@ public sealed partial class TuiTests
         app.HandleKey(K(ConsoleKey.DownArrow));
         Type(app, "MIT");
         app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.Tab)); // past Tier
         Type(app, "reviewed");
         app.HandleKey(K(ConsoleKey.Enter));
         Assert.Equal(TuiScreen.Curate, app.Screen);
         Assert.Contains("cannot apply", Frame(app, 120, 30), StringComparison.Ordinal);
+        Assert.False(File.Exists(TestSupport.ProjectFile(dir, RepoConfig.CatalogName)));
+    }
+
+    [Fact]
+    public async Task Curate_shows_field_hints_and_saves_a_tier_for_a_custom_license()
+    {
+        var dir = LicensesOnlyRepo();
+        var app = await LicensesOnlyScan(dir);
+        Type(app, "/@acme/a");
+        app.HandleKey(K(ConsoleKey.Enter));
+        app.HandleKey(C('o'));
+        Assert.Contains("LicenseRef-<Name>", Frame(app, 120, 30), StringComparison.Ordinal);
+        Type(app, "LicenseRef-Acme");
+        app.HandleKey(K(ConsoleKey.Tab));
+        var frame = Frame(app, 120, 30);
+        Assert.Contains("‹ auto ›", frame, StringComparison.Ordinal);
+        Assert.Contains("auto keeps the built-in or catalog tier", frame, StringComparison.Ordinal);
+        for (var i = 0; i < 4; i++) app.HandleKey(K(ConsoleKey.RightArrow));
+        Assert.Contains("‹ proprietary ›", Frame(app, 120, 30), StringComparison.Ordinal);
+        app.HandleKey(K(ConsoleKey.Tab));
+        Assert.Contains("Evidence you checked", Frame(app, 120, 30), StringComparison.Ordinal);
+        Type(app, "vendor EULA");
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Contains("proprietary", Frame(app, 120, 30), StringComparison.Ordinal);
+        app.HandleKey(K(ConsoleKey.Enter));
+        await app.PendingScan!;
+        app.Poll();
+        var tiers = RepoConfig.LoadFile(TestSupport.ProjectFile(dir)).Licenses.Tiers!;
+        Assert.Contains(new KeyValuePair<string, string>("LicenseRef-Acme", "proprietary"), tiers);
+        Assert.All(app.Outcome!.Report.Licenses!.Packages.Where(p => p.Name.StartsWith("@acme/", StringComparison.Ordinal)),
+            p => Assert.Equal(("LicenseRef-Acme", "proprietary"), (p.License, p.Tier)));
+    }
+
+    [Fact]
+    public async Task Curate_refuses_to_remap_the_tier_of_a_known_license()
+    {
+        var dir = LicensesOnlyRepo();
+        var app = await LicensesOnlyScan(dir);
+        Type(app, "/other");
+        app.HandleKey(K(ConsoleKey.Enter));
+        app.HandleKey(C('o'));
+        Type(app, "MIT");
+        app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.LeftArrow)); // proprietary
+        app.HandleKey(K(ConsoleKey.Tab));
+        Type(app, "reviewed");
+        app.HandleKey(K(ConsoleKey.Enter));
+        Assert.Equal(TuiScreen.Curate, app.Screen);
+        Assert.Contains("MIT is already permissive", Frame(app, 120, 30), StringComparison.Ordinal);
         Assert.False(File.Exists(TestSupport.ProjectFile(dir, RepoConfig.CatalogName)));
     }
 }

@@ -18,6 +18,7 @@ public sealed partial class TuiTests
         app.HandleKey(K(ConsoleKey.Enter));
         Type(app, "oMIT");
         app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.Tab)); // past Tier
         Type(app, "reviewed");
         File.WriteAllText(path, File.ReadAllText(path).Replace("proprietary, unknown", "proprietary", StringComparison.Ordinal)
             + "\n  deny_licenses: [MIT]\n");
@@ -57,6 +58,7 @@ public sealed partial class TuiTests
         app.HandleKey(K(ConsoleKey.Enter));
         Type(app, "oMIT");
         app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.Tab)); // past Tier
         Type(app, "Reviewed");
         app.HandleKey(K(ConsoleKey.Tab));
         Type(app, "Owner");
@@ -106,6 +108,7 @@ public sealed partial class TuiTests
         Assert.Equal(TuiScreen.Curate, app.Screen);
         Type(app, "MIT");
         app.HandleKey(K(ConsoleKey.Tab));
+        app.HandleKey(K(ConsoleKey.Tab)); // past Tier
         Type(app, "verified: #42");
         app.HandleKey(K(ConsoleKey.Enter));
         Assert.Contains("violation -> compliant", string.Join("\n", app.Render(150, 40)), StringComparison.Ordinal);
