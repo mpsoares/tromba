@@ -269,7 +269,7 @@ tromba feeds requests . --include-fixes --source osv > approval-requests.md
 tromba feeds check . --since ../base-checkout
 ```
 
-The scan fails on a missing version even when it has no CVE. `fix --check-feeds` only proposes versions the feed already has. `feeds requests` drafts a Markdown approval list without submitting anything. `--since` checks only dependencies that changed against another checkout. Use a probe package that exists on each feed; the names above are examples. Statuses, reason codes and pipeline setup are in [Check approved versions before restore](azure-devops.md#check-approved-versions-before-restore).
+The scan fails on a missing version even when it has no CVE. `fix --check-feeds` only proposes versions the feed already has. `feeds requests` drafts a Markdown approval list without submitting anything. For exact transitive requirements, [capture a scan before fixing and generate the request after a local build](azure-devops.md#generate-a-feed-request-after-a-local-build). `--since` checks only dependencies that changed against another checkout. Use a probe package that exists on each feed; the names above are examples. Statuses, reason codes and pipeline setup are in [Check approved versions before restore](azure-devops.md#check-approved-versions-before-restore).
 
 ## 9. Go further
 

@@ -8,7 +8,7 @@ internal static class HelpText
         USAGE
           tromba scan [target] [--source osv|ghsa|local:<path>] [options]
           tromba feeds check [target] [--json] [--since <base-directory>]
-          tromba feeds requests [target] [--format markdown] [--include-fixes --source <source>]
+          tromba feeds requests [target] [--format markdown] [--baseline <before.json> | --include-fixes] [--source <source>] [--enrich kev]
           tromba fix [target] [scan options] [--apply | --verify] [--max-upgrade patch|minor|major]
                                              plan manifest upgrades for fixable findings (dry run unless --apply /
                                              --verify; see 'tromba fix --help')

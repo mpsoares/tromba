@@ -5,7 +5,7 @@ using Tromba.Scanning;
 
 namespace Tromba.Tests;
 
-public sealed class FeedTests
+public sealed partial class FeedTests
 {
     private const string Root = "https://pkgs.dev.azure.com/example/project/_packaging/private/";
     private const string Npm = Root + "npm/registry/";
@@ -531,7 +531,10 @@ public sealed class FeedTests
         Assert.Equal(0, proposed.ExitCode);
         Assert.Contains("Proposed vulnerability fix", proposed.Stdout, StringComparison.Ordinal);
         Assert.Contains("1.1.0", proposed.Stdout, StringComparison.Ordinal);
-        Assert.Contains("npm-1", Assert.Single(proposed.Stdout.Split('\n'), l => l.StartsWith("## ", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.DoesNotContain("npm-1", proposed.Stdout, StringComparison.Ordinal);
+        Assert.Contains("1.0.0", proposed.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Requested license", proposed.Stdout, StringComparison.Ordinal);
+        Assert.Contains("GHSA-abc", proposed.Stdout, StringComparison.Ordinal);
         var items = proposed.Stdout.Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
         Assert.Equal(items.Count, items.Distinct(StringComparer.Ordinal).Count());
         Assert.All(http.Requests.Concat(missing.Requests), r => Assert.Equal("pkgs.dev.azure.com", r.Uri.Host));

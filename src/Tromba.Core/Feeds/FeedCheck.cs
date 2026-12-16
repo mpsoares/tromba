@@ -12,6 +12,7 @@ public sealed record FeedIssue(string Project, string Reason);
 
 public sealed class FeedReport
 {
+    internal List<Finding> RequestFindings { get; set; } = [];
     public List<FeedFix> Fixes { get; } = [];
     public List<FeedItem> Packages { get; } = [];
     public List<FeedIssue> Issues { get; } = [];

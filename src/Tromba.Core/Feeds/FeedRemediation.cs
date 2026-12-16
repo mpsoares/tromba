@@ -12,8 +12,11 @@ public sealed record FeedFix(string Ecosystem, string Name, string Installed, st
 
 public static class FeedRemediation
 {
-    public static async Task IncludeFixesAsync(FeedReport report, List<PackageOccurrence> inventory, string source,
-        ScanDependencies deps, CancellationToken ct)
+    public static Task IncludeFixesAsync(FeedReport report, List<PackageOccurrence> inventory, string source,
+        ScanDependencies deps, CancellationToken ct) => AssessRequestsAsync(report, inventory, source, deps, ct, true, false);
+
+    public static async Task AssessRequestsAsync(FeedReport report, List<PackageOccurrence> inventory, string source,
+        ScanDependencies deps, CancellationToken ct, bool includeFixes, bool kev)
     {
         using var http = ScanPipeline.CreateHttpClient(deps);
         var options = new ScanOptions { Sources = [source] };
@@ -24,7 +27,15 @@ public static class FeedRemediation
             report.Issues.Add(new(".", "advisory-assessment-incomplete"));
             return;
         }
-        await PlanAsync(report, Engine.FindingEngine.BuildFindings(inventory, query), provider, deps, true, ct);
+        report.RequestFindings = Engine.FindingEngine.BuildFindings(inventory, query);
+        if (kev)
+        {
+            options.Enrichments = ["kev"];
+            var catalog = ScanPipeline.BuildEnrichers(options, deps, http, _ => { }).Single();
+            if ((await catalog.EnrichAsync(report.RequestFindings, ct)).Count > 0)
+                report.Issues.Add(new(".", "kev-assessment-incomplete"));
+        }
+        if (includeFixes) await PlanAsync(report, report.RequestFindings, provider, deps, true, ct);
     }
 
     // Use all advisory ranges, including those hidden later by display filters or exceptions.
