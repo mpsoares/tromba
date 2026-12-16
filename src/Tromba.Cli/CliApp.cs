@@ -46,6 +46,11 @@ public static class CliApp
             return await WhyCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, stdoutIsTerminal, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
         }
 
+        if (args.Count > 0 && args[0] == "audit")
+        {
+            return await AuditCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);
+        }
+
         if (args.Count > 0 && args[0] == "licenses")
         {
             return await LicensesCommand.RunAsync(args.Skip(1).ToList(), stdout, stderr, stdoutIsTerminal, deps ?? new ScanDependencies(), ct).ConfigureAwait(false);

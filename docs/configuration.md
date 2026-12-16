@@ -183,6 +183,28 @@ Use `licenses.overrides` or `licenses.overrides_file` to supply missing metadata
 
 Violations show the rule (`deny-license` or `fail-on-tier`), the matched license and the reason in every human format, as SARIF rules `tromba/license/*`, and as CycloneDX properties `tromba:license-tier` / `tromba:license-policy`.
 
+## Auditing recorded decisions
+
+`tromba audit [target]` lists every risk decision recorded in `.tromba/`: license overrides, `licenses.allow` exceptions, custom `licenses.tiers`, suppressions and Trivy suppressions. Each entry shows its author, reason, reference, `review_by` and `expires` dates, source file and how many package versions it covers in the current inventory. It runs offline and makes no advisory or registry lookups.
+
+```
+tromba audit .                                  # everything (same as --all)
+tromba audit . --licenses                       # overrides, exceptions, tiers
+tromba audit . --suppressions --format html --output decisions.html
+tromba audit . --fail-on-expired                # CI: exit 1 on expired or past-review entries
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `expired` | `expires` has passed; the rule no longer applies |
+| `review-overdue` | `review_by` has passed |
+| `expiring-soon` | `expires` within 30 days |
+| `undated` | no `expires` and no `review_by` |
+| `no-author` | no `author` recorded |
+| `stale` | covers no package in the current inventory; safe to delete |
+
+The matches column shows breadth: a glob override such as `nuget:Vendor.*` lists how many package versions it covers. Tiers count packages whose curated license uses that id. Suppressions without a `package`, and Trivy suppressions, need advisory data, so their matches show as `not checked`; `tromba scan --format suppressions-html` reports those as applied or unmatched. When no inventory is found or coverage is partial (for example unrestored projects), match counts and stale flags are not reliable; the report says so. Formats: `table` (default), `markdown`, `html`, `json`.
+
 ## Disk cache
 
 The CLI and the interactive UI use one per-user cache by default, shared by every repository you scan: a package version looked up in one repository is a cache hit in the next. Cache keys hold only the source, ecosystem, package name and version, never the repository path or config.
