@@ -39,6 +39,17 @@ public sealed record PortalScanPackage(
     bool IsTransitive,
     string? License = null);
 
+/// <summary>
+/// Static reachability verdict for one finding (report schema 1.4.0 <c>reachability</c>). Information only: the portal
+/// never lets it change severity, SLA, alerts or policy. Absent means "not analysed", which is not the same as unknown.
+/// </summary>
+public sealed record PortalReachability(
+    string Status,
+    string? Level = null,
+    IReadOnlyList<string>? Symbols = null,
+    IReadOnlyList<string>? Evidence = null,
+    string? Reason = null);
+
 public sealed record PortalScanFinding(
     string Ecosystem,
     string PackageName,
@@ -49,7 +60,8 @@ public sealed record PortalScanFinding(
     string? FixedVersion,
     decimal? EpssScore,
     bool IsKev,
-    bool IsSuppressed = false);
+    bool IsSuppressed = false,
+    PortalReachability? Reachability = null);
 
 public sealed record PortalLocalSuppression(
     string TargetType,
@@ -537,7 +549,18 @@ public static class PortalClient
                 var ver = f.Package.ResolvedVersion.Trim();
                 var externalId = SelectExternalId(f.Advisory);
                 var key = (eco, name, ver, externalId);
-                if (findingMap.ContainsKey(key)) continue;
+                var reachability = ToPortalReachability(f.Reachability);
+                if (findingMap.TryGetValue(key, out var existing))
+                {
+                    // Two advisories can share an external id. Keep the first finding but never let the dropped one hide a
+                    // more reachable verdict. Active-vs-suppressed duplicates stay as before: suppressed findings are not analysed.
+                    if (existing.IsSuppressed == isSuppressed)
+                    {
+                        findingMap[key] = existing with { Reachability = MergeReachability(existing.Reachability, reachability) };
+                    }
+
+                    continue;
+                }
 
                 decimal? epss = null;
                 if (f.ThreatIntel?.EpssScore is { } rawEpss && double.IsFinite(rawEpss))
@@ -555,7 +578,8 @@ public static class PortalClient
                     FixedVersion: f.SuggestedVersion,
                     EpssScore: epss,
                     IsKev: f.ThreatIntel?.KnownExploited == true,
-                    IsSuppressed: isSuppressed);
+                    IsSuppressed: isSuppressed,
+                    Reachability: reachability);
             }
         }
 
@@ -732,6 +756,35 @@ public static class PortalClient
         }
 
         return new PortalPolicyFetchResult(null, Degraded: true, FromCache: false, Warning: baseWarning);
+    }
+
+    /// <summary>
+    /// The finding-level rollup only (reachable &gt; package-reachable &gt; unknown &gt; unreachable). Per-location verdicts stay in
+    /// the local report, since the portal has no locations. Null unless the scan ran with <c>--reachability</c>.
+    /// </summary>
+    internal static PortalReachability? ToPortalReachability(ReachabilityInfo? info)
+    {
+        if (info is null || string.IsNullOrWhiteSpace(info.Status)) return null;
+
+        return new PortalReachability(
+            info.Status,
+            string.IsNullOrWhiteSpace(info.Level) ? null : info.Level,
+            info.Symbols is { Count: > 0 } ? [.. info.Symbols] : null,
+            info.Evidence is { Count: > 0 } ? [.. info.Evidence] : null,
+            string.IsNullOrWhiteSpace(info.Reason) ? null : info.Reason);
+    }
+
+    /// <summary>
+    /// Most reachable wins. A side with no verdict counts as unknown, so combining can never make a finding look safer
+    /// than the more reachable of its two sources (same rule the portal applies to duplicate findings in one upload).
+    /// </summary>
+    internal static PortalReachability? MergeReachability(PortalReachability? a, PortalReachability? b)
+    {
+        if (a is null && b is null) return null;
+
+        a ??= new PortalReachability(ReachabilityStatuses.Unknown);
+        b ??= new PortalReachability(ReachabilityStatuses.Unknown);
+        return ReachabilityStatuses.Rank(b.Status) > ReachabilityStatuses.Rank(a.Status) ? b : a;
     }
 
     private static string SelectExternalId(FindingAdvisory advisory)

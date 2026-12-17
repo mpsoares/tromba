@@ -51,7 +51,7 @@ public sealed class ReachabilityCliTests
     }
 
     /// <summary>repo/App (built as AppVuln) referencing FixtureLib (→ FixtureDeep), FixtureUnused and a build-only analyzer package.</summary>
-    private static (string Repo, string Source) NuGetRepo(string app = "AppVuln", bool built = true)
+    internal static (string Repo, string Source) NuGetRepo(string app = "AppVuln", bool built = true)
     {
         var root = TestSupport.NewTempDir();
         var pkgs = Path.Combine(root, "pkgs");

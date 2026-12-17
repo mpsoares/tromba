@@ -55,6 +55,17 @@ A type in the map matches any of its members; a method matches its overloads. Sy
 }
 ```
 
+## Tromba Portal
+
+With `--portal-url`, a scan run with `--reachability` uploads each finding's verdict next to the finding: `status`, `level`, `symbols`, `evidence` (the call chain) and `reason`. The portal shows it as a badge, a filter and a drawer section, and keeps it as information only: it never changes severity, SLA, alerts or policy, so an `unreachable` KEV finding still counts everywhere.
+
+- **Finding rollup only.** The portal gets the per-finding verdict (reachable > package-reachable > unknown > unreachable), not the per-location ones, which stay in the local report.
+- **No `--reachability`, no verdict.** A scan without it sends none, and the portal then shows the finding as "not analysed". On the default branch, that also **clears** a verdict an earlier scan stored, so an old verdict never describes code that has since changed. Run with `--reachability` in the same CI job that uploads to keep verdicts current.
+- **Display filters are local.** `--hide-unreachable` and `--ignore-unreachable-in-policy` shape this report and the exit code only. The portal still receives every finding, unreachable ones included, and filters on its side.
+- **Suppressed findings are not analysed**, so they upload without a verdict.
+- If two advisories share one external id, the more reachable verdict is kept, and one with no verdict counts as `unknown`, so merging never makes a finding look safer.
+- The portal truncates long evidence, symbol and reason text rather than rejecting the upload.
+
 ## Not modelled
 
 Reflection by string, dynamic assembly loading, framework conventions that activate types without IL references, native interop, code inside npm packages.
