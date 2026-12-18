@@ -10,6 +10,14 @@ public sealed record FixOptions
     public string MaxUpgrade { get; init; } = "minor";
     /// <summary>Pin / override transitive packages (CPM PackageVersion, explicit PackageReference, npm/pnpm overrides, yarn resolutions).</summary>
     public bool Transitive { get; init; } = true;
+
+    internal bool AllowsUpgrade(string upgradeType) => MaxUpgrade switch
+    {
+        "patch" => upgradeType == "patch",
+        "minor" => upgradeType is "patch" or "minor",
+        "major" => upgradeType is "patch" or "minor" or "major",
+        _ => false,
+    };
 }
 
 /// <summary>One edit to one file.</summary>
@@ -133,10 +141,12 @@ public sealed class FixPlanner
                 continue;
             }
 
-            if (!Allowed(item.UpgradeType))
+            if (!_opts.AllowsUpgrade(item.UpgradeType))
             {
-                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, g.TargetFix,
-                    $"{(item.UpgradeType == "upgrade" ? "unclassified" : item.UpgradeType)} upgrade exceeds --max-upgrade {_opts.MaxUpgrade}"));
+                var reason = item.UpgradeType == "upgrade"
+                    ? $"unclassified upgrade cannot be checked against --max-upgrade {_opts.MaxUpgrade}"
+                    : $"{item.UpgradeType} upgrade exceeds --max-upgrade {_opts.MaxUpgrade}";
+                _plan.Skipped.Add(new FixSkip(g.Ecosystem, g.Name, g.ResolvedVersion, g.TargetFix, reason));
                 continue;
             }
 
@@ -221,14 +231,6 @@ public sealed class FixPlanner
         _plan.Snapshots.Clear();
         _plan.Snapshots.AddRange(dedup);
     }
-
-    private bool Allowed(string upgradeType) => (_opts.MaxUpgrade, upgradeType) switch
-    {
-        (_, "patch") => true,
-        ("minor" or "major", "minor") => true,
-        ("major", _) => true,
-        _ => false,
-    };
 
     // ---------------------------------------------------------------- NuGet
 
