@@ -129,6 +129,25 @@ public sealed class FixEditorTests
     }
 }
 
+public sealed class FixOptionsTests
+{
+    [Theory]
+    [InlineData("patch", true, false, false)]
+    [InlineData("minor", true, true, false)]
+    [InlineData("major", true, true, true)]
+    [InlineData(null, true, true, false)]
+    [InlineData("unknown", false, false, false)]
+    public void Allows_only_known_upgrades_up_to_the_maximum(string? maximum, bool patch, bool minor, bool major)
+    {
+        var options = maximum is null ? new FixOptions() : new FixOptions { MaxUpgrade = maximum };
+        Assert.Equal(patch, options.AllowsUpgrade("patch"));
+        Assert.Equal(minor, options.AllowsUpgrade("minor"));
+        Assert.Equal(major, options.AllowsUpgrade("major"));
+        Assert.False(options.AllowsUpgrade("upgrade")); // Unclassified by ActionPlan.
+        Assert.False(options.AllowsUpgrade("unknown"));
+    }
+}
+
 public sealed class FixCommandTests
 {
     private const string Bom = "﻿";
@@ -248,6 +267,34 @@ public sealed class FixCommandTests
         {
             Assert.True(v.AsSpan().SequenceEqual(after[k]), $"{k} changed");
         }
+    }
+
+    [Theory]
+    [InlineData("patch", false, false)]
+    [InlineData("minor", true, false)]
+    [InlineData("major", true, true)]
+    [InlineData(null, true, false)]
+    public async Task Max_upgrade_is_inclusive_for_NuGet_and_npm(string? maximum, bool minor, bool major)
+    {
+        var (repo, adv) = Setup();
+        File.WriteAllText(Path.Combine(adv, "TEST-DEBUG.json"), """
+            {"id":"TEST-DEBUG","modified":"2024-02-01T00:00:00Z","summary":"No fix yet",
+             "affected":[{"package":{"ecosystem":"npm","name":"debug"},"versions":["2.6.8"]}]}
+            """);
+        string[] limit = maximum is null ? [] : ["--max-upgrade", maximum];
+        var r = await Fix(null, [repo, "--source", "local:" + adv, "--json", "--apply", .. limit]);
+        Assert.Equal(0, r.ExitCode);
+
+        using var doc = JsonDocument.Parse(r.Stdout);
+        var changes = doc.RootElement.GetProperty("changes").EnumerateArray()
+            .Select(c => c.GetProperty("package").GetString()).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("System.Text.Encodings.Web", changes); // NuGet patch
+        Assert.Contains("lodash", changes); // npm patch
+        Assert.Equal(minor, changes.Contains("ms"));
+        Assert.Equal(major, changes.Contains("Newtonsoft.Json"));
+        Assert.DoesNotContain("debug", changes);
+        Assert.Contains(doc.RootElement.GetProperty("skipped").EnumerateArray(), s =>
+            s.GetProperty("package").GetString() == "debug" && s.GetProperty("reason").GetString() == "no published fixed version");
     }
 
     [Fact]
@@ -844,6 +891,8 @@ public sealed class FixCommandTests
 
     [Theory]
     [InlineData("--max-upgrade", "huge")]
+    [InlineData("--max-upgrade", "")]
+    [InlineData("--max-upgrade", "MAJOR")]
     [InlineData("--format", "json")]
     [InlineData("--verify-timeout", "soon")]
     [InlineData("--bogus", "x")]
