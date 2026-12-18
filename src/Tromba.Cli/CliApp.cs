@@ -214,6 +214,12 @@ public static class CliApp
                 var summary = SplitReports.Write(report, opts.SplitBy, opts.Format, opts.OutputDir, settings);
                 await stdout.WriteLineAsync($"Generated {summary.Entries.Count} {opts.Format} work-item report(s) in {summary.OutputDir} (index: {summary.IndexPath})").ConfigureAwait(false);
                 await stdout.FlushAsync(ct).ConfigureAwait(false);
+                if (outcome.PortalUpload is { } splitPortal)
+                {
+                    var baselineNote = splitPortal.DefaultBranchUpdated ? "baseline updated" : "branch scan";
+                    await stderr.WriteLineAsync($"portal: synced {TerminalText.Sanitize(splitPortal.ProjectSlug)} ({splitPortal.PackageCount} packages, {splitPortal.FindingCount} findings, {baselineNote}) -> {splitPortal.ProjectUrl}").ConfigureAwait(false);
+                }
+
                 return exit;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -260,6 +266,12 @@ public static class CliApp
         {
             await stderr.WriteLineAsync($"error: failed to write report: {ex.Message}").ConfigureAwait(false);
             return ExitCodes.OperationalError;
+        }
+
+        if (outcome.PortalUpload is { } portal)
+        {
+            var baselineNote = portal.DefaultBranchUpdated ? "baseline updated" : "branch scan";
+            await stderr.WriteLineAsync($"portal: synced {TerminalText.Sanitize(portal.ProjectSlug)} ({portal.PackageCount} packages, {portal.FindingCount} findings, {baselineNote}) -> {portal.ProjectUrl}").ConfigureAwait(false);
         }
 
         return exit;

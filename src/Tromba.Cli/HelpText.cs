@@ -158,6 +158,7 @@ internal static class HelpText
           --portal-project <slug>      Override project slug (default: CI repo name or target directory name).
           --portal-branch <name>       Override git branch (default: CI env or .git/HEAD).
           --portal-default-branch <n>  Override default branch for SBOM replacement (default: main).
+          --portal-strict              Fail closed (exit 2) if Portal policy sync or scan upload fails (or TROMBA_PORTAL_STRICT=true).
 
         EXIT CODES
           0  assessment complete and policy passed

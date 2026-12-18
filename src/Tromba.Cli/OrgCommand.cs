@@ -93,6 +93,8 @@ internal static class OrgCommand
                     break;
                 case "--baseline":
                     return await Usage(stderr, "--baseline is not accepted: each repository is diffed against its previous report in --output-dir").ConfigureAwait(false);
+                case "--portal-project":
+                    return await Usage(stderr, "--portal-project is not accepted in org: each repository uses its own slug when syncing to Tromba Portal").ConfigureAwait(false);
                 default:
                     scanArgs.Add(a);
                     break;
@@ -151,7 +153,16 @@ internal static class OrgCommand
                 // Organization history owns comparisons, including a first run with no previous report.
                 opts.ExplicitFlags.Add("--baseline");
                 if (baseline is not null && !opts.ExplicitFlags.Contains("--no-baseline")) opts.Baseline = baseline;
+                // Ensure each repository in an org run publishes under its own distinct Portal project slug.
+                if (string.IsNullOrWhiteSpace(opts.PortalProject))
+                {
+                    opts.PortalProject = repo.Slug;
+                }
                 var outcome = await ScanPipeline.ExecuteAsync(opts, deps, m => { if (verbose) Progress($"[verbose] {repo.Name}: {m}"); }, c).ConfigureAwait(false);
+                if (outcome.PortalUpload is { } portal)
+                {
+                    Progress($"{repo.Name}: portal synced -> {portal.ProjectUrl}");
+                }
                 foreach (var w in outcome.Warnings) Progress($"{repo.Name}: warning: {w}");
                 foreach (var e in outcome.Report.OperationalErrors) Progress($"{repo.Name}: warning: [{e.Code}] {e.Scope}: {e.Message}");
                 return outcome;

@@ -526,6 +526,9 @@ public static class ArgParser
                     Single(flag);
                     o.PortalDefaultBranch = NonEmpty(flag, Value()).Trim();
                     break;
+                case "--portal-strict":
+                    o.PortalStrict = true;
+                    break;
                 default:
                     throw new UsageException($"unknown option \"{flag}\"");
             }

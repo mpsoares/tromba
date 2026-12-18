@@ -126,6 +126,8 @@ public sealed class ScanOptions
     public string? PortalBranch { get; set; }
     /// <summary>--portal-default-branch (or TROMBA_PORTAL_DEFAULT_BRANCH): Override project default branch sent to Tromba Portal.</summary>
     public string? PortalDefaultBranch { get; set; }
+    /// <summary>--portal-strict (or TROMBA_PORTAL_STRICT): Fail closed (exit 2) if Portal policy sync or scan upload fails.</summary>
+    public bool PortalStrict { get; set; }
 
     public EffectiveOptions ToEffectiveOptions() => new()
     {
