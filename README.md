@@ -5,9 +5,14 @@
   </picture>
 </h1>
 
+
 **Website, tutorial and docs: <https://mpsoares.github.io/tromba>**
 
 [![Latest release](https://img.shields.io/github/v/release/mpsoares/tromba?sort=semver)](https://github.com/mpsoares/tromba/releases/latest)
+![Security health](https://portal.tromba.dev/api/v1/badges/tromba.svg?token=tbg_67v_38yCQEDCYGeo98YaSh2Jc3bwhmx2&badge=health)
+![Critical and high findings](https://portal.tromba.dev/api/v1/badges/tromba.svg?token=tbg_67v_38yCQEDCYGeo98YaSh2Jc3bwhmx2&badge=findings)
+![License compliance](https://portal.tromba.dev/api/v1/badges/tromba.svg?token=tbg_67v_38yCQEDCYGeo98YaSh2Jc3bwhmx2&badge=licenses)
+
 
 Dependency vulnerability scanner for **NuGet** and **npm** (incl. pnpm and Yarn) on Windows and Linux. Use it as a CLI gate in CI or as an interactive terminal UI for triage.
 
