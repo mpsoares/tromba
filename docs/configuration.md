@@ -239,6 +239,8 @@ Cached: advisory lookups and records per source, the KEV catalog, EPSS scores, r
 
 ## Tromba Portal
 
+The portal is optional. Leave `TROMBA_PORTAL_URL` unset and omit `--portal-url` to scan with local policy and suppressions. For a fully offline scan, use a local advisory source such as `tromba scan . --source local:./advisories` and leave network enrichment, health and feed checks off.
+
 Set `TROMBA_PORTAL_URL` and supply `TROMBA_API_KEY` through your CI secret store. For routine scans, create the project in **Admin > Projects** first and use a key scoped to that project.
 
 ```sh
@@ -264,6 +266,8 @@ The slug comes from the first non-empty value in this order.
 
 The CLI lowercases the slug and converts spaces and path separators to hyphens. Check the source in the warning if the selected slug is unexpected. When uploading to Tromba Portal, the CLI sends `scanRoot` (the scan target relative to the Git root, `""` at the root), `components[]` (one entry per manifest with `.sln`/`.slnx` membership, npm `workspaceRoot`, and suggested classification: `test` for MSBuild `IsTestProject`, test framework references, or test/e2e path patterns; `dev-only` for benchmark/sample/example/tools/eng paths or `devDependencies`-only `package.json`; otherwise `production`), and per-component occurrences on each package (`packages[].components[]`). Subdirectory scans update only components under `scanRoot` on component-aware portals.
 
+When lockfiles provide package digests, the CLI uploads up to eight distinct values per package version for the portal's inventory and SBOM exports. It prefers SHA-512, then SHA-384, SHA-256 and SHA-1. Missing or malformed digests are omitted.
+
 Each upload also says whether the scan was `complete`, `partial` or `failed`. After a partial or failed scan, for example when an advisory source is unreachable, the portal keeps the findings that the scan did not report open and marks them unconfirmed. The next complete scan confirms or resolves them. Display filters such as `--min-severity` do not affect this: the upload always holds every active finding.
 
 Exclusions do not close findings in the portal. `exclude_paths`, `exclude_packages`, `--ecosystem` and projects without a usable lockfile are reported as not checked, and the portal keeps their findings open. They still limit the local report and the exit code. To accept a risk, request a suppression in the portal.
@@ -284,6 +288,8 @@ If the portal cannot be reached, the CLI warns that package decisions were not c
 
 ### The portal decides which findings may be ignored
 
+The CLI reads the approved VEX disposition from `vexKind`. Missing or unknown values default to `risk-accepted`. A cached suppression without a kind forces a fresh policy fetch. Scans and `tromba sync` send repository rules with `kind` alone, so sync requires a portal that accepts this field.
+
 With a portal, only suppressions approved there hide a vulnerability from the build gate.
 
 * A rule in `.tromba/suppressions.yaml` hides nothing until it is approved. Each scan that uploads, on any branch, sends it to the portal as a request. stderr names the rules that are not approved, and the suppression register lists them as **Not approved**. The next scan after the approval passes.
@@ -291,6 +297,18 @@ With a portal, only suppressions approved there hide a vulnerability from the bu
 * Scan scope (`exclude_paths`, `exclude_packages`, `--ecosystem`), gate thresholds such as `fail_on`, baselines and Trivy suppressions stay local, because the portal has no setting for them.
 
 If the portal cannot be reached, the cached policy decides. Without a cached policy the repository's own rules apply, and the CLI warns when they hid a finding. With `--portal-strict` it exits 2 instead.
+
+### Optional pull request review
+
+`tromba scan` never starts an AI review. To request one, enable reviews in the portal and for the project, configure the portal URL and key, and fetch enough Git history to find the merge base. In Azure Pipelines use `fetchDepth: 0` and let the command detect the PR metadata.
+
+```sh
+tromba ai-review . --target-branch origin/main
+```
+
+The command checks portal consent before collecting committed changes. It sends filtered diffs with nearby lines and package changes to the portal for review by its configured provider. Uncommitted edits are excluded. Secret filtering can miss credentials, so check the provider's data policy before enabling this step.
+
+The command returns 0 for submissions and skips, including when the portal is unavailable. A queued response only confirms submission. Incorrect usage returns 2. Run `tromba ai-review --help` for metadata overrides.
 
 ### Compare the repository with the portal (`tromba sync`)
 
