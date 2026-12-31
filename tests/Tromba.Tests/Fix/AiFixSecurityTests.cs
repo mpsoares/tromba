@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Tromba.Cli;
 using Tromba.Fix;
+using Tromba.Model;
 using Tromba.Scanning;
 
 namespace Tromba.Tests.Fix;
@@ -16,6 +18,20 @@ public sealed class AiFixSecurityTests
             Calls.Add(tool + " " + string.Join(' ', args));
             return Task.FromResult(onRun(tool, args, workingDirectory));
         }
+    }
+
+    internal static void WriteRestoredAssets(string repo, string project)
+    {
+        var obj = Directory.CreateDirectory(Path.Combine(repo, project, "obj"));
+        File.WriteAllText(Path.Combine(obj.FullName, "project.assets.json"), """
+            {
+              "version": 3,
+              "targets": { "net10.0": {} },
+              "libraries": {},
+              "projectFileDependencyGroups": { "net10.0": [] },
+              "project": { "frameworks": { "net10.0": { "dependencies": {} } } }
+            }
+            """);
     }
 
     private static (string Repo, string SrcFile) CreateGitCsRepo()
@@ -34,6 +50,8 @@ public sealed class AiFixSecurityTests
             </Project>
             """);
 
+        WriteRestoredAssets(repo, "src");
+        WriteRestoredAssets(repo, "tests");
         var srcFile = Path.Combine(repo, "src", "SqlRepo.cs");
         File.WriteAllText(srcFile, "public static class SqlRepo\n{\n    public static string Find(string id) => \"SELECT 1\";\n}\n");
 
@@ -145,12 +163,54 @@ public sealed class AiFixSecurityTests
         Assert.Contains("+    public static string Find(string id) => \"SELECT * FROM users WHERE id = @id\";", r.Stdout, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("empty", 0)]
+    [InlineData("unresolved", 1)]
+    [InlineData("empty-retry", 1)]
+    [InlineData("missing-build", 1)]
+    public async Task Security_no_op_or_failed_repair_preserves_source(string scenario, int exitCode)
+    {
+        var (repo, file) = CreateGitCsRepo();
+        File.WriteAllText(file, "class Edited { }\n");
+        var before = File.ReadAllBytes(file);
+        var calls = 0;
+        var handler = new MockHttpHandler(req =>
+        {
+            if (req.Path == "/api/v1/ai-fix/budget") return MockHttpHandler.Json(AiFixCliTests.BudgetJson());
+            Assert.Equal("/api/v1/ai-fix/propose", req.Path);
+            calls++;
+            var patches = calls == 1 && scenario is "empty-retry" or "missing-build"
+                ? """[{"path":"src/SqlRepo.cs","search":"Edited","replace":"Fixed","rationale":"repair"}]"""
+                : "[]";
+            var findings = scenario == "unresolved"
+                ? """[{"path":"src/SqlRepo.cs","startLine":1,"endLine":1,"title":"Review","severity":"high"}]"""
+                : "[]";
+            return MockHttpHandler.Json($$"""
+                {"mode":"LocalSecurityScan","model":"test","patches":{{patches}},"findings":{{findings}},
+                 "usage":{"inputTokens":10,"outputTokens":5},"remainingUserMonthlyTokens":10000}
+                """);
+        });
+        if (scenario == "missing-build") File.Delete(Path.Combine(repo, "src", "App.csproj"));
+        var tools = new FakeToolRunner((_, _, _) => new ToolResult(1, false, false, "build failed", TimeSpan.Zero));
+        var deps = AiFixCliTests.MakeDeps(
+            new Dictionary<string, string?> { ["TROMBA_PORTAL_URL"] = "https://portal.example.test", ["TROMBA_USER_TOKEN"] = AiFixCliTests.ValidPat },
+            http: handler, tools: () => tools, confirm: (_, _) => Task.FromResult(true));
+        var result = await AiFixCliTests.RunFixAsync(deps, repo, "--ai-scope", "security", "--ai-security-source", "local-diff",
+            "--verify", "--source", "local:" + TestSupport.Advisories, "--enrich", "none", "--no-cache");
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Equal(scenario == "empty-retry" ? 2 : 1, calls);
+        if (scenario == "missing-build") Assert.Contains("No supported build", result.Stderr, StringComparison.Ordinal);
+        if (scenario is "empty-retry" or "unresolved") Assert.Contains("unresolved", result.Stderr, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllBytes(file));
+    }
+
     [Fact]
     public async Task Security_only_verify_runs_source_build_and_tests_and_reports_manual_review()
     {
         var (repo, srcFile) = CreateGitCsRepo();
         File.WriteAllText(srcFile, "public static class SqlRepo\n{\n    public static string Find(string id) => $\"SELECT * FROM users WHERE id = '{id}'\";\n}\n");
 
+        var before = File.ReadAllBytes(srcFile);
         var tools = new FakeToolRunner((_, _, _) => new ToolResult(0, false, false, "ok", TimeSpan.Zero));
         var handler = new MockHttpHandler(_ => MockHttpHandler.Json("""
             {
@@ -176,16 +236,43 @@ public sealed class AiFixSecurityTests
             confirm: (_, _) => Task.FromResult(true));
 
         var r = await AiFixCliTests.RunFixAsync(deps, repo, "--ai-scope", "security", "--verify", "--json", "--source", "local:" + TestSupport.Advisories, "--enrich", "none", "--no-cache");
-        Assert.Equal(0, r.ExitCode);
+        Assert.True(r.ExitCode == 0, r.Stderr + r.Stdout);
         Assert.Contains("@id", File.ReadAllText(srcFile), StringComparison.Ordinal);
         Assert.Contains(tools.Calls, c => c.StartsWith("dotnet build src/App.csproj", StringComparison.Ordinal));
-        Assert.Contains(tools.Calls, c => c.StartsWith("dotnet test --no-build tests/App.Tests.csproj", StringComparison.Ordinal));
+        Assert.Equal(["dotnet build src/App.csproj", "dotnet build tests/App.Tests.csproj", "dotnet test --no-build tests/App.Tests.csproj"], tools.Calls);
 
         using var doc = JsonDocument.Parse(r.Stdout);
         var phase = doc.RootElement.GetProperty("ai").GetProperty("phases")[0];
         Assert.Equal("security", phase.GetProperty("name").GetString());
         Assert.True(phase.GetProperty("verified").GetBoolean());
         Assert.True(phase.GetProperty("manualSecurityReviewRequired").GetBoolean());
+
+        // The build succeeds, but a partial dependency assessment must undo the patch.
+        File.WriteAllBytes(srcFile, before);
+        var ct = TestContext.Current.CancellationToken;
+        var scan = await ScanPipeline.ExecuteAsync(ArgParser.Parse(["scan", repo, "--source", "local:" + TestSupport.Advisories, "--enrich", "none", "--no-cache"]).Options,
+            deps, _ => { }, ct);
+        var options = new AiFixOptions { Enabled = true, Scope = AiFixScope.Security };
+        var routing = AiFixRouting.Resolve(options, deps.GetEnvironmentVariable);
+        using var client = AiFixClientFactory.Create(routing, handler, 5);
+        var lockfile = Path.Combine(repo, "tests", "packages.lock.json");
+        File.WriteAllText(lockfile, "original");
+        var restoringTools = new FakeToolRunner((_, args, _) =>
+        {
+            if (args[0] == "build" && args[1] == "tests/App.Tests.csproj") File.WriteAllText(lockfile, "restored");
+            return new ToolResult(0, false, false, "", TimeSpan.Zero);
+        });
+        var failed = await AiFixOrchestrator.RunAsync(repo, null, scan, options, routing, true, client, restoringTools,
+            _ =>
+            {
+                Assert.Equal("restored", File.ReadAllText(lockfile));
+                scan.Report.AssessmentStatus = AssessmentStatuses.Partial;
+                return Task.FromResult(scan);
+            }, (_, _) => Task.FromResult(true), _ => { }, ct);
+        Assert.False(failed.Succeeded);
+        Assert.Contains("partial", failed.Error, StringComparison.Ordinal);
+        Assert.Equal("original", File.ReadAllText(lockfile));
+        Assert.Equal(before, File.ReadAllBytes(srcFile));
     }
 
     [Fact]
@@ -265,6 +352,99 @@ public sealed class AiFixSecurityTests
         Assert.Contains("differs from HEAD", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("local uncommitted changes", r.Stdout, StringComparison.Ordinal);
         Assert.Contains("Manual security review required", r.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Auto_mode_requests_the_current_branch_and_uses_the_matching_portal_finding()
+    {
+        var (repo, _) = CreateGitCsRepo();
+        AiFixUpgradeRepairTests.RunGit(repo, "checkout", "-b", "feat/Checkout");
+        var head = AiFixUpgradeRepairTests.RunGit(repo, "rev-parse", "HEAD");
+        var id = Guid.NewGuid();
+        var handler = new MockHttpHandler(req =>
+        {
+            if (req.Path == "/api/v1/ai-fix/budget") return MockHttpHandler.Json(AiFixCliTests.BudgetJson());
+            if (req.Path == "/api/v1/projects/my-proj/ai-fix/findings")
+            {
+                Assert.Equal("?branch=feat/Checkout", Uri.UnescapeDataString(req.Uri.Query));
+                return MockHttpHandler.Json($$"""
+                    [{"id":"{{id}}","reviewId":"{{Guid.NewGuid()}}","commitSha":"{{head}}","filePath":"src/SqlRepo.cs",
+                      "startLine":3,"endLine":3,"severity":"High","confidence":"High","title":"Review","triageStatus":"Open"}]
+                    """);
+            }
+            Assert.Equal("/api/v1/ai-fix/propose", req.Path);
+            using var body = JsonDocument.Parse(req.Body);
+            Assert.Equal("SecurityFix", body.RootElement.GetProperty("mode").GetString());
+            Assert.Equal(id, body.RootElement.GetProperty("finding").GetProperty("id").GetGuid());
+            return MockHttpHandler.Json("""
+                {"model":"test","mode":"SecurityFix","patches":[{"path":"src/SqlRepo.cs","search":"SELECT 1","replace":"SELECT 2","rationale":"test"}],
+                 "findings":[],"usage":{"inputTokens":12,"outputTokens":5},"remainingUserMonthlyTokens":9000}
+                """);
+        });
+        var result = await PortalPreviewAsync(repo, handler, "auto");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("SELECT 2", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(8, 65536, 200, 2)]
+    [InlineData(1, 65536, 200, 1)]
+    [InlineData(8, 4096, 200, 1)]
+    [InlineData(8, 4096, 400, 0)]
+    public async Task Local_diff_sends_distinct_windows_and_reports_omitted_hunks(int maxFiles, int maxBytes, int width, int expected)
+    {
+        var (repo, file) = CreateGitCsRepo();
+        var lines = Enumerable.Range(1, 820).Select(n => $"// {n} {new string('x', width)}").ToArray();
+        lines[400] = "// unrelated middle";
+        File.WriteAllLines(file, lines);
+        AiFixUpgradeRepairTests.RunGit(repo, "commit", "-am", "base for distant changes");
+        lines[19] += " first edit";
+        lines[21] += " nearby edit";
+        lines[799] += " last edit";
+        File.WriteAllLines(file, lines);
+
+        var proposals = 0;
+        var handler = new MockHttpHandler(req =>
+        {
+            if (req.Path == "/api/v1/ai-fix/budget")
+                return MockHttpHandler.Json(AiFixCliTests.BudgetJson(maxFiles: maxFiles, maxBytes: maxBytes));
+
+            Assert.Equal("/api/v1/ai-fix/propose", req.Path);
+            proposals++;
+            using var body = JsonDocument.Parse(req.Body);
+            var files = body.RootElement.GetProperty("files");
+            Assert.Equal(expected, files.GetArrayLength());
+            Assert.Contains("first edit", files[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+            Assert.Contains("nearby edit", files[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("unrelated middle", req.Body, StringComparison.Ordinal);
+            if (expected == 2)
+            {
+                Assert.Equal(795, files[1].GetProperty("startLine").GetInt32());
+                Assert.Contains("last edit", files[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+            }
+            return MockHttpHandler.Json("""
+                {"model":"test","mode":"LocalSecurityScan","patches":[],"findings":[],
+                 "usage":{"inputTokens":12,"outputTokens":5},"remainingUserMonthlyTokens":9000}
+                """);
+        });
+
+        var result = await PortalPreviewAsync(repo, handler, "local-diff");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expected == 0 ? 0 : 1, proposals);
+        if (expected < 2) Assert.Contains($"{2 - expected} local diff hunk(s) omitted", result.Stdout, StringComparison.Ordinal);
+        else Assert.DoesNotContain("omitted", result.Stdout, StringComparison.Ordinal);
+    }
+
+    private static Task<TestSupport.CliResult> PortalPreviewAsync(string repo, MockHttpHandler handler, string source)
+    {
+        var deps = AiFixCliTests.MakeDeps(new Dictionary<string, string?>
+        {
+            ["TROMBA_PORTAL_URL"] = "https://portal.example.test",
+            ["TROMBA_PORTAL_PROJECT"] = "my-proj",
+            ["TROMBA_USER_TOKEN"] = AiFixCliTests.ValidPat,
+        }, http: handler);
+        return AiFixCliTests.RunFixAsync(deps, repo, "--ai-scope", "security", "--ai-security-source", source,
+            "--source", "local:" + TestSupport.Advisories, "--enrich", "none", "--no-cache");
     }
 
     [Fact]

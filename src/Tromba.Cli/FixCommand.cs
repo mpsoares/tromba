@@ -364,10 +364,20 @@ internal static class FixCommand
 
             var aiMode = verify ? "verify" : "dry-run";
             await stdout.WriteAsync(json ? Json(plan, null, aiMode, aiReport) : AiText(plan, aiReport, aiMode)).ConfigureAwait(false);
+            await stdout.FlushAsync(ct).ConfigureAwait(false);
 
             if (!aiReport.Succeeded)
             {
                 await stderr.WriteLineAsync($"error: {TerminalText.Sanitize(aiReport.Error ?? "AI Fix failed")}").ConfigureAwait(false);
+                var failedCheck = aiReport.Phases.LastOrDefault(p => !p.Succeeded)?.Checks.LastOrDefault(c => c.OutputTail is { Count: > 0 });
+                if (failedCheck?.OutputTail is { Count: > 0 } tail)
+                {
+                    foreach (var line in tail)
+                    {
+                        await stderr.WriteLineAsync("  | " + TerminalText.Sanitize(line)).ConfigureAwait(false);
+                    }
+                }
+
                 foreach (var phase in aiReport.Phases.Where(p => p.IncompleteRollbackPaths.Count > 0))
                 {
                     await stderr.WriteLineAsync($"warning: incomplete rollback in {phase.Name} phase (external edits preserved): {string.Join(", ", phase.IncompleteRollbackPaths)}").ConfigureAwait(false);
@@ -709,6 +719,8 @@ internal static class FixCommand
             w.WriteEndArray();
             w.WriteStartArray("notes");
             foreach (var n in plan.Notes) w.WriteStringValue(n);
+            if (ai is not null)
+                foreach (var n in ai.Notes) w.WriteStringValue(n);
             w.WriteEndArray();
             if (run is not null)
             {
