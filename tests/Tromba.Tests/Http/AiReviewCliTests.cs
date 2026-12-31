@@ -111,6 +111,7 @@ public sealed class AiReviewCliTests : IDisposable
         var run = await Run();
         Assert.Equal(0, run.Exit);
         Assert.Contains("Queued", run.Output);
+        Assert.Null(Upload()["coverage"]); // Older portal did not advertise coverage.
         var upload = Upload();
         Assert.Equal("AzureDevOps", (string?)upload["provider"]);
         Assert.Equal("repo-id", (string?)upload["repositoryId"]);
@@ -155,6 +156,7 @@ public sealed class AiReviewCliTests : IDisposable
     public async Task RestrictedScopeRecordsEmptyReviewWithoutGeneralCode()
     {
         Begin();
+        _config["supportsReviewCoverage"] = true;
         Write("plain.cs", "ordinary");
         Commit();
         _config["scopeMode"] = "HotspotsAndDepsOnly";
@@ -162,7 +164,74 @@ public sealed class AiReviewCliTests : IDisposable
             MockHttpHandler.Json("""{"status":"Skipped","warnings":[]}""");
         Assert.Contains("Skipped", (await Run()).Output);
         Assert.Empty(Upload()["files"]!.AsArray());
+        Assert.Equal(1, (int)Upload()["coverage"]!["filesOutOfScope"]!);
+        Assert.Equal(0, (int)Upload()["coverage"]!["filesEligible"]!);
         Assert.DoesNotContain("ordinary", _requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task MixedChangesReportCountsWithoutExcludedContent()
+    {
+        Begin();
+        Write("README.md", "excluded documentation");
+        Write("binary.dat", "binary\0data");
+        Write("tests/Test.cs", "test content");
+        Write("plain.cs", "ordinary");
+        Write("first.cs", "CheckAuthorization();");
+        Write("second.cs", "CheckAuthorization();");
+        Commit();
+        _config["supportsReviewCoverage"] = true;
+        _config["scopeMode"] = "HotspotsAndDepsOnly";
+        _config["maxFilesPerReview"] = 1;
+        var result = await Run();
+        Assert.Empty(result.Error);
+        Assert.Contains("6 changed, 4 excluded", result.Output);
+        Assert.Contains("2 eligible, 1 submitted, 1 skipped by budget", result.Output);
+        var report = Upload()["coverage"]!;
+        Assert.Equal(6, (int)report["filesChanged"]!);
+        Assert.Equal(2, (int)report["filesEligible"]!);
+        foreach (var reason in new[] { "filesUnavailable", "filesFiltered", "filesNonProduction", "filesOutOfScope" })
+            Assert.Equal(1, (int)report[reason]!);
+        Assert.Equal(0, (int)report["addedPackagesOmitted"]!);
+        foreach (var hidden in new[] { "README.md", "binary.dat", "tests/Test.cs", "ordinary", "second.cs" })
+            Assert.DoesNotContain(hidden, _requests.Last().Body + result.Output);
+    }
+
+    [Fact]
+    public async Task NoFilesFitReportsOnlyCountsWhenPortalSupportsIt()
+    {
+        Begin();
+        Write("package.json", """{"dependencies":{"unsubmitted":"1.0"}}""");
+        Commit();
+        _config["maxDiffBytes"] = 1;
+        Assert.Contains("no files fit", (await Run()).Error);
+        Assert.Single(_requests);
+        _requests.Clear();
+        _config["supportsReviewCoverage"] = true;
+        _response = r => r.Method == HttpMethod.Get ? MockHttpHandler.Json(_config.ToJsonString()) :
+            MockHttpHandler.Json("""{"status":"Skipped","warnings":[]}""");
+        var result = await Run();
+        Assert.Contains("Skipped", result.Output);
+        var upload = Upload();
+        Assert.Empty(upload["files"]!.AsArray());
+        Assert.Empty(upload["addedPackages"]!.AsArray());
+        Assert.Equal(1, (int)upload["coverage"]!["filesEligible"]!);
+        Assert.Equal(1, (int)upload["filesSkippedByBudget"]!);
+        Assert.DoesNotContain("unsubmitted", _requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task ReportsTruncatedAddedPackageContext()
+    {
+        Begin();
+        var packages = string.Join(",", Enumerable.Range(1, 502).Select(n => $"\"pkg{n}\":\"1.0\""));
+        Write("package.json", "{\"dependencies\":{" + packages + "}}");
+        Commit();
+        _config["supportsReviewCoverage"] = true;
+        await Run();
+        var upload = Upload();
+        Assert.Equal(500, upload["addedPackages"]!.AsArray().Count);
+        Assert.Equal(2, (int)upload["coverage"]!["addedPackagesOmitted"]!);
     }
 
     [Fact]
@@ -299,6 +368,142 @@ public sealed class AiReviewCliTests : IDisposable
         Assert.Equal(0, run.Exit);
         Assert.Contains("fetchDepth: 0", run.Error);
         Assert.Single(_requests);
+    }
+
+    [Fact]
+    public async Task CodeContextIsOptInExtractsMethodsClassesAndHelpersAndExcludesUnsafeOrUncommitted()
+    {
+        Git("init", "-q", "-b", "main");
+        var controller = string.Join('\n',
+        [
+            "using System;",
+            "",
+            "[ApiController]",
+            "[Authorize(Roles = \"Admin\")]",
+            "public sealed class OrdersController",
+            "{",
+            "    private readonly string _region = \"eu\";",
+            "",
+            "    [HttpPost(\"export\")]",
+            "    public string ExportOrder(string tenantId)",
+            "    {",
+            "        var pad1 = 1;",
+            "        var pad2 = 2;",
+            "        var pad3 = 3;",
+            "        var pad4 = 4;",
+            "        var pad5 = 5;",
+            "        var pad6 = 6;",
+            "        var cfg = \"Password=enclosing-secret-value;\";",
+            "        var target = tenantId;",
+            "        var pad7 = 7;",
+            "        var pad8 = 8;",
+            "        var pad9 = 9;",
+            "        var pad10 = 10;",
+            "        var pad11 = 11;",
+            "        var pad12 = 12;",
+            "        return PermissionGuard.Check(target);",
+            "    }",
+            "}"
+        ]) + "\n";
+        Write("src/OrdersController.cs", controller);
+        Write("src/Security/PermissionGuard.cs",
+            "public static class PermissionGuard\n{\n    private const string Token = \"AKIAABCDEFGHIJKLMNOP\";\n    public static string Check(string id) => id;\n}\n");
+        Write("src/Security/UnusedAuthHelper.cs", "public static class UnusedAuthHelper { public static void NeverSent() {} }\n");
+        Write("tests/PermissionGuardTests.cs", "public class PermissionGuardTests { void TestPermissionGuard() {} }\n");
+        Write(".env.auth", "PermissionGuard=secret-env-value\n");
+        Write("docs/security.md", "PermissionGuard docs never sent\n");
+        Commit();
+
+        Git("checkout", "-qb", "feature/ctx");
+        Write("src/OrdersController.cs", controller.Replace("var target = tenantId;", "var target = tenantId.Trim();", StringComparison.Ordinal));
+        Commit();
+        // Uncommitted modification must never leak into code context.
+        Write("src/Security/PermissionGuard.cs", "public static class PermissionGuard { /* UNCOMMITTED_LEAK */ }\n");
+
+        // Disabled by default: sends no codeContext and omits codeContextOmitted.
+        _config["supportsReviewCoverage"] = true;
+        var offRun = await Run();
+        Assert.Empty(offRun.Error);
+        var offUpload = Upload();
+        Assert.Null(offUpload["codeContext"]);
+        Assert.Null(offUpload["coverage"]!["codeContextOmitted"]);
+
+        // Enabled: extracts EnclosingMethod, ClassDeclaration, and referenced SecurityHelper.
+        _requests.Clear();
+        _config["codeContextEnabled"] = true;
+        _config["maxContextBytes"] = 16384;
+        _config["maxContextEntries"] = 10;
+        var onRun = await Run();
+        Assert.Empty(onRun.Error);
+        Assert.Contains("Code context: 3 included, 0 omitted.", onRun.Output);
+        var upload = Upload();
+        var ctx = upload["codeContext"]!.AsArray();
+        Assert.Equal(3, ctx.Count);
+        Assert.Equal(0, (int)upload["coverage"]!["codeContextOmitted"]!);
+
+        var method = ctx.Single(c => (string?)c!["kind"] == "EnclosingMethod")!;
+        Assert.Equal("src/OrdersController.cs", (string?)method["path"]);
+        Assert.Equal("ExportOrder", (string?)method["symbol"]);
+        Assert.Contains("[HttpPost(\"export\")]", (string)method["content"]!);
+        Assert.Contains("[REDACTED_SECRET]", (string)method["content"]!);
+        Assert.DoesNotContain("enclosing-secret-value", (string)method["content"]!);
+
+        var cls = ctx.Single(c => (string?)c!["kind"] == "ClassDeclaration")!;
+        Assert.Equal("src/OrdersController.cs", (string?)cls["path"]);
+        Assert.Equal("OrdersController", (string?)cls["symbol"]);
+        Assert.Contains("[Authorize(Roles = \"Admin\")]", (string)cls["content"]!);
+        Assert.DoesNotContain("ExportOrder", (string)cls["content"]!);
+
+        var helper = ctx.Single(c => (string?)c!["kind"] == "SecurityHelper")!;
+        Assert.Equal("src/Security/PermissionGuard.cs", (string?)helper["path"]);
+        Assert.Contains("[REDACTED_SECRET]", (string)helper["content"]!);
+        Assert.DoesNotContain("AKIAABCDEFGHIJKLMNOP", (string)helper["content"]!);
+        Assert.DoesNotContain("UNCOMMITTED_LEAK", (string)helper["content"]!);
+
+        var body = _requests[1].Body;
+        foreach (var forbidden in new[] { "UnusedAuthHelper", "PermissionGuardTests", ".env.auth", "secret-env-value", "security.md", "UNCOMMITTED_LEAK" })
+            Assert.DoesNotContain(forbidden, body);
+    }
+
+    [Fact]
+    public async Task OversizedAndOverCapCodeContextAreOmittedAndReportedInCoverage()
+    {
+        Git("init", "-q", "-b", "main");
+        var lines = new List<string>
+        {
+            "[Authorize]",
+            "public sealed class BigController",
+            "{",
+            "    public void HugeMethod(string input)",
+            "    {"
+        };
+        for (var i = 0; i < 20; i++) lines.Add($"        var paddingLine{i} = \"{new string('x', 80)}\";");
+        lines.Add("        var target = input;");
+        for (var i = 20; i < 30; i++) lines.Add($"        var paddingLine{i} = \"{new string('y', 80)}\";");
+        lines.Add("    }");
+        lines.Add("}");
+        var original = string.Join('\n', lines) + "\n";
+        Write("src/BigController.cs", original);
+        Commit();
+
+        Git("checkout", "-qb", "feature/big");
+        Write("src/BigController.cs", original.Replace("var target = input;", "var target = input.ToUpperInvariant();", StringComparison.Ordinal));
+        Commit();
+
+        _config["supportsReviewCoverage"] = true;
+        _config["codeContextEnabled"] = true;
+        _config["maxContextBytes"] = 250; // Too small for HugeMethod (~2800 bytes), fits ClassDeclaration (~45 bytes)
+        _config["maxContextEntries"] = 10;
+
+        var run = await Run();
+        Assert.Empty(run.Error);
+        Assert.Contains("Code context: 1 included, 1 omitted.", run.Output);
+        var upload = Upload();
+        var ctx = upload["codeContext"]!.AsArray();
+        Assert.Single(ctx);
+        Assert.Equal("ClassDeclaration", (string?)ctx[0]!["kind"]);
+        Assert.Equal(1, (int)upload["coverage"]!["codeContextOmitted"]!);
+        Assert.True(Encoding.UTF8.GetByteCount((string)ctx[0]!["content"]!) <= 250);
     }
 
     [Fact]
