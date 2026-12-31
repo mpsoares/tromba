@@ -29,7 +29,8 @@ public sealed record AiFixCheckResult(
     string Status,
     int? ExitCode,
     bool Skipped,
-    long DurationMs);
+    long DurationMs,
+    IReadOnlyList<string>? OutputTail = null);
 
 public sealed class AiFixPhaseResult
 {
@@ -126,19 +127,9 @@ public static partial class AiFixOrchestrator
             maxPatchFiles = Math.Min(AiFixRouting.DefaultMaxPatchFiles, Math.Max(1, budget.MaxPatchFiles));
             maxPayloadBytes = Math.Min(AiFixRouting.DefaultMaxPayloadBytes, Math.Max(4096, budget.MaxPayloadBytes));
 
-            if (!budget.Configured)
+            if (budget.PreflightError() is { } error)
             {
-                report.Error = "Portal has no AI provider configured.";
-                return report;
-            }
-
-            if (!budget.HasBudget)
-            {
-                report.Error = budget.GlobalMonthlyTokenLimit <= 0
-                    ? "Portal global AI Fix pool is paused (0 tokens). Ask an Admin or use --ai-provider direct."
-                    : budget.UserMonthlyTokenLimit <= 0
-                        ? "No Portal AI Fix budget is assigned to your account. Ask an Admin or use --ai-provider direct."
-                        : "Your Portal AI Fix monthly or daily quota is exhausted.";
+                report.Error = error;
                 return report;
             }
 
@@ -153,6 +144,7 @@ public static partial class AiFixOrchestrator
             var phase = await RunUpgradesPhaseAsync(
                 repoRoot,
                 deterministicPlan,
+                baselineVulns,
                 options,
                 routing,
                 verify,
@@ -172,13 +164,6 @@ public static partial class AiFixOrchestrator
                 report.Error = phase.Reason ?? "Upgrade phase failed.";
                 report.Succeeded = false;
                 return report;
-            }
-
-            // Refresh baseline vulnerability keys after a verified upgrade so security phase sees the new baseline.
-            if (verify && options.Scope == AiFixScope.All && phase.ChangedPaths.Count > 0)
-            {
-                var updatedScan = await rescan(ct).ConfigureAwait(false);
-                baselineVulns = SnapshotVulnerabilityKeys(updatedScan);
             }
         }
 
@@ -217,6 +202,7 @@ public static partial class AiFixOrchestrator
     private static async Task<AiFixPhaseResult> RunUpgradesPhaseAsync(
         string repoRoot,
         FixPlan? plan,
+        HashSet<string> baselineVulns,
         AiFixOptions options,
         ResolvedAiFixRouting routing,
         bool verify,
@@ -265,39 +251,42 @@ public static partial class AiFixOrchestrator
         }
 
         var manifestWrites = plan.Files
-            .Select(f => (f.RelativePath, f.FullPath, f.Encode()))
+            .Select(f => (f.RelativePath, f.FullPath, f.OriginalBytes, f.Encode()))
             .ToList();
-
-        if (!snapshot.TryWriteEdits(manifestWrites, out var writeConflict))
-        {
-            phase.Reason = writeConflict;
-            return phase;
-        }
-
-        var aiTouchedFiles = new HashSet<string>(StringComparer.Ordinal);
-        var aiChangedLines = 0;
-        var upgradeDeltas = plan.Changes
-            .Where(c => c.Package != "(property)")
-            .Select(c => new AiFixUpgradeDeltaDto(c.Ecosystem, c.Package, c.From, c.To))
-            .Distinct()
-            .ToArray();
-
-        var restoreSteps = plan.Steps.Where(IsRestoreOrInstallStep).ToList();
-        var buildSteps = plan.Steps.Where(s => !IsRestoreOrInstallStep(s)).ToList();
-        if (buildSteps.Count == 0)
-        {
-            buildSteps.AddRange(DiscoverSourceBuildSteps(repoRoot, plan.Files.Select(f => f.RelativePath)));
-        }
-        var testSteps = DiscoverTestSteps(repoRoot, plan.Files.Select(f => f.RelativePath), options);
 
         var committed = false;
         try
         {
+            if (!snapshot.TryWriteEdits(manifestWrites, out var writeConflict))
+            {
+                phase.Reason = writeConflict;
+                return phase;
+            }
+
+            var aiTouchedFiles = new HashSet<string>(StringComparer.Ordinal);
+            var aiChangedLines = 0;
+            var upgradeDeltas = plan.Changes
+                .Where(c => c.Package != "(property)")
+                .Select(c => new AiFixUpgradeDeltaDto(c.Ecosystem, c.Package, c.From, c.To))
+                .Distinct()
+                .ToArray();
+
+            var restoreSteps = plan.Steps.Where(IsRestoreOrInstallStep).ToList();
+            var plannedBuilds = plan.Steps.Where(s => !IsRestoreOrInstallStep(s)).ToList();
+            var manifests = plan.Files.Select(f => f.RelativePath).ToList();
+
             // Step 1: Deterministic restore/install steps. AI NEVER fixes restore/install errors.
             foreach (var step in restoreSteps)
             {
-                var stepRes = await RunStepAsync(repoRoot, step, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
-                snapshot.RefreshGeneratedSnapshots(generatedFiles);
+                ToolResult stepRes;
+                try
+                {
+                    stepRes = await RunStepAsync(repoRoot, step, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    snapshot.RefreshGeneratedSnapshots(generatedFiles);
+                }
                 if (!stepRes.Success)
                 {
                     phase.Reason = FormatStepFailure(step, stepRes, options.VerifyTimeout) + " (restore/install failures stop the upgrade phase)";
@@ -305,23 +294,14 @@ public static partial class AiFixOrchestrator
                 }
             }
 
-            if (options.RequireTests && testSteps.Count == 0)
-            {
-                phase.Reason = "--ai-run-tests was specified, but no test projects or package test scripts were detected.";
-                return phase;
-            }
-
-            if (options.SkipTests)
-            {
-                phase.Checks.Add(new AiFixCheckResult("tests", ".", "skipped", null, true, 0));
-            }
-
             // Step 2: Build + test verification loop with bounded AI repair retries.
             for (var attempt = 0; ; attempt++)
             {
+                var affected = manifests.Concat(aiTouchedFiles).ToList();
+                var buildSteps = DiscoverSourceBuildSteps(repoRoot, affected, plannedBuilds);
+                var testSteps = DiscoverTestSteps(repoRoot, affected, options, phase);
                 var (checksOk, failureText, failedCwd) = await RunBuildAndTestsAsync(
-                    repoRoot, buildSteps, options.SkipTests ? [] : testSteps, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
-                snapshot.RefreshGeneratedSnapshots(generatedFiles);
+                    repoRoot, buildSteps, testSteps, snapshot, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
 
                 if (checksOk)
                 {
@@ -397,7 +377,7 @@ public static partial class AiFixOrchestrator
                     return phase;
                 }
 
-                var sourceWrites = edits.Select(e => (e.RelativePath, e.FullPath, e.UpdatedBytes)).ToList();
+                var sourceWrites = edits.Select(e => (e.RelativePath, e.FullPath, (byte[]?)e.OriginalBytes, e.UpdatedBytes)).ToList();
                 if (!snapshot.TryWriteEdits(sourceWrites, out var conflict))
                 {
                     phase.Reason = conflict;
@@ -415,12 +395,7 @@ public static partial class AiFixOrchestrator
             // Step 3: Re-scan to confirm targeted dependency vulnerabilities are resolved and no new ones appeared.
             progress("verify: re-scanning");
             var rescanOutcome = await rescan(ct).ConfigureAwait(false);
-            var scanError = ValidateUpgradeRescan(plan, rescanOutcome);
-            if (scanError is not null)
-            {
-                phase.Reason = scanError;
-                return phase;
-            }
+            ValidateAiRescan(rescanOutcome, plan, baselineVulns);
 
             phase.ChangedPaths.AddRange(snapshot.ChangedPaths);
             phase.Verified = true;
@@ -433,7 +408,7 @@ public static partial class AiFixOrchestrator
             phase.Reason = "Cancelled by user.";
             throw;
         }
-        catch (AiFixException ex)
+        catch (Exception ex) when (ex is AiFixException or IOException or UnauthorizedAccessException or FixFileException)
         {
             phase.Reason = ex.Message;
             return phase;
@@ -604,17 +579,20 @@ public static partial class AiFixOrchestrator
             else
             {
                 // Local diff analysis (Option C local-diff)
-                var localDiff = await AiFixGit.CollectLocalDiffAsync(repoRoot, options.TargetBranch, maxPatchFiles, maxPayloadBytes, ct).ConfigureAwait(false);
+                var projectBytes = Encoding.UTF8.GetByteCount(routing.PortalProject ?? "");
+                var localDiff = await AiFixGit.CollectLocalDiffAsync(repoRoot, options.TargetBranch, maxPatchFiles, maxPayloadBytes - projectBytes, ct).ConfigureAwait(false);
+                if (localDiff.OmittedHunks > 0)
+                {
+                    report.Notes.Add($"{localDiff.OmittedHunks} local diff hunk(s) omitted due to excerpt or byte limits.");
+                }
+
                 if (localDiff.Excerpts.Count == 0)
                 {
                     phase.Succeeded = true;
-                    phase.Reason = "No eligible local source diff changes found; no provider call made.";
+                    phase.Reason = localDiff.OmittedHunks > 0
+                        ? "No local diff hunks fit the limits. No provider call made."
+                        : "No eligible local source diff changes found. No provider call made.";
                     return phase;
-                }
-
-                if (localDiff.SkippedByBudget > 0)
-                {
-                    report.Notes.Add($"{localDiff.SkippedByBudget} changed file(s) omitted from local diff due to payload budget.");
                 }
 
                 var req = new AiFixProposeRequestDto(
@@ -668,7 +646,7 @@ public static partial class AiFixOrchestrator
             phase.Reason = "Cancelled by user.";
             throw;
         }
-        catch (AiFixException ex)
+        catch (Exception ex) when (ex is AiFixException or IOException or UnauthorizedAccessException or FixFileException)
         {
             phase.Reason = ex.Message;
             return phase;
@@ -723,7 +701,14 @@ public static partial class AiFixOrchestrator
 
             if (proposal.Patches.Length == 0)
             {
-                return true;
+                if (attempt == 1 && initialRequest.Mode == "LocalSecurityScan" && proposal.Findings.Length == 0)
+                {
+                    return true;
+                }
+
+                phase.ManualSecurityReviewRequired = true;
+                phase.Reason = "Security repair unresolved: the provider returned no patch.";
+                return false;
             }
 
             if (!AiFixPatchGuard.TryValidatePatches(
@@ -769,7 +754,7 @@ public static partial class AiFixOrchestrator
                 return false;
             }
 
-            var writes = edits.Select(e => (e.RelativePath, e.FullPath, e.UpdatedBytes)).ToList();
+            var writes = edits.Select(e => (e.RelativePath, e.FullPath, (byte[]?)e.OriginalBytes, e.UpdatedBytes)).ToList();
             if (!snapshot.TryWriteEdits(writes, out var conflict))
             {
                 phase.Reason = conflict;
@@ -783,42 +768,17 @@ public static partial class AiFixOrchestrator
                 phase.PreviewDiffs.Add(new AiFixDiffItem(e.RelativePath, "ai-source", UnifiedDiff.Create(e.RelativePath, e.OriginalText, e.UpdatedText), e.Rationales));
             }
 
-            var affectedPaths = edits.Select(e => e.RelativePath).ToList();
-            var buildSteps = DiscoverSourceBuildSteps(repoRoot, affectedPaths);
-            var testSteps = DiscoverTestSteps(repoRoot, affectedPaths, options);
-
-            if (options.RequireTests && testSteps.Count == 0)
-            {
-                phase.Reason = "--ai-run-tests was specified, but no test projects or package test scripts were detected.";
-                return false;
-            }
-
-            if (options.SkipTests)
-            {
-                phase.Checks.Add(new AiFixCheckResult("tests", ".", "skipped", null, true, 0));
-            }
+            var buildSteps = DiscoverSourceBuildSteps(repoRoot, aiTouchedFiles, []);
+            var testSteps = DiscoverTestSteps(repoRoot, aiTouchedFiles, options, phase);
 
             var (checksOk, failureText, _) = await RunBuildAndTestsAsync(
-                repoRoot, buildSteps, options.SkipTests ? [] : testSteps, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
+                repoRoot, buildSteps, testSteps, snapshot, runner, options.VerifyTimeout, progress, phase, ct).ConfigureAwait(false);
 
             if (checksOk)
             {
                 progress("verify: re-scanning");
                 var afterScan = await rescan(ct).ConfigureAwait(false);
-                if (afterScan.FatalError is not null)
-                {
-                    phase.Reason = "re-scan failed: " + afterScan.FatalError;
-                    return false;
-                }
-
-                var afterVulns = SnapshotVulnerabilityKeys(afterScan);
-                var introduced = afterVulns.Except(baselineVulns, StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
-                if (introduced.Count > 0)
-                {
-                    phase.Reason = $"Re-scan detected {introduced.Count} new dependency vulnerability finding(s): {string.Join(", ", introduced.Take(3))}";
-                    return false;
-                }
-
+                ValidateAiRescan(afterScan, null, baselineVulns);
                 return true;
             }
 
@@ -842,6 +802,7 @@ public static partial class AiFixOrchestrator
         string repoRoot,
         IReadOnlyList<VerifyStep> buildSteps,
         IReadOnlyList<VerifyStep> testSteps,
+        AiFixPhaseSnapshot snapshot,
         IToolRunner runner,
         TimeSpan timeout,
         Action<string> progress,
@@ -850,7 +811,21 @@ public static partial class AiFixOrchestrator
     {
         foreach (var step in buildSteps.Concat(testSteps))
         {
-            var r = await RunStepAsync(repoRoot, step, runner, timeout, progress, phase, ct).ConfigureAwait(false);
+            // Source and test builds can implicitly restore a project outside the upgrade plan.
+            var outputs = step.Tool == "dotnet" && step.Args[0] == "build" && !step.Args.Contains("--no-restore")
+                ? FixPlanner.RestoreOutputs(step.Args[1]).Select(rel => (rel, Path.GetFullPath(rel, repoRoot))).ToArray()
+                : [];
+            foreach (var (rel, full) in outputs) snapshot.CaptureIfAbsent(rel, full);
+
+            ToolResult r;
+            try
+            {
+                r = await RunStepAsync(repoRoot, step, runner, timeout, progress, phase, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                snapshot.RefreshGeneratedSnapshots(outputs);
+            }
             if (!r.Success)
             {
                 var cwd = step.WorkingDirectory is "" or "." ? repoRoot : Path.GetFullPath(Path.Combine(repoRoot, step.WorkingDirectory));
@@ -874,13 +849,27 @@ public static partial class AiFixOrchestrator
         progress($"verify: {step.Display}  (in {(step.WorkingDirectory is "" ? "." : step.WorkingDirectory)})");
         var r = await runner.RunAsync(step.Tool, step.Args, cwd, timeout, ct).ConfigureAwait(false);
         var status = r.Success ? "ok" : r.NotFound ? "not_found" : r.TimedOut ? "timed_out" : "failed";
+        IReadOnlyList<string>? outputTail = null;
+        if (!r.Success && !string.IsNullOrWhiteSpace(r.Output))
+        {
+            outputTail = r.Output
+                .Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .TakeLast(20)
+                .Select(l => ReviewFilter.Scrub(Restore.DotnetRestoreRunner.Sanitize(l.TrimEnd())))
+                .Where(l => l.Length > 0)
+                .ToArray();
+            if (outputTail.Count == 0) outputTail = null;
+        }
+
         phase.Checks.Add(new AiFixCheckResult(
             step.Display,
             step.WorkingDirectory is "" ? "." : step.WorkingDirectory,
             status,
             r.NotFound || r.TimedOut ? null : r.ExitCode,
             false,
-            (long)r.Duration.TotalMilliseconds));
+            (long)r.Duration.TotalMilliseconds,
+            outputTail));
         return r;
     }
 
@@ -896,61 +885,63 @@ public static partial class AiFixOrchestrator
             || step.Tool.Equals("yarn", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static List<VerifyStep> DiscoverSourceBuildSteps(string repoRoot, IEnumerable<string> affectedRelPaths)
+    private static List<VerifyStep> DiscoverSourceBuildSteps(
+        string repoRoot, IEnumerable<string> paths, List<VerifyStep> plannedBuilds)
     {
-        var steps = new List<VerifyStep>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // FixPlanner already resolves central .props edits to their consuming projects.
+        var steps = new List<VerifyStep>(plannedBuilds);
+        var root = Path.GetFullPath(repoRoot);
+        var seen = plannedBuilds.Select(s => Path.GetFullPath(s.Args[1], root)).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var rel in affectedRelPaths)
+        foreach (var rel in paths)
         {
-            var full = Path.GetFullPath(Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
-            var dir = Path.GetDirectoryName(full);
-            var rootFull = Path.GetFullPath(repoRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            while (!string.IsNullOrEmpty(dir) && dir.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+            var ext = Path.GetExtension(rel).ToLowerInvariant();
+            if (plannedBuilds.Count > 0 && ext is ".csproj" or ".props") continue;
+
+            var dotnet = ext is ".cs" or ".csproj" or ".props" or ".cshtml" or ".razor";
+            var dir = Path.GetDirectoryName(Path.GetFullPath(rel, root));
+            while (true)
             {
-                var csprojs = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.csproj") : [];
-                if (csprojs.Length > 0)
+                if (dir is null || !Directory.Exists(dir))
+                    throw new AiFixException($"No supported build found for {rel}.");
+
+                var projects = Directory.GetFiles(dir, dotnet ? "*.csproj" : "package.json");
+                if (projects.Length > 0)
                 {
-                    foreach (var proj in csprojs.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                    foreach (var project in projects.Order(StringComparer.Ordinal))
                     {
-                        var relProj = Path.GetRelativePath(rootFull, proj).Replace('\\', '/');
-                        if (seen.Add("dotnet-build:" + relProj))
+                        if (!seen.Add(project)) continue;
+                        if (dotnet)
                         {
-                            steps.Add(new VerifyStep("dotnet", ["build", relProj], ""));
+                            steps.Add(new VerifyStep("dotnet", ["build", Path.GetRelativePath(root, project).Replace('\\', '/')], ""));
+                        }
+                        else
+                        {
+                            if (!HasNpmScript(project, "build"))
+                                throw new AiFixException($"Missing build script for {rel}.");
+                            var cwd = Path.GetRelativePath(root, dir).Replace('\\', '/');
+                            steps.Add(new VerifyStep("npm", ["run", "build"], cwd == "." ? "" : cwd));
                         }
                     }
-
                     break;
                 }
 
-                var pkgJson = Path.Combine(dir, "package.json");
-                if (File.Exists(pkgJson))
-                {
-                    if (HasNpmScript(pkgJson, "build"))
-                    {
-                        var relDir = Path.GetRelativePath(rootFull, dir).Replace('\\', '/');
-                        if (relDir == ".") relDir = "";
-                        if (seen.Add("npm-build:" + relDir))
-                        {
-                            steps.Add(new VerifyStep("npm", ["run", "build"], relDir));
-                        }
-                    }
-
-                    break;
-                }
-
-                if (dir.Equals(rootFull, StringComparison.OrdinalIgnoreCase)) break;
+                if (Path.GetRelativePath(root, dir) == ".")
+                    throw new AiFixException($"No supported build found for {rel}.");
                 dir = Path.GetDirectoryName(dir);
             }
         }
 
+        if (steps.Count == 0) throw new AiFixException("No supported build found for the affected projects.");
         return steps;
     }
 
-    internal static List<VerifyStep> DiscoverTestSteps(string repoRoot, IEnumerable<string> affectedRelPaths, AiFixOptions options)
+    private static List<VerifyStep> DiscoverTestSteps(string repoRoot, IEnumerable<string> affectedRelPaths, AiFixOptions options, AiFixPhaseResult phase)
     {
         if (options.SkipTests)
         {
+            if (!phase.Checks.Any(c => c.Skipped))
+                phase.Checks.Add(new AiFixCheckResult("tests", ".", "skipped", null, true, 0));
             return [];
         }
 
@@ -976,6 +967,7 @@ public static partial class AiFixOrchestrator
                     var relProj = Path.GetRelativePath(rootFull, csproj).Replace('\\', '/');
                     if (seen.Add("dotnet-test:" + relProj))
                     {
+                        steps.Add(new VerifyStep("dotnet", ["build", relProj], ""));
                         steps.Add(new VerifyStep("dotnet", ["test", "--no-build", relProj], ""));
                     }
                 }
@@ -1012,6 +1004,14 @@ public static partial class AiFixOrchestrator
                     dir = Path.GetDirectoryName(dir);
                 }
             }
+        }
+
+        if (steps.Count == 0)
+        {
+            if (options.RequireTests)
+                throw new AiFixException("--ai-run-tests was specified, but no test projects or package test scripts were detected.");
+            if (!phase.Checks.Any(c => c.Skipped))
+                phase.Checks.Add(new AiFixCheckResult("tests (none detected)", ".", "skipped", null, true, 0));
         }
 
         return steps;
@@ -1181,46 +1181,25 @@ public static partial class AiFixOrchestrator
         return refreshed;
     }
 
-    private static string? ValidateUpgradeRescan(FixPlan plan, ScanOutcome outcome)
+    private static void ValidateAiRescan(ScanOutcome outcome, FixPlan? plan, HashSet<string> baseline)
     {
-        if (outcome.FatalError is not null)
+        var result = new FixRunResult();
+        FixExecutor.ValidateRescan(outcome, plan, result);
+        if (result.Failure is not null) throw new AiFixException(result.Failure);
+
+        var current = SnapshotVulnerabilityKeys(outcome);
+        var introduced = current.Except(baseline, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (introduced.Count > 0)
         {
-            return "re-scan failed: " + outcome.FatalError;
+            throw new AiFixException($"Re-scan detected {introduced.Count} new dependency vulnerability finding(s): {string.Join(", ", introduced.Take(3))}");
         }
 
-        if (outcome.Report.AssessmentStatus != AssessmentStatuses.Complete)
+        // In all mode, security starts from the verified upgrade, not the pre-upgrade scan.
+        if (plan is not null)
         {
-            return $"re-scan assessment was {outcome.Report.AssessmentStatus} (expected complete); cannot confirm fixes";
+            baseline.Clear();
+            baseline.UnionWith(current);
         }
-
-        var findings = outcome.AllActiveFindings.Count > 0 ? outcome.AllActiveFindings : outcome.Report.Findings;
-        foreach (var t in plan.Targets)
-        {
-            var stillPresent = findings.Any(f =>
-                string.Equals(f.Package.Ecosystem, t.Ecosystem, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(f.Package.Name, t.Package, StringComparison.OrdinalIgnoreCase)
-                && f.Package.ResolvedVersion == t.ResolvedVersion);
-            if (stillPresent)
-            {
-                return $"Targeted finding {t.Package}@{t.ResolvedVersion} is still present after verification re-scan.";
-            }
-        }
-
-        var changed = plan.Targets.Select(t => (t.Ecosystem.ToLowerInvariant(), t.Package.ToLowerInvariant())).ToHashSet();
-        foreach (var f in findings)
-        {
-            if (!changed.Contains((f.Package.Ecosystem.ToLowerInvariant(), f.Package.Name.ToLowerInvariant()))) continue;
-            var advIds = f.Advisory.Aliases.Prepend(f.Advisory.Id);
-            var wasPreExisting = advIds.Any(id =>
-                plan.PreExistingFindings.Contains(FixPlanner.FindingKey(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, "", f.DependencyContext.Relationship, id))
-                || f.Locations.Any(l => plan.PreExistingFindings.Contains(FixPlanner.FindingKey(f.Package.Ecosystem, f.Package.Name, f.Package.ResolvedVersion, l.ProjectPath, l.DependencyContext, id))));
-            if (!wasPreExisting)
-            {
-                return $"New advisory finding affects upgraded package {f.Package.Name}@{f.Package.ResolvedVersion} ({f.Advisory.Id}).";
-            }
-        }
-
-        return null;
     }
 
     private static HashSet<string> SnapshotVulnerabilityKeys(ScanOutcome outcome)
