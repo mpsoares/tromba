@@ -91,7 +91,7 @@ EOF
 # --- winget ----------------------------------------------------------------------------------------------------
 [ -n "$winget" ] || exit 0
 mkdir -p "$winget"
-id=mpsoares.Tromba mv=1.10.0
+id=mpsoares.Tromba mv=1.28.0
 up() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 cat > "$winget/$id.yaml" <<EOF
